@@ -563,4 +563,33 @@ final class WorkspaceModel: ObservableObject {
         guard let path = repo?.path else { return }
         prompt = Prompt(title: title, description: description, placeholder: "", button: title, confirms: true) { [weak self] _ in self?.run(action, in: path) }
     }
+
+    func confirmSquash(_ plan: CommitSquashPlan, count: Int) {
+        guard let path = repo?.path, !busy else { return }
+        prompt = Prompt(title: "Merge \(count + 1) commits?",
+            description: "Combine the selected commits on \(plan.branch) into one commit, preserving their combined changes. This rewrites the selected commits and any newer commits on this branch. Published history may need a force-with-lease push.",
+            placeholder: "", button: "Merge commits", confirms: true) { [weak self] _ in
+            self?.executeSquash(plan, count: count, path: path)
+        }
+    }
+
+    private func executeSquash(_ plan: CommitSquashPlan, count: Int, path: URL) {
+        guard !busy, repo?.path == path else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let result = try await git.squashCommits(path, plan: plan, count: count)
+                activity.insert(ActivityEntry(command: result.command, output: result.output, success: true), at: 0)
+                repo = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
+                clearChangePreview()
+                ref = nil; query = ""
+                show("\(count + 1) commits merged")
+            } catch {
+                activity.insert(ActivityEntry(command: "Merge commits", output: error.localizedDescription, success: false), at: 0)
+                if let updated = try? await git.overview(path, historyLimit: historyLimits[path.path] ?? 180) { repo = updated }
+                show(error.localizedDescription, error: true)
+            }
+        }
+    }
 }
