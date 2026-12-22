@@ -1,0 +1,2 @@
+# Preserve upstream renderer distributions byte-for-byte and identify vendor code.
+Sources/GtreeApp/Markdown/Renderer/vendor/*.min.js -text -diff linguist-vendored=true

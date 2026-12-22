@@ -1,0 +1,83 @@
+# Gtree architecture
+
+## Product direction
+
+Gtree is a native macOS Git workspace for developers. Daily review and branch management should be fast, understandable and local. Git remains responsible for repository semantics; the application provides visual context, selects exact changes, invokes Git and shows the resulting state.
+
+## Technology
+
+| Layer | Technology |
+| --- | --- |
+| Desktop UI | Swift 6, SwiftUI, with AppKit where precise native behavior is required |
+| Repository operations | Swift actor and Foundation Process, using Git CLI |
+| Build | Swift Package Manager; shell script packages and signs a macOS application bundle |
+| Validation | Swift Testing integration checks with temporary repositories |
+| Presentation | A shared charcoal and emerald design system, optional native behind-window material |
+
+The original web prototype was created for the first exploratory version when package installation was unavailable. Its JavaScript files were retained after the native migration, which left an obsolete stack and confusing layout. They now reside in the ignored local backup `.gtree/legacy-web/`. The application is built with Swift and uses the system WebKit component for Markdown rendering with bundled local JavaScript libraries. No Node installation or external renderer is required.
+
+## Source structure
+
+```
+Package.swift
+Sources/
+  GtreeCore/
+    Models/             Git value types
+    Git/                command execution, repository API, diff parsing and line actions
+    SourceReview/       source syntax and repository document links
+  GtreeApp/
+    App/                native entry point, commands and lifecycle
+    Changes/            inspector, editor and split comparison
+    Files/              committed branch tree and file previews
+    Markdown/           embedded WebKit document renderer and local assets
+    History/            graph and commit history
+    Workspace/          repository tabs, state and navigation
+    Design/             shared styles, materials and window controls
+    Shared/             prompts and quick actions
+Tests/GtreeCoreTests/    isolated repository integration tests
+Resources/               PNG and ICNS artwork
+Packaging/               Info.plist
+scripts/                 build, test and artwork generation
+```
+
+The UI consumes the public Git core API, and the core has no UI dependency. GitService serializes repository operations behind an actor. The command runner passes argument vectors directly to Git, normalizes command context and bounds command execution time. Native UI state and delegate callbacks remain on the main actor.
+
+Workspace state tracks the active repository and independently restores tabs and drafts. Repository inspection and mutation run asynchronously, and selected-file previews are protected from stale results. Git status, references and history are read from machine-readable Git output.
+
+## Branch file browsing
+
+Branch browsing reads immutable Git tree and blob objects. The selected reference resolves to its current commit ID, and the browser lists folders and all committed files using NUL-delimited tree output. Files are previewed directly from their blob object IDs. The checked-out branch, index and working tree remain independent of the browser selection. Preview reads are bounded to 2 MB and binary data is handled separately from UTF-8 text.
+
+## Line-level operations
+
+The diff engine parses Git's unified patch into typed lines with stable identities within the current preview. Gtree selects additions and deletions and reconstructs the desired content from validated source lines. It creates a context-rich patch with Git and uses Git's applicability check before applying the patch to either the index or working tree. It rejects stale previews. Unstaged content, index contents and committed content are distinct surfaces, which is central to predictable staging behavior.
+
+Destructive discard operations require confirmation. Binary files, renames, copies, changes of file mode and unresolved conflicts are intentionally routed to file-level operations.
+
+## PDCA
+
+### Plan
+
+Focus on day-to-day Git review, multi-repository navigation, feedback and the ability to handle only the desired changes.
+
+### Do
+
+- Reorganized the native Swift code into an application target and UI-independent Git library.
+- Added native text selection, selected-line copying, staging, unstaging and confirmed discard.
+- Added optional translucent AppKit material, animated state changes and hover/press effects, with reduced-motion and reduced-transparency preferences.
+- Added incremental commit history, refreshed repository status, persistent drafts and bounded Git command execution.
+
+### Check
+
+Build and run the Swift Testing suite using isolated real Git repositories. Verify the native app's behavior on the sample repository and inspect its normal read-only workflow on an existing repository.
+
+### Act
+
+Keep iterating against observed usability issues. Remaining product work includes an explicit merge/rebase/conflict editor, hunk-oriented operations, Git reflog recovery history, comprehensive remote and authentication workflows, and broader accessibility/performance and distribution testing. The local app is ad-hoc signed; external distribution would require a Developer ID signature and notarization.
+
+## References
+
+- [Git apply](https://git-scm.com/docs/git-apply)
+- [Git status](https://git-scm.com/docs/git-status)
+- [Git log](https://git-scm.com/docs/git-log)
+- [AppKit visual effect blending](https://developer.apple.com/documentation/appkit/nsvisualeffectview/blendingmode-swift.enum/behindwindow)

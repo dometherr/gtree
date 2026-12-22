@@ -1,0 +1,91 @@
+import Foundation
+
+public struct GitFailure: LocalizedError, Sendable {
+    public let message: String
+    public var errorDescription: String? { message }
+}
+
+public struct Change: Hashable, Identifiable, Sendable {
+    public let path: String
+    public let index: String
+    public let worktree: String
+    public let original: String?
+    public var id: String { path }
+    public var isStaged: Bool { ![" ", "?", "!"].contains(index) }
+    public var isUnstaged: Bool { ![" ", "!"].contains(worktree) }
+    public var supportsLineActions: Bool {
+        original == nil && !["DD", "AU", "UD", "UA", "DU", "AA", "UU"].contains(index + worktree) &&
+            !["U", "R", "C"].contains(index) && !["U", "R", "C"].contains(worktree)
+    }
+}
+
+public struct Commit: Hashable, Identifiable, Sendable {
+    public let id: String
+    public let parents: [String]
+    public let author: String
+    public let email: String
+    public let date: Date?
+    public let subject: String
+    public let refs: [String]
+    public var short: String { String(id.prefix(7)) }
+    public var initials: String { author.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased() }
+}
+
+public struct Ref: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let commit: String
+    public let name: String
+    public let kind: String
+    public let upstream: String
+    public let tracking: String
+}
+
+public struct Stash: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let message: String
+}
+
+public struct Repository: Equatable, Sendable {
+    public let path: URL
+    public let name: String
+    public let branch: String
+    public let headCommit: String?
+    public let changes: [Change]
+    public let commits: [Commit]
+    public let hasMoreCommits: Bool
+    public let refs: [Ref]
+    public let stashes: [Stash]
+    public let remotes: [String]
+    public let worktrees: [URL]
+    public let ahead: Int
+    public let behind: Int
+    public let version: String
+    public var staged: [Change] { changes.filter(\.isStaged) }
+    public var unstaged: [Change] { changes.filter(\.isUnstaged) }
+}
+
+public struct CommitFile: Identifiable, Hashable, Sendable {
+    public let path: String
+    public let status: String
+    public let original: String?
+    public var id: String { path }
+}
+
+public struct CommitDetail: Sendable {
+    public let message: String
+    public let files: [CommitFile]
+    public let stats: String
+}
+
+public struct GitResult: Sendable {
+    public let command: String
+    public let output: String
+}
+
+public enum GitAction: Sendable {
+    case stage([String]), unstage([String]), stageAll, commit(String)
+    case branch(String, String?), switchBranch(String), merge(String)
+    case fetch, pull, push, stash(String), stashApply(String)
+    case tag(String, String), revert(String), cherryPick(String)
+}
+

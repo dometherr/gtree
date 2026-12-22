@@ -1,0 +1,207 @@
+import SwiftUI
+import AppKit
+import GtreeCore
+
+enum PreviewMode: String, CaseIterable {
+    case unified = "Unified", split = "Split", file = "File"
+}
+
+struct DiffWorkspace: View {
+    @ObservedObject var model: WorkspaceModel
+    @Binding var mode: PreviewMode
+    let scrollCache: DiffScrollCache
+    @State private var wrap = true
+    @State private var renderedMarkdown = true
+    @State private var selection: Set<Int> = []
+    @State private var sourceSelection: Set<Int> = []
+    @State private var document = UnifiedDiff("")
+    @State private var sourceLines: [DiffLine] = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var path: String? { model.selectedFile?.change.path ?? model.commitFile?.path }
+    private var isMarkdown: Bool { path.flatMap { SourceSyntax(path: $0) } == .markdown }
+    private var previewKey: String {
+        "\(model.repo?.path.path ?? "")|\(model.selectedFile?.staged ?? false)|\(model.commit?.id ?? "")|\(path ?? "")"
+    }
+    private var selectedChanges: Set<Int> {
+        Set(document.lines.filter { $0.isChange && selection.contains($0.id) }.map(\.id))
+    }
+    private var canEdit: Bool {
+        guard let file = model.selectedFile else { return false }
+        return document.supportsLineActions && file.change.supportsLineActions
+    }
+
+    var body: some View {
+        Panel {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.commitFile != nil ? "History  ›  Commit \(model.commit?.short ?? "")  ›  \(model.commitFile?.path ?? "")" : "Working changes")
+                            .font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
+                        Text(model.commitFile != nil ? "Historical commit diff" : "Review changes before committing")
+                            .font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    }
+                    Spacer()
+                    Button { model.navigate(.history) } label: { Label("History", systemImage: "clock.arrow.circlepath") }
+                        .buttonStyle(SoftButton())
+                }.padding(14)
+                if let path {
+                    header(path)
+                    if mode != .file { selectionBar }
+                    preview
+                } else {
+                    placeholder("Choose a changed file", "Select a file in the changes panel to inspect its patch.", symbol: "doc.text.magnifyingglass")
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onChange(of: previewKey) { _, _ in
+            selection = []; sourceSelection = []
+            if mode == .file && path != nil { model.loadFileContents() }
+        }
+        .onChange(of: mode) { _, newValue in
+            if newValue == .file && path != nil { model.loadFileContents() }
+        }
+        .onChange(of: model.previewLoading) { _, loading in
+            if !loading && mode == .file && path != nil { model.loadFileContents() }
+        }
+        .onChange(of: model.diff, initial: true) { _, patch in
+            document = UnifiedDiff(patch)
+            selection = []
+            if mode == .file && path != nil && !model.previewLoading { model.loadFileContents() }
+        }
+        .onChange(of: model.fileContents, initial: true) { _, contents in
+            sourceLines = (contents ?? "").components(separatedBy: "\n").enumerated().map {
+                DiffLine(id: $0.offset, text: $0.element, oldNumber: nil, newNumber: $0.offset + 1, kind: .context)
+            }
+            sourceSelection = []
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedChanges.count)
+    }
+
+    private func header(_ path: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 9) {
+                Image(systemName: "doc.text").foregroundStyle(Theme.accent)
+                    .frame(width: 32, height: 32).background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text((path as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Theme.text).lineLimit(2).truncationMode(.middle)
+                    Text((path as NSString).deletingLastPathComponent).font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                }.help(path)
+                Spacer(minLength: 4)
+                if let item = model.selectedFile { FileStatus(status: item.staged ? item.change.index : item.change.worktree) }
+                GlyphButton(symbol: "xmark", label: "Close preview", action: model.closePreview)
+            }
+            HStack(spacing: 8) {
+                HStack(spacing: 3) {
+                    ForEach(PreviewMode.allCases, id: \.self) { item in
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { mode = item }
+                        } label: {
+                            Text(item.rawValue).font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(mode == item ? Theme.text : Theme.secondary)
+                                .padding(.horizontal, 9).padding(.vertical, 6)
+                                .background(mode == item ? Theme.soft : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        }.buttonStyle(InteractiveStyle()).accessibilityAddTraits(mode == item ? .isSelected : [])
+                    }
+                }.padding(3).background(Theme.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+                Spacer(minLength: 0)
+                Text("+\(document.lines.filter { $0.kind == .addition }.count)").foregroundStyle(Theme.accent)
+                Text("−\(document.lines.filter { $0.kind == .deletion }.count)").foregroundStyle(Theme.red)
+                if mode != .file || !isMarkdown || !renderedMarkdown {
+                    GlyphButton(symbol: wrap ? "text.alignleft" : "arrow.left.and.right", label: "Toggle line wrapping") { wrap.toggle() }
+                }
+                GlyphButton(symbol: "doc.on.doc", label: "Copy entire preview") { copy(mode == .file ? (model.fileContents ?? "") : model.diff, message: "Preview copied") }
+            }.font(.system(size: 11, weight: .medium, design: .monospaced))
+        }.padding(.horizontal, 13).padding(.vertical, 10)
+            .background(Theme.panelRaised.opacity(0.66))
+    }
+
+    private var selectionBar: some View {
+        HStack(spacing: 7) {
+            if selection.isEmpty {
+                Image(systemName: "cursorarrow.click.2").foregroundStyle(Theme.muted).font(.system(size: 11))
+                Text("Select text or line numbers")
+                    .foregroundStyle(Theme.secondary).font(.system(size: 11)).lineLimit(1)
+                    .help("Click line numbers to select a full line. Shift-click selects a range and Command-click toggles lines.")
+            } else {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent).font(.system(size: 11))
+                Text("\(selection.count) selected").foregroundStyle(Theme.text).font(.system(size: 11, weight: .medium))
+                Button { copy(document.selectedText(selection), message: "Selected lines copied") } label: {
+                    Label("Copy lines", systemImage: "doc.on.doc")
+                }.buttonStyle(SoftButton(compact: true))
+                GlyphButton(symbol: "xmark", label: "Clear line selection") { selection = [] }.frame(width: 24)
+            }
+            Spacer(minLength: 2)
+            if canEdit, let file = model.selectedFile {
+                Button {
+                    model.applyLines(selectedChanges, action: file.staged ? .unstage : .stage)
+                } label: {
+                    Label(file.staged ? "Unstage lines" : "Stage lines", systemImage: file.staged ? "minus.circle" : "plus.circle")
+                }.buttonStyle(SoftButton(active: !selectedChanges.isEmpty, compact: true))
+                    .disabled(selectedChanges.isEmpty || model.busy || model.previewLoading)
+                if !file.staged {
+                    Button {
+                        model.applyLines(selectedChanges, action: .discard)
+                    } label: {
+                        Label("Discard", systemImage: "arrow.uturn.backward").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.red).padding(6)
+                    }.buttonStyle(InteractiveStyle())
+                        .disabled(selectedChanges.isEmpty || model.busy)
+                        .accessibilityLabel("Discard selected lines").help("Discard selected unstaged lines")
+                }
+            } else if model.selectedFile != nil && !document.lines.isEmpty {
+                Text("File-level actions only").font(.system(size: 10)).foregroundStyle(Theme.muted)
+                    .help("Binary files, renames, conflicts and mode changes require file-level operations.")
+            }
+        }.padding(.horizontal, 12).frame(height: 38)
+            .background(Theme.canvas.opacity(0.60))
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border.opacity(0.7)).frame(height: 1) }
+    }
+
+    @ViewBuilder private var preview: some View {
+        if mode == .file {
+            if let contents = model.fileContents {
+                VStack(spacing: 0) {
+                    if isMarkdown {
+                        HStack {
+                            Spacer()
+                            MarkdownModePicker(rendered: $renderedMarkdown)
+                        }.padding(.horizontal, 12).padding(.vertical, 4)
+                    }
+                    if isMarkdown && renderedMarkdown {
+                        MarkdownDocumentView(text: contents).id(previewKey)
+                    } else {
+                        NativeDiffEditor(lines: sourceLines, source: true, wrap: wrap, scrollKey: previewKey + "|file", scrollCache: scrollCache,
+                            syntax: path.flatMap { SourceSyntax(path: $0) }, selection: $sourceSelection)
+                    }
+                }
+            } else if let error = model.fileContentsError {
+                placeholder("File preview unavailable", error, symbol: "doc.badge.ellipsis")
+            } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+        } else if model.previewLoading {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if document.lines.isEmpty {
+            placeholder("No text changes", "This file has no displayable text patch.", symbol: "doc.text")
+        } else if mode == .split {
+            SplitDiffView(lines: document.lines, wrap: wrap, selection: $selection)
+        } else {
+            NativeDiffEditor(lines: document.lines, source: false, wrap: wrap, scrollKey: previewKey + "|diff", scrollCache: scrollCache, selection: $selection)
+        }
+    }
+
+    private func copy(_ text: String, message: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        model.show(message)
+    }
+
+    private func placeholder(_ title: String, _ subtitle: String, symbol: String) -> some View {
+        VStack(spacing: 13) {
+            Image(systemName: symbol).font(.system(size: 29, weight: .light)).foregroundStyle(Theme.accent)
+                .padding(16).background(Theme.accent.opacity(0.055), in: RoundedRectangle(cornerRadius: 15))
+            Text(title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
+            Text(subtitle).font(.system(size: 12)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+        }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

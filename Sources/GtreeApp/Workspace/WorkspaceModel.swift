@@ -1,0 +1,566 @@
+import SwiftUI
+import GtreeCore
+import AppKit
+
+enum WorkspaceTab: String, CaseIterable {
+    case history = "History", changes = "Changes", files = "Files", activity = "Activity"
+    var icon: String {
+        switch self { case .history: "point.3.connected.trianglepath.dotted"; case .changes: "square.stack"; case .files: "folder"; case .activity: "terminal" }
+    }
+}
+
+struct ActivityEntry: Identifiable {
+    let id = UUID()
+    let command: String
+    let output: String
+    let date = Date()
+    let success: Bool
+}
+
+struct Prompt: Identifiable {
+    let id = UUID()
+    let title: String
+    let description: String
+    let placeholder: String
+    let button: String
+    var options: [String] = []
+    var confirms = false
+    let execute: (String) -> Void
+}
+
+struct BranchPrompt: Identifiable {
+    let id = UUID()
+    let selected: Commit?
+    let headID: String?
+    let headSubject: String
+    let execute: (String, String?) -> Void
+}
+struct RepositoryTab: Identifiable, Equatable {
+    let path: URL
+    let name: String
+    var id: String { path.path }
+}
+
+struct RepositorySession {
+    let repository: Repository
+    let tab: WorkspaceTab
+    let commit: Commit?
+    let commitDetail: CommitDetail?
+    let file: SelectedFile?
+    let commitFile: CommitFile?
+    let diff: String
+    let query: String
+    let ref: Ref?
+    let message: String
+    let activity: [ActivityEntry]
+}
+
+struct SelectedFile: Equatable {
+    let change: Change
+    let staged: Bool
+}
+
+@MainActor
+final class WorkspaceModel: ObservableObject {
+    let git = GitService()
+    @Published var repo: Repository?
+    @Published private(set) var repositoryTabs: [RepositoryTab] = []
+    @Published var sidebarVisible = true
+    @Published var overviewVisible = true
+    @Published var commitFile: CommitFile?
+    @Published var previewLoading = false
+    @Published var fileContents: String?
+    @Published var fileContentsError: String?
+    private var sessions: [String: RepositorySession] = [:]
+    private var lastWorkingFiles: [String: SelectedFile] = [:]
+    private var previewGeneration = UUID()
+    private var fileContentsGeneration = UUID()
+    private var fileContentsLoading = false
+    private var historyLimits: [String: Int] = [:]
+    private var automaticRefreshRunning = false
+    private var drafts: [String: String] = UserDefaults.standard.dictionary(forKey: "commitDrafts") as? [String: String] ?? [:]
+    @Published var tab: WorkspaceTab = .history
+    @Published var commit: Commit?
+    @Published var commitDetail: CommitDetail?
+    @Published var selectedFile: SelectedFile?
+    @Published var diff = ""
+    @Published var query = ""
+    @Published var ref: Ref?
+    @Published var message = "" {
+        didSet {
+            guard let path = repo?.path.path else { return }
+            if message.isEmpty { drafts.removeValue(forKey: path) } else { drafts[path] = message }
+            UserDefaults.standard.set(drafts, forKey: "commitDrafts")
+        }
+    }
+    @Published var busy = false
+    @Published var activity: [ActivityEntry] = []
+    @Published var notice: String?
+    @Published var noticeError = false
+    @Published var prompt: Prompt?
+    @Published var branchPrompt: BranchPrompt?
+    @Published var palette = false
+    @Published var inspectorVisible = true
+    private var noticeTask: Task<Void, Never>?
+
+    var visibleCommits: [Commit] {
+        guard let repo else { return [] }
+        var commits = repo.commits
+        if let ref {
+            let actualRef = repo.refs.first { $0.id == ref.id } ?? ref
+            let map = Dictionary(uniqueKeysWithValues: repo.commits.map { ($0.id, $0) })
+            var pending = [actualRef.commit], visited = Set<String>()
+            while let next = pending.popLast() {
+                if visited.insert(next).inserted { pending += map[next]?.parents ?? [] }
+            }
+            commits = commits.filter { visited.contains($0.id) }
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            commits = commits.filter { ([$0.subject, $0.author, $0.id] + $0.refs).joined(separator: " ").localizedCaseInsensitiveContains(trimmed) }
+        }
+        return commits
+    }
+
+    func start() async {
+        guard repo == nil, repositoryTabs.isEmpty, !busy else { return }
+        busy = true
+        defer { busy = false }
+        let defaults = UserDefaults.standard
+        let saved = defaults.stringArray(forKey: "repositoryTabs") ?? defaults.string(forKey: "lastRepository").map { [$0] } ?? []
+        do {
+            for path in saved {
+                if let url = try? await git.repository(URL(fileURLWithPath: path)),
+                   let repository = try? await git.overview(url) {
+                    install(repository, activate: false)
+                }
+            }
+            if let path = defaults.string(forKey: "lastRepository"), let tab = repositoryTabs.first(where: { $0.id == path }) {
+                activate(tab)
+            } else if let tab = repositoryTabs.first {
+                activate(tab)
+            } else {
+                let url = try await git.demo()
+                install(try await git.overview(url))
+            }
+        } catch { show(error.localizedDescription, error: true) }
+    }
+
+    private func saveSession() {
+        guard let repo else { return }
+        sessions[repo.path.path] = RepositorySession(repository: repo, tab: tab, commit: commit,
+            commitDetail: commitDetail, file: selectedFile, commitFile: commitFile, diff: diff, query: query, ref: ref,
+            message: message, activity: activity)
+    }
+
+    private func persistTabs() {
+        UserDefaults.standard.set(repositoryTabs.map(\.id), forKey: "repositoryTabs")
+        UserDefaults.standard.set(repo?.path.path, forKey: "lastRepository")
+    }
+
+    private func install(_ repository: Repository, activate shouldActivate: Bool = true) {
+        let entry = RepositoryTab(path: repository.path, name: repository.name)
+        if !repositoryTabs.contains(entry) { repositoryTabs.append(entry) }
+        if sessions[entry.id] == nil {
+            sessions[entry.id] = RepositorySession(repository: repository, tab: .history, commit: nil,
+                commitDetail: nil, file: nil, commitFile: nil, diff: "", query: "", ref: nil, message: drafts[entry.id] ?? "", activity: [])
+        }
+        if shouldActivate { activate(entry) }
+    }
+
+    private func activate(_ entry: RepositoryTab) {
+        if repo?.path == entry.path { return }
+        saveSession()
+        guard let session = sessions[entry.id] else { return }
+        invalidatePreview()
+        repo = session.repository; tab = session.tab; commit = session.commit; commitDetail = session.commitDetail
+        selectedFile = session.file; diff = session.diff; query = session.query; ref = session.ref
+        message = session.message; activity = session.activity; commitFile = session.commitFile
+        if diff.isEmpty, tab == .changes {
+            if let selectedFile { selectFile(selectedFile.change, staged: selectedFile.staged) }
+            else if let commitFile { selectCommitFile(commitFile) }
+        }
+        if let commit, commitDetail == nil { loadCommitDetail(commit, at: entry.path) }
+        persistTabs()
+    }
+
+    func switchRepository(_ entry: RepositoryTab) {
+        guard !busy else { return }
+        activate(entry)
+        refresh()
+    }
+
+    func closeRepository(_ entry: RepositoryTab) {
+        guard !busy, let index = repositoryTabs.firstIndex(of: entry) else { return }
+        repositoryTabs.remove(at: index)
+        if repo?.path == entry.path {
+            if repositoryTabs.isEmpty { repo = nil; resetSelection(); activity = [] }
+            else { activate(repositoryTabs[min(index, repositoryTabs.count - 1)]) }
+        }
+        sessions.removeValue(forKey: entry.id)
+        lastWorkingFiles.removeValue(forKey: entry.id)
+        historyLimits.removeValue(forKey: entry.id)
+        persistTabs()
+    }
+
+    func chooseRepository() {
+        guard !busy else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Open Repositories"
+        panel.message = "Choose one or more local Git repository folders."
+        panel.prompt = "Open"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = true
+        panel.begin { [weak self] result in
+            if result == .OK { Task { @MainActor in self?.openRepositories(panel.urls) } }
+        }
+    }
+
+    func openDemo() {
+        guard !busy else { return }
+        Task {
+            busy = true
+            defer { busy = false }
+            do {
+                let url = try await git.demo()
+                install(try await git.overview(url))
+            } catch { show(error.localizedDescription, error: true) }
+        }
+    }
+
+    func open(_ url: URL) { openRepositories([url]) }
+
+    func openRepositories(_ urls: [URL]) {
+        guard !busy else { return }
+        Task {
+            busy = true
+            defer { busy = false }
+            var errors: [String] = []
+            for url in urls {
+                do {
+                    let canonical = try await git.repository(url)
+                    if let existing = repositoryTabs.first(where: { $0.path == canonical }) {
+                        activate(existing)
+                    } else {
+                        install(try await git.overview(canonical))
+                    }
+                } catch { errors.append("\(url.lastPathComponent): \(error.localizedDescription)") }
+            }
+            if !errors.isEmpty { show(errors.joined(separator: "\n"), error: true) }
+        }
+    }
+
+    private func resetSelection() {
+        tab = .history; commit = nil; commitDetail = nil; selectedFile = nil
+        query = ""; ref = nil; message = ""; commitFile = nil
+        invalidatePreview()
+    }
+
+    private func invalidateFileContents() {
+        fileContentsGeneration = UUID()
+        fileContentsLoading = false
+        fileContents = nil
+        fileContentsError = nil
+    }
+
+    private func invalidatePreview() {
+        previewGeneration = UUID()
+        previewLoading = false
+        diff = ""
+        invalidateFileContents()
+    }
+
+    func loadMoreHistory() {
+        guard let repo, repo.hasMoreCommits, !busy else { return }
+        historyLimits[repo.path.path] = (historyLimits[repo.path.path] ?? 180) + 180
+        refresh()
+    }
+
+    func refreshIfIdle() async {
+        guard NSApp.isActive, !busy, !automaticRefreshRunning, !previewLoading,
+              prompt == nil, !palette, let path = repo?.path else { return }
+        automaticRefreshRunning = true
+        defer { automaticRefreshRunning = false }
+        do {
+            let updated = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
+            guard repo?.path == path, !busy else { return }
+            if updated != repo { repo = updated }
+            if let selected = selectedFile, !previewLoading {
+                let generation = previewGeneration
+                if let current = updated.changes.first(where: { $0.path == selected.change.path }),
+                    selected.staged ? current.isStaged : current.isUnstaged {
+                    let latest = try await git.fileDiff(path, current, staged: selected.staged)
+                    guard repo?.path == path, previewGeneration == generation, selectedFile == selected, !busy else { return }
+                    if current != selected.change { selectedFile = SelectedFile(change: current, staged: selected.staged) }
+                    if latest != diff {
+                        invalidateFileContents()
+                        diff = latest
+                    }
+                } else if previewGeneration == generation { updateSelectedFile(selected) }
+            }
+        } catch { /* Manual refresh shows repository errors; silent polling avoids interrupting editing. */ }
+    }
+
+    func refresh() {
+        guard let path = repo?.path, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                repo = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
+                if let commit, !(repo?.commits.contains(where: { $0.id == commit.id }) ?? false) { selectWorktree() }
+                else if let selectedFile { updateSelectedFile(selectedFile) }
+            } catch { show(error.localizedDescription, error: true) }
+        }
+    }
+
+    func select(_ item: Commit) {
+        guard let path = repo?.path else { return }
+        invalidatePreview()
+        tab = .history; commit = item; selectedFile = nil; commitDetail = nil; commitFile = nil
+        inspectorVisible = true
+        loadCommitDetail(item, at: path)
+    }
+
+    private func loadCommitDetail(_ item: Commit, at path: URL) {
+        Task {
+            do {
+                let details = try await git.detail(path, item.id)
+                if repo?.path == path && commit?.id == item.id { commitDetail = details }
+            } catch { if repo?.path == path && commit?.id == item.id { show(error.localizedDescription, error: true) } }
+        }
+    }
+
+    func selectWorktree() {
+        invalidatePreview()
+        commit = nil; commitDetail = nil; selectedFile = nil; commitFile = nil; inspectorVisible = true
+    }
+
+    func navigate(_ destination: WorkspaceTab) {
+        tab = destination
+        if destination == .history {
+            ref = nil; query = ""; selectedFile = nil; commitFile = nil
+            invalidatePreview()
+        }
+        if destination == .changes { selectWorktree(); restoreWorkingFile() }
+        if destination == .files || destination == .activity { clearChangePreview() }
+    }
+
+    func browseFiles(at reference: Ref? = nil) {
+        ref = reference
+        tab = .files
+        clearChangePreview()
+    }
+
+    private func clearChangePreview() {
+        invalidatePreview()
+        selectedFile = nil; commit = nil; commitDetail = nil; commitFile = nil
+    }
+
+    private func restoreWorkingFile() {
+        guard let repo else { return }
+        let previous = lastWorkingFiles[repo.path.path]
+        let change = repo.changes.first(where: { $0.path == previous?.change.path }) ?? repo.changes.first
+        guard let change else { return }
+        let staged = previous?.change.path == change.path && previous?.staged == true ? change.isStaged : !change.isUnstaged && change.isStaged
+        selectFile(change, staged: staged)
+    }
+
+    func filter(_ reference: Ref) {
+        ref = reference; query = ""
+        if tab != .files { clearChangePreview(); tab = .history }
+    }
+
+    func selectFile(_ file: Change, staged: Bool) {
+        guard let path = repo?.path else { return }
+        let selection = SelectedFile(change: file, staged: staged)
+        lastWorkingFiles[path.path] = selection
+        invalidatePreview()
+        selectedFile = selection; tab = .changes; commit = nil; commitDetail = nil; commitFile = nil
+        previewLoading = true
+        let generation = previewGeneration
+        Task {
+            do {
+                let patch = try await git.fileDiff(path, file, staged: staged)
+                if repo?.path == path && previewGeneration == generation { diff = patch; previewLoading = false }
+            } catch {
+                guard previewGeneration == generation else { return }
+                previewLoading = false
+                // The repository can change between selecting a row and loading its patch.
+                if let updated = try? await git.overview(path, historyLimit: historyLimits[path.path] ?? 180),
+                   repo?.path == path, previewGeneration == generation, !busy {
+                    repo = updated
+                    if !updated.changes.contains(where: { $0.path == file.path }) { closePreview() }
+                }
+                if repo?.path == path && previewGeneration == generation { show(error.localizedDescription, error: true) }
+            }
+        }
+    }
+
+    func selectCommitFile(_ file: CommitFile) {
+        guard let path = repo?.path, let commit else { return }
+        invalidatePreview()
+        commitFile = file; selectedFile = nil; tab = .changes; previewLoading = true
+        let generation = previewGeneration
+        Task {
+            do {
+                let patch = try await git.commitFileDiff(path, commit.id, file.path, original: file.original)
+                if repo?.path == path && previewGeneration == generation { diff = patch; previewLoading = false }
+            } catch {
+                if previewGeneration == generation { previewLoading = false; show(error.localizedDescription, error: true) }
+            }
+        }
+    }
+
+    func loadFileContents() {
+        guard fileContents == nil, !fileContentsLoading, !previewLoading,
+              let path = repo?.path, let filePath = selectedFile?.change.path ?? commitFile?.path else { return }
+        let generation = fileContentsGeneration, staged = selectedFile?.staged ?? false
+        let commitId = commitFile == nil ? nil : commit?.id
+        fileContentsLoading = true; fileContentsError = nil
+        Task {
+            defer { if fileContentsGeneration == generation { fileContentsLoading = false } }
+            do {
+                let content = try await git.fileContents(path, path: filePath, staged: staged, commit: commitId)
+                if repo?.path == path && fileContentsGeneration == generation { fileContents = content }
+            } catch {
+                if repo?.path == path && fileContentsGeneration == generation { fileContentsError = error.localizedDescription }
+            }
+        }
+    }
+
+    func closePreview() {
+        invalidatePreview()
+        selectedFile = nil; commitFile = nil
+        if commit != nil { tab = .history }
+    }
+
+    func applyLines(_ ids: Set<Int>, action: LineAction) {
+        guard let selected = selectedFile, let path = repo?.path, !ids.isEmpty, !busy else { return }
+        let expected = diff
+        let execute = { [weak self] in
+            self?.executeLineAction(path: path, selected: selected, diff: expected, ids: ids, action: action)
+        }
+        if action == .discard {
+            prompt = Prompt(title: "Discard selected lines?",
+                description: "Discard \(ids.count) unstaged change(s) in \(selected.change.path). This replaces the selected working-tree edits with their indexed version.",
+                placeholder: "", button: "Discard lines", confirms: true) { _ in execute() }
+        } else { execute() }
+    }
+
+    private func executeLineAction(path: URL, selected: SelectedFile, diff expected: String, ids: Set<Int>, action: LineAction) {
+        guard !busy, repo?.path == path, selectedFile == selected, diff == expected else {
+            show("The file selection changed. Select the lines again.", error: true)
+            return
+        }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let result = try await git.performLineAction(path, change: selected.change, staged: selected.staged,
+                    expectedDiff: expected, selection: ids, action: action)
+                activity.insert(ActivityEntry(command: result.command, output: result.output, success: true), at: 0)
+                repo = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
+                if tab == .changes, selectedFile == selected { updateSelectedFile(selected) }
+                show(action == .stage ? "Selected lines staged" : action == .unstage ? "Selected lines unstaged" : "Selected lines discarded")
+            } catch {
+                activity.insert(ActivityEntry(command: "Line action", output: error.localizedDescription, success: false), at: 0)
+                if let updated = try? await git.overview(path, historyLimit: historyLimits[path.path] ?? 180) {
+                    repo = updated
+                    if tab == .changes, selectedFile == selected { updateSelectedFile(selected) }
+                }
+                show(error.localizedDescription, error: true)
+            }
+        }
+    }
+
+    private func updateSelectedFile(_ selected: SelectedFile) {
+        guard let change = repo?.changes.first(where: { $0.path == selected.change.path }) else {
+            closePreview()
+            if tab == .changes { restoreWorkingFile() }
+            return
+        }
+        let staged = selected.staged ? change.isStaged : !change.isUnstaged && change.isStaged
+        selectFile(change, staged: staged)
+    }
+
+    func run(_ action: GitAction, in expectedRepository: URL? = nil) {
+        guard let path = repo?.path, !busy else { return }
+        guard expectedRepository == nil || expectedRepository == path else {
+            show("The active repository changed. Repeat the operation in the intended repository.", error: true)
+            return
+        }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let result = try await git.perform(path, action)
+                activity.insert(ActivityEntry(command: result.command, output: result.output, success: true), at: 0)
+                repo = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
+                if case .commit(let committedMessage) = action, message == committedMessage { message = "" }
+                if let selectedFile { updateSelectedFile(selectedFile) }
+                show("Git operation completed")
+            } catch {
+                activity.insert(ActivityEntry(command: "Git operation", output: error.localizedDescription, success: false), at: 0)
+                if let updated = try? await git.overview(path, historyLimit: historyLimits[path.path] ?? 180) {
+                    repo = updated
+                    if let selectedFile { updateSelectedFile(selectedFile) }
+                }
+                show(error.localizedDescription, error: true)
+            }
+        }
+    }
+
+    func show(_ text: String, error: Bool = false) {
+        noticeTask?.cancel()
+        notice = text; noticeError = error
+        noticeTask = Task {
+            try? await Task.sleep(for: .seconds(error ? 9 : 3))
+            if !Task.isCancelled { notice = nil }
+        }
+    }
+
+    func newBranch() {
+        guard let repo else { return }
+        let path = repo.path
+        let selected = commit
+        let execute: (String, String?) -> Void = { [weak self] name, base in
+            self?.run(.branch(name, base), in: path)
+        }
+        if repo.headCommit == nil {
+            branchPrompt = BranchPrompt(selected: selected, headID: nil, headSubject: "Current working directory (no commits yet)", execute: execute)
+            return
+        }
+        Task {
+            do {
+                let head = try await git.headSummary(path)
+                guard self.repo?.path == path else { return }
+                branchPrompt = BranchPrompt(selected: selected, headID: head.id, headSubject: head.subject, execute: execute)
+            } catch { if self.repo?.path == path { show(error.localizedDescription, error: true) } }
+        } 
+    }
+
+    func newStash() {
+        guard let path = repo?.path else { return }
+        prompt = Prompt(title: "Stash changes", description: "Store staged, unstaged, and untracked changes for later.", placeholder: "Work in progress", button: "Stash changes") { [weak self] name in self?.run(.stash(name), in: path) }
+    }
+
+    func newTag() {
+        guard let commit, let path = repo?.path else { return }
+        prompt = Prompt(title: "Create tag", description: "Create a lightweight tag at \(commit.short).", placeholder: "v1.0.0", button: "Create tag") { [weak self] name in self?.run(.tag(name, commit.id), in: path) }
+    }
+
+    func mergeBranch() {
+        guard let repo else { return }
+        let path = repo.path
+        let options = repo.refs.filter { $0.kind == "local" && $0.name != repo.branch }.map(\.name)
+        guard !options.isEmpty else { show("No other local branches to merge."); return }
+        prompt = Prompt(title: "Merge branch", description: "Merge a local branch into \(repo.branch).", placeholder: "", button: "Merge", options: options) { [weak self] name in self?.run(.merge(name), in: path) }
+    }
+
+    func confirm(_ title: String, _ description: String, action: GitAction) {
+        guard let path = repo?.path else { return }
+        prompt = Prompt(title: title, description: description, placeholder: "", button: title, confirms: true) { [weak self] _ in self?.run(action, in: path) }
+    }
+}

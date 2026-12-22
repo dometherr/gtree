@@ -1,0 +1,9 @@
+# Gtree development instructions
+
+Read [development guidelines](docs/DEVELOPMENT.md), [architecture](docs/ARCHITECTURE.md), and [release workflow](docs/RELEASING.md) before changing the project.
+
+- Follow the documented PDCA cycle and work on a short-lived branch from the active release branch for each change. Cut release branches from `main`.
+- Keep changes focused, preserve existing behavior, and validate the native entry points affected by the work.
+- Use the test and build scripts locally before opening a pull request. Do not add or run GitHub Actions. Record actual verification and outstanding limitations in the pull request.
+- Integrate reviewed features into the release branch using squash merge. Fast-forward `main` only for an approved release.
+- Update the changelog for user-facing changes. Release tags and publication follow the release workflow and need maintainer authorization.

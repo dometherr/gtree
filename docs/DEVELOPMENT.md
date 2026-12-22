@@ -1,0 +1,50 @@
+# Development guidelines
+
+Gtree is a local-first native macOS application. Keep `GtreeCore` independent of the UI, use SwiftUI and AppKit for application behavior, and preserve Git's repository and index semantics. Read the [architecture](ARCHITECTURE.md) before making structural changes.
+
+## Work in short-lived branches
+
+Start each change from the active release branch, which is cut from the latest published `main`. Use `feat/<description>`, `fix/<description>`, `docs/<description>`, or `chore/<description>` for focused branches. Include an issue or specification identifier when one exists.
+
+```sh
+git switch release/0.5.0
+git switch -c feat/branch-file-search
+```
+
+Commit related changes together using concise Conventional Commit subjects, for example `feat(files): support branch file search`. Explain important decisions in the commit body. Keep generated builds, caches, temporary repositories, local configuration, credentials, and editor artifacts out of Git.
+
+Review the change against the active release branch and open a pull request to that branch when it is hosted. Describe the outcome, affected functionality, verification, observed limitations, and any user-facing changes. Resolve review feedback and ensure the native checks pass. Squash merge the approved change into the release branch with a descriptive conventional subject, then delete the feature branch when appropriate. Keep independent work isolated and fast-forward `main` only when the release is approved and tagged. Changes already integrated into `main` should be corrected with a new pull request or revert; do not rewrite shared history.
+
+## PDCA
+
+| Phase | Expected work |
+| --- | --- |
+| Plan | State the intended outcome, scope, constraints, acceptance criteria, and validation approach. |
+| Do | Implement the smallest complete change that satisfies the criteria, with appropriate documentation and regression coverage. |
+| Check | Build and run relevant automated tests. For UI changes, test the affected workflows in the actual native app, including compact window sizes and relevant empty or failure states. Record results. |
+| Act | Address findings, rerun affected checks, and document any remaining limitations before requesting review. |
+
+## Verification
+
+From the repository root, run the standard checks:
+
+```sh
+./scripts/test-native.sh
+./scripts/build-native.sh
+codesign --verify --strict build/Gtree.app
+git diff --check
+```
+
+Use isolated Git fixtures or the sample repository for tests that mutate repository state. Exercise the normal app entry points for functionality changes, and keep any real repository inspection read-only unless the user authorizes changes.
+
+Run the validation scripts locally on the feature branch and repeat them on the integrated release branch. Record the results with the review before integrating. GitHub Actions are not used for this project. Configure squash merging and disallow force pushes on the published `main` branch in the repository settings.
+
+## Code and dependency standards
+
+- Prefer existing types and APIs, use clear names and keep logic in the appropriate layer.
+- Keep repository mutations explicit and validated. Handle stale previews, errors, cancellation and unsupported states.
+- Preserve native text selection, keyboard operation, accessibility labels and responsive panel behavior.
+- Keep the application local-first. Bundle required resources, document dependency versions and preserve their licenses. Read the [renderer dependency notes](../Sources/GtreeApp/Markdown/Renderer/vendor/README.md) when updating Markdown or Mermaid.
+- Record user-facing changes in [CHANGELOG.md](../CHANGELOG.md) under Unreleased. Avoid committing private data or credentials.
+
+See [release workflow](RELEASING.md) for versioning and publishing.
