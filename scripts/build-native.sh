@@ -11,5 +11,7 @@ cp "$bin_path/Gtree" build/Gtree.app/Contents/MacOS/Gtree
 cp Packaging/Info.plist build/Gtree.app/Contents/Info.plist
 cp Resources/AppIcon.icns Resources/AppIcon.png build/Gtree.app/Contents/Resources/
 ditto "$bin_path/Gtree_Gtree.bundle" build/Gtree.app/Contents/Resources/Gtree_Gtree.bundle
+ditto "$bin_path/SwiftTerm_SwiftTerm.bundle" build/Gtree.app/Contents/Resources/SwiftTerm_SwiftTerm.bundle
+ditto Resources/ThirdParty build/Gtree.app/Contents/Resources/ThirdParty
 codesign --force --sign - build/Gtree.app
 echo "Built $PWD/build/Gtree.app"

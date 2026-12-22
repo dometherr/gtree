@@ -8,9 +8,12 @@ let package = Package(
         .executable(name: "Gtree", targets: ["Gtree"]),
         .library(name: "GtreeCore", targets: ["GtreeCore"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.19.0")
+    ],
     targets: [
         .target(name: "GtreeCore"),
-        .executableTarget(name: "Gtree", dependencies: ["GtreeCore"], path: "Sources/GtreeApp",
+        .executableTarget(name: "Gtree", dependencies: ["GtreeCore", .product(name: "SwiftTerm", package: "SwiftTerm")], path: "Sources/GtreeApp",
             resources: [.copy("Markdown/Renderer")]),
         .testTarget(name: "GtreeCoreTests", dependencies: ["GtreeCore"])
     ],

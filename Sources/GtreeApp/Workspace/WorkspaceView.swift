@@ -6,6 +6,7 @@ struct WorkspaceView: View {
     @ObservedObject var model: WorkspaceModel
     @State private var previewMode: PreviewMode = .unified
     @State private var diffScrollCache = DiffScrollCache()
+    @StateObject private var terminals = TerminalSessions()
     @AppStorage("sidebarWidth") private var sidebarWidth = 224.0
     @AppStorage("inspectorWidth") private var inspectorWidth = 354.0
     @AppStorage("translucentWindow") private var translucentWindow = true
@@ -50,6 +51,14 @@ struct WorkspaceView: View {
                         Button("Explore sample repository", action: model.openDemo).buttonStyle(SoftButton())
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                if terminals.visible, let repo = model.repo {
+                    TerminalPanel(sessions: terminals, repository: repo) {
+                        terminals.restart(repository: repo, reference: model.ref, git: model.git)
+                    }
+                    .frame(height: 238)
+                    .padding(.horizontal, 10).padding(.bottom, 7)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
                 statusbar
             }
             if let notice = model.notice {
@@ -75,11 +84,15 @@ struct WorkspaceView: View {
         .animation(motion, value: model.tab)
         .animation(motion, value: model.repo?.path)
         .animation(motion, value: model.notice)
+        .animation(motion, value: terminals.visible)
         .preferredColorScheme(.dark)
         .frame(minWidth: 850, minHeight: 560)
         .sheet(item: $model.prompt) { prompt in PromptView(prompt: prompt) }
         .sheet(item: $model.branchPrompt) { prompt in BranchPromptView(prompt: prompt) }
         .sheet(isPresented: $model.palette) { PaletteView(model: model) }
+        .onChange(of: model.repo?.path, initial: true) { _, path in terminals.selectRepository(path) }
+        .onChange(of: model.repositoryTabs) { _, tabs in terminals.retainRepositories(Set(tabs.map(\.path))) }
+        .onDisappear { terminals.closeAll() }
         .task { await model.start() }
         .task {
             while !Task.isCancelled {
@@ -154,6 +167,9 @@ struct WorkspaceView: View {
                 .accessibilityLabel("Quick actions").help("Quick actions · ⌘ K")
             GlyphButton(symbol: model.overviewVisible ? "rectangle.topthird.inset.filled" : "rectangle.topthird.inset", label: "Toggle overview") { model.overviewVisible.toggle() }
             GlyphButton(symbol: "sidebar.right", label: "Toggle inspector") { model.inspectorVisible.toggle() }.disabled(model.tab == .files)
+            GlyphButton(symbol: terminals.visible ? "terminal.fill" : "terminal", label: "Toggle terminal") {
+                if let repo = model.repo { terminals.toggle(repository: repo, reference: model.ref, git: model.git) }
+            }.disabled(model.repo == nil).keyboardShortcut("j", modifiers: .command)
         }
         .frame(height: 44)
         .padding(.horizontal, 15)
