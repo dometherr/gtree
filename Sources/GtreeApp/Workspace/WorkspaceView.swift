@@ -22,12 +22,14 @@ struct WorkspaceView: View {
                 if let repo = model.repo {
                     GeometryReader { geometry in
                         let width = geometry.size.width
-                        let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 0
+                        let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
                         let right = model.inspectorVisible && model.tab != .files ? min(max(250, inspectorWidth), max(250, width - left - 340)) : 0
                         HStack(alignment: .top, spacing: 0) {
                             if model.sidebarVisible {
                                 Sidebar(model: model, repo: repo).frame(width: left).transition(.move(edge: .leading).combined(with: .opacity))
                                 PaneDivider(width: $sidebarWidth, renderedWidth: left, direction: 1, minimum: 180, maximum: min(380, width * 0.31), defaultWidth: 224)
+                            } else {
+                                SidebarRail(model: model, repo: repo).frame(width: left).transition(.opacity)
                             }
                             VStack(spacing: 9) {
                                 if model.overviewVisible { RepositoryHeader(repo: repo).transition(.opacity.combined(with: .move(edge: .top))) }
@@ -125,7 +127,7 @@ struct WorkspaceView: View {
                     .font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.accent)
                 Text("gtree").font(.system(size: 21, weight: .semibold)).tracking(-0.8).foregroundStyle(Theme.text)
             }
-            GlyphButton(symbol: "sidebar.left", label: "Toggle sidebar") { model.sidebarVisible.toggle() }
+            GlyphButton(symbol: "sidebar.left", label: model.sidebarVisible ? "Collapse sidebar" : "Expand sidebar") { model.sidebarVisible.toggle() }
             Rectangle().fill(Theme.border).frame(width: 1, height: 22)
             HStack(spacing: 3) {
                 toolbarAction("arrow.clockwise", "Fetch", compact: compact) { model.run(.fetch) }

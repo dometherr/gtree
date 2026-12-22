@@ -79,8 +79,7 @@ struct Sidebar: View {
     }
 
     private func nav(_ tab: WorkspaceTab, count: Int?) -> some View {
-        let isHistoricalDiff = model.tab == .changes && model.commitFile != nil
-        let selected = isHistoricalDiff ? tab == .history : model.tab == tab && (tab != .history || model.ref == nil)
+        let selected = model.navigationSelected(tab)
         return Button { model.navigate(tab) } label: {
             HStack(spacing: 9) {
                 Image(systemName: tab.icon).font(.system(size: 13, weight: .medium)).frame(width: 17)
@@ -144,6 +143,13 @@ struct Sidebar: View {
                 if refs.isEmpty { Text("None").font(.system(size: 10)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 15) }
             }
         }
+    }
+}
+
+extension WorkspaceModel {
+    func navigationSelected(_ tab: WorkspaceTab) -> Bool {
+        let historical = self.tab == .changes && commitFile != nil
+        return historical ? tab == .history : self.tab == tab && (tab != .history || ref == nil)
     }
 }
 
