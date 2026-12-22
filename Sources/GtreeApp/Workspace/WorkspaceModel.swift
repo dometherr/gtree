@@ -65,6 +65,7 @@ final class WorkspaceModel: ObservableObject {
     let git = GitService()
     @Published var repo: Repository?
     @Published private(set) var repositoryTabs: [RepositoryTab] = []
+    @Published private(set) var recentRepositories = RecentRepositoryHistory(data: UserDefaults.standard.data(forKey: "recentRepositoriesV1"))
     @Published var sidebarVisible = true
     @Published var overviewVisible = true
     @Published var commitFile: CommitFile?
@@ -160,6 +161,7 @@ final class WorkspaceModel: ObservableObject {
 
     private func install(_ repository: Repository, activate shouldActivate: Bool = true) {
         let entry = RepositoryTab(path: repository.path, name: repository.name)
+        recordRecent(entry)
         if !repositoryTabs.contains(entry) { repositoryTabs.append(entry) }
         if sessions[entry.id] == nil {
             sessions[entry.id] = RepositorySession(repository: repository, tab: .history, commit: nil,
@@ -169,6 +171,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     private func activate(_ entry: RepositoryTab) {
+        recordRecent(entry)
         if repo?.path == entry.path { return }
         saveSession()
         guard let session = sessions[entry.id] else { return }
@@ -230,6 +233,23 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func open(_ url: URL) { openRepositories([url]) }
+
+    func openRecent(_ entry: RecentRepository) { openRepositories([entry.path]) }
+
+    func clearRecentRepositories() {
+        recentRepositories.clear()
+        persistRecentRepositories()
+    }
+
+    private func recordRecent(_ entry: RepositoryTab) {
+        if recentRepositories.entries.first?.id == entry.id && recentRepositories.entries.first?.name == entry.name { return }
+        recentRepositories.record(path: entry.path, name: entry.name)
+        persistRecentRepositories()
+    }
+
+    private func persistRecentRepositories() {
+        UserDefaults.standard.set(recentRepositories.encoded(), forKey: "recentRepositoriesV1")
+    }
 
     func openRepositories(_ urls: [URL]) {
         guard !busy else { return }

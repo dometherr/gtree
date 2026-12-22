@@ -28,6 +28,7 @@ struct GtreeApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("Open Repositories…", action: model.chooseRepository).keyboardShortcut("o", modifiers: .command)
                 Button("New Repository Tab…", action: model.chooseRepository).keyboardShortcut("t", modifiers: .command)
+                Menu("Open Recent Repository") { RecentRepositoryMenuContents(model: model) }
                 Button("Close Repository Tab") { if let active = model.repositoryTabs.first(where: { $0.path == model.repo?.path }) { model.closeRepository(active) } }.keyboardShortcut("w", modifiers: [.command, .shift])
                 Button("Open Sample", action: model.openDemo)
             }

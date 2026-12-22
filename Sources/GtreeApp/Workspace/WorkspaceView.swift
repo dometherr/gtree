@@ -48,6 +48,7 @@ struct WorkspaceView: View {
                         ProgressView().controlSize(.large).opacity(model.busy ? 1 : 0)
                         Text("Open a repository").font(.system(size: 25, weight: .semibold)).foregroundStyle(Theme.text)
                         Button("Choose repository…", action: model.chooseRepository).buttonStyle(AccentButton())
+                        RecentRepositoryMenu(model: model)
                         Button("Explore sample repository", action: model.openDemo).buttonStyle(SoftButton())
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -206,6 +207,7 @@ struct WorkspaceView: View {
             .fixedSize(horizontal: false, vertical: true)
             GlyphButton(symbol: "plus", label: "Add repository tab", action: model.chooseRepository)
                 .disabled(model.busy)
+            RecentRepositoryMenu(model: model, compact: true)
             Spacer(minLength: 0)
         }.padding(.horizontal, 12).frame(height: 38)
             .background(Theme.canvas.opacity(translucent ? 0.42 : 1))
