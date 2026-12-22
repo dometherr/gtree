@@ -98,6 +98,7 @@ struct SidebarRail: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+        .frame(width: 36, height: 36)
         .pointerTarget()
         .accessibilityLabel(title)
         .help("\(title) · \(refs.count)")
@@ -114,6 +115,7 @@ struct SidebarRail: View {
             }
         } label: { menuIcon("archivebox") }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .frame(width: 36, height: 36)
         .pointerTarget().accessibilityLabel("Stashes").help("Stashes · \(repo.stashes.count)")
     }
 
@@ -125,6 +127,7 @@ struct SidebarRail: View {
             }
         } label: { menuIcon("square.on.square") }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .frame(width: 36, height: 36)
         .pointerTarget().accessibilityLabel("Worktrees").help("Worktrees · \(repo.worktrees.count)")
     }
 }

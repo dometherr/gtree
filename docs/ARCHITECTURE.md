@@ -45,6 +45,12 @@ The UI consumes the public Git core API, and the core has no UI dependency. GitS
 
 Workspace state tracks the active repository and independently restores tabs and drafts. Repository inspection and mutation run asynchronously, and selected-file previews are protected from stale results. Git status, references and history are read from machine-readable Git output.
 
+The workspace persists a bounded, deduplicated recent-repository list in user defaults. The expanded sidebar and compact icon rail share the same repository navigation state.
+
+## History rewriting
+
+The core prepares a squash plan against the checked-out branch's current HEAD and verifies the same state again before execution. A clean worktree and contiguous linear segment are required. A private sequence editor validates Git's rebase plan and changes only the selected descendant commits to squash entries. Other references are left untouched. The UI presents the selected range and asks for confirmation before invoking Git.
+
 ## Terminal sessions
 
 The terminal uses SwiftTerm 1.19.0 with a local login shell and a pseudo-terminal. SwiftPM locks the dependency in `Package.resolved`; the native build includes its resources and license notices in the application bundle. The shell works offline once built.

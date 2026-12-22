@@ -125,7 +125,6 @@ struct HistoryView: View {
             Button("Cancel", action: cancelSquash).buttonStyle(SoftButton(compact: true))
             Button("Merge commits") {
                 model.confirmSquash(plan, count: squashCount)
-                cancelSquash()
             }.buttonStyle(AccentButton()).disabled(squashCount == 0 || model.busy)
         }.padding(12).background(Theme.accent.opacity(0.06))
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
@@ -217,7 +216,7 @@ struct HistoryView: View {
             .help(commit.subject)
             .contextMenu {
                 Button("Merge with…") { startSquash(commit) }
-                    .disabled(model.busy || loadingSquash || !repo.changes.isEmpty || repo.headCommit == commit.id)
+                    .disabled(model.busy || loadingSquash)
                 Divider()
                 Button("Copy commit hash") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(commit.id, forType: .string) }
                 Button("Cherry-pick") { model.confirm("Cherry-pick commit", "Apply \(commit.short) to \(repo.branch).", action: .cherryPick(commit.id)) }
