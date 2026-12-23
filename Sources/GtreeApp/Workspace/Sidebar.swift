@@ -152,6 +152,7 @@ struct Sidebar: View {
                             .contextMenu {
                                 Button("Browse files") { model.browseFiles(at: ref) }
                                 if ref.kind == "local" || ref.kind == "remote" {
+                                    Button("Compare branch…") { model.compareBranch(ref) }
                                     Divider()
                                     Button(ref.kind == "local" ? "Delete local branch…" : "Delete remote branch…", role: .destructive) {
                                         model.prepareBranchDeletion(ref)

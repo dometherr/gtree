@@ -77,6 +77,19 @@ public struct CommitDetail: Sendable {
     public let stats: String
 }
 
+public struct BranchComparison: Sendable {
+    public let repository: URL
+    public let source: Ref
+    public let target: Ref
+    public let sourceCommit: String
+    public let targetCommit: String
+    public let sourceOnlyCommits: Int
+    public let targetOnlyCommits: Int
+    public let hasCommonAncestor: Bool
+    public let files: [CommitFile]
+    public let stats: String
+}
+
 public struct GitResult: Sendable {
     public let command: String
     public let output: String

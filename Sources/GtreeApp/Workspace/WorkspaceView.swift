@@ -54,7 +54,7 @@ struct WorkspaceView: View {
                     GeometryReader { geometry in
                         let width = geometry.size.width
                         let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
-                        let showGitInspector = model.inspectorVisible && model.tab != .files && model.tab != .reviews
+                        let showGitInspector = model.inspectorVisible && model.tab != .files && model.tab != .reviews && model.tab != .compare
                         let right = showGitInspector ? min(max(250, inspectorWidth), max(250, width - left - 340)) : 0
                         HStack(alignment: .top, spacing: 0) {
                             if model.sidebarVisible {
@@ -131,6 +131,7 @@ struct WorkspaceView: View {
         case .changes: DiffWorkspace(model: model, mode: $previewMode, scrollCache: diffScrollCache)
         case .activity: ActivityView(model: model)
         case .files: BranchFilesView(model: model, repo: repo).id(repo.path)
+        case .compare: BranchComparisonView(model: model, repository: repo).id(repo.path)
         case .reviews:
             HostedReviewWorkspace(model: model.reviewSession(for: repo.path), repository: repo, inspectorVisible: $model.inspectorVisible) { remote in
                 model.run(.fetchRemote(remote), in: repo.path)

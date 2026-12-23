@@ -71,6 +71,10 @@ The terminal panel persists its preferred height and clamps it to the available 
 
 Branch browsing reads immutable Git tree and blob objects. The selected reference resolves to its current commit ID, and the browser lists folders and all committed files using NUL-delimited tree output. Files are previewed directly from their blob object IDs. The checked-out branch, index and working tree remain independent of the browser selection. Preview reads are bounded to 2 MB and binary data is handled separately from UTF-8 text. AppKit stores exact source text for selection and syntax highlighting, while a clipped sibling view renders the visible line numbers outside the text storage.
 
+## Branch comparison
+
+The Compare workspace accepts two local or remote-tracking branch references. GitService checks the complete ref names and resolves both tips to immutable commit IDs. It reports the source-only and target-only commit counts, whether the branches share an ancestor, and the file changes between the two committed trees. Selected-file diffs use the same captured IDs and rename-aware path parsing even if a reference moves while the comparison is open. The native workspace reuses unified and split diff editors and supports reversing the comparison direction. A refresh resolves both tips again. The checkout, staging area and working files are independent of the comparison.
+
 ## Line-level operations
 
 The diff engine parses Git's unified patch into typed lines with stable identities within the current preview. Gtree selects additions and deletions and reconstructs the desired content from validated source lines. It creates a context-rich patch with Git and uses Git's applicability check before applying the patch to either the index or working tree. It rejects stale previews. Unstaged content, index contents and committed content are distinct surfaces, which is central to predictable staging behavior.

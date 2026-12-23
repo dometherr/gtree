@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compare any two local or remote-tracking branches in a dedicated read-only workspace with commit divergence, changed files, and unified/split committed diffs.
+
 - Choose source and target from the selected host’s published branches in a larger, searchable pull request composer with remote refresh and verified branch revisions.
 
 - Present line discussions as rounded, softly translucent bubbles with emerald highlights, and refresh GitHub access on return from repository selection.
