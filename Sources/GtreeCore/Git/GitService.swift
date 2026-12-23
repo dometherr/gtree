@@ -199,6 +199,7 @@ public actor GitService {
             args = ["switch", "-c", name] + (commit.map { [$0] } ?? [])
         case .switchBranch(let name): try validateBranch(directory, name); args = ["switch", "--", name]
         case .merge(let name): try validateBranch(directory, name); args = ["merge", "--no-edit", "--", name]
+        case .deleteBranch(let plan): return try deleteBranch(directory, plan: plan)
         case .fetch: args = ["fetch", "--all"]
         case .pull: args = ["pull", "--ff-only"]
         case .push: args = ["push"]

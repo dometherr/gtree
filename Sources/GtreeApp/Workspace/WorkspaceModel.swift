@@ -25,6 +25,7 @@ struct Prompt: Identifiable {
     let button: String
     var options: [String] = []
     var confirms = false
+    var requiredValue: String? = nil
     let execute: (String) -> Void
 }
 
@@ -554,6 +555,7 @@ final class WorkspaceModel: ObservableObject {
                 activity.insert(ActivityEntry(command: result.command, output: result.output, success: true), at: 0)
                 repo = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
                 if case .commit(let committedMessage) = action, message == committedMessage { message = "" }
+                if case .deleteBranch(let plan) = action, ref?.id == plan.reference.id { ref = nil }
                 if let selectedFile { updateSelectedFile(selectedFile) }
                 show("Git operation completed")
             } catch {
@@ -612,6 +614,26 @@ final class WorkspaceModel: ObservableObject {
         let options = repo.refs.filter { $0.kind == "local" && $0.name != repo.branch }.map(\.name)
         guard !options.isEmpty else { show("No other local branches to merge."); return }
         prompt = Prompt(title: "Merge branch", description: "Merge a local branch into \(repo.branch).", placeholder: "", button: "Merge", options: options) { [weak self] name in self?.run(.merge(name), in: path) }
+    }
+
+    func prepareBranchDeletion(_ reference: Ref) {
+        guard let path = repo?.path, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let plan = try await git.prepareBranchDeletion(path, reference: reference)
+                let remote = plan.remote
+                let place = remote.map { "remote \($0)" } ?? "this local repository"
+                let needsTypedConfirmation = plan.status == .unmerged
+                prompt = Prompt(title: remote == nil ? "Delete local branch?" : "Delete remote branch?",
+                    description: "Delete \(plan.branch) from \(place) at \(reference.commit.prefix(8)). \(plan.description) The other copy of the branch, if present, is unaffected.",
+                    placeholder: "Type \(plan.branch) to confirm", button: "Delete branch",
+                    confirms: !needsTypedConfirmation, requiredValue: needsTypedConfirmation ? plan.branch : nil) { [weak self] _ in
+                    self?.run(.deleteBranch(plan), in: path)
+                }
+            } catch { show(error.localizedDescription, error: true) }
+        }
     }
 
     func confirm(_ title: String, _ description: String, action: GitAction) {

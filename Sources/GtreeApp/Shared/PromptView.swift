@@ -25,7 +25,7 @@ struct PromptView: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.buttonStyle(SoftButton()).keyboardShortcut(.cancelAction)
                 Button(prompt.button) { dismiss(); prompt.execute(value) }.buttonStyle(AccentButton())
-                    .disabled(!prompt.confirms && value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(prompt.requiredValue.map { value != $0 } ?? (!prompt.confirms && value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                     .keyboardShortcut(.defaultAction)
             }
         }.padding(24).frame(width: 430)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Delete local or remote branches with confirmation, protected-branch checks, and verification of the branch revision.
+
 ## 0.6.0
 
 - Reclaim workspace space with compact repository tabs and a padded, translucent movable palette for Git actions and view controls. It starts near the top center and remembers its location across launches.

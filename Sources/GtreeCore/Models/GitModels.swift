@@ -85,6 +85,7 @@ public struct GitResult: Sendable {
 public enum GitAction: Sendable {
     case stage([String]), unstage([String]), stageAll, commit(String)
     case branch(String, String?), switchBranch(String), merge(String)
+    case deleteBranch(BranchDeletionPlan)
     case fetch, pull, push, stash(String), stashApply(String)
     case tag(String, String), revert(String), cherryPick(String)
 }
