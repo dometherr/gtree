@@ -16,6 +16,9 @@ struct HostedReviewWorkspace: View {
     @State private var split = false
     @State private var wrap = true
     @State private var selectedLines: Set<Int> = []
+    @State private var selectedSide: HostedLineAnchor.Side?
+    @State private var inlineThreadIDs: Set<String> = []
+    @State private var selectedLineReview: UUID?
     @State private var lines: [DiffLine] = []
     @State private var pendingAnchor: HostedLineAnchor?
     @State private var reveal: DiffRevealRequest?
@@ -79,6 +82,7 @@ struct HostedReviewWorkspace: View {
         .onDisappear(perform: model.cancelRead)
         .onChange(of: model.selectedFile, initial: true) { _, file in
             lines = file?.lines ?? []; selectedLines = []; reveal = nil
+            selectedSide = nil; inlineThreadIDs = []; selectedLineReview = nil
             if let anchor = pendingAnchor, file?.path == anchor.path { revealAnchor(anchor); pendingAnchor = nil }
         }
         .sheet(isPresented: $composer) { HostedRequestComposer(model: model, agent: model.agentReview, branch: repository.branch) }
@@ -277,7 +281,7 @@ struct HostedReviewWorkspace: View {
         VStack(spacing: 0) {
             ReviewTabs(options: [false, true], selection: $showAI) { $0 ? "AI Review" : "Discussion" }
                 .padding(.horizontal, 12).padding(.top, 11)
-            if showAI { AgentReviewPanel(model: model, agent: model.agentReview, localRevision: nil) }
+            if showAI { AgentReviewPanel(model: model, agent: model.agentReview, localRevision: nil, selectedLineIDs: selectedLines, selectionRequest: selectedLineReview) }
             else { discussionPanel }
         }
     }
@@ -294,7 +298,7 @@ struct HostedReviewWorkspace: View {
                 }
                 Text("\(model.files.count) files").font(.system(size: 10)).foregroundStyle(Theme.muted)
                 Spacer(minLength: 0)
-                Button(split ? "Split" : "Unified") { split.toggle() }.buttonStyle(SoftButton(compact: true)).help("Toggle diff layout")
+                Button(split ? "Split" : "Unified") { split.toggle(); selectedSide = nil }.buttonStyle(SoftButton(compact: true)).help("Toggle diff layout")
                 GlyphButton(symbol: "text.alignleft", label: "Toggle line wrapping") { wrap.toggle() }.frame(width: 25)
                 GlyphButton(symbol: "doc.on.doc", label: "Copy diff") {
                     if let patch = model.selectedFile?.patch { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(patch, forType: .string) }
@@ -302,19 +306,105 @@ struct HostedReviewWorkspace: View {
             }.padding(9).background(Theme.canvas.opacity(0.5))
             if let file = model.selectedFile, !lines.isEmpty, file.patch != nil {
                 HStack {
-                    Text(selectedLines.isEmpty ? "Select a line number to comment" : "\(selectedLines.count) selected").font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                    Spacer()
+                    Text(selectedLines.isEmpty ? "Select line numbers to review" : "\(selectedLines.count) selected").font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                    Spacer(minLength: 3)
+                    if !lineDiscussions.isEmpty {
+                        ReviewChooser(label: "\(lineDiscussions.count) \(lineDiscussions.count == 1 ? "discussion" : "discussions")", symbol: "bubble.left", options: lineDiscussions.map(\.id), selection: nil, action: { id in
+                            inlineThreadIDs = [id]
+                            if let anchor = lineDiscussions.first(where: { $0.id == id })?.anchor { revealAnchor(anchor) }
+                        }) { id in
+                            if let thread = lineDiscussions.first(where: { $0.id == id }), let anchor = thread.anchor {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("\(anchor.side == .old ? "Before" : "After") · Line \(anchor.line)").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
+                                    Text(thread.comments.first?.body ?? "Discussion").font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
+                                }
+                            }
+                        }
+                    }
+                    Button {
+                        selectedLineReview = UUID(); showAI = true; inspectorVisible = true; compactDiscussion = true
+                    } label: { Label("Review selection", systemImage: "sparkles") }
+                        .buttonStyle(SoftButton(compact: true)).disabled(!hasReviewableSelection || model.request?.revision == nil)
                     Button("Comment on line") {
                         if let anchor = selectionAnchor(file) { model.anchor = anchor; model.replyingTo = nil; inspectorVisible = true; compactDiscussion = true; showAI = false }
                     }.buttonStyle(SoftButton(compact: true)).disabled(selectionAnchor(file) == nil || model.request?.state != .open || model.writing)
                 }.padding(.horizontal, 10).padding(.vertical, 5)
-                if split { SplitDiffView(lines: lines, wrap: wrap, selection: $selectedLines) }
-                else {
+                if !inlineThreadIDs.isEmpty { inlineDiscussion }
+                let markers = lineMarkers
+                if split {
+                    SplitDiffView(lines: lines, wrap: wrap, selection: $selectedLines,
+                                  oldReviewMarkers: markers.old.mapValues(\.count), newReviewMarkers: markers.new.mapValues(\.count),
+                                  onReviewMarker: { id, old in showLineDiscussion(id, side: old ? .old : .new, markers: markers) },
+                                  onSelectSide: { selectedSide = $0 ? .old : .new })
+                } else {
                     NativeDiffEditor(lines: lines, source: false, wrap: wrap, scrollKey: "review|\(model.request?.revision?.head ?? "")|\(file.path)",
-                                     scrollCache: scrollCache, reveal: reveal, selection: $selectedLines)
+                                     scrollCache: scrollCache, reveal: reveal,
+                                     reviewMarkers: markers.old.merging(markers.new, uniquingKeysWith: +).mapValues(\.count),
+                                     onReviewMarker: { id in showLineDiscussion(id, side: nil, markers: markers) }, selection: $selectedLines)
                 }
             } else { empty("Diff preview unavailable", "Select a changed file with an available text patch.", "doc.text.magnifyingglass") }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(7)
+    }
+
+    private var hasReviewableSelection: Bool {
+        lines.contains { selectedLines.contains($0.id) && ($0.oldNumber != nil || $0.newNumber != nil) }
+    }
+
+    private var lineDiscussions: [HostedDiscussion] {
+        guard let file = model.selectedFile else { return [] }
+        return model.discussions.filter { !$0.outdated && $0.anchor?.path == file.path }
+    }
+
+    private typealias LineMarkers = (old: [Int: [String]], new: [Int: [String]])
+
+    private var lineMarkers: LineMarkers {
+        var oldIDs: [Int: Int] = [:], newIDs: [Int: Int] = [:]
+        for line in lines {
+            if let number = line.oldNumber { oldIDs[number] = line.id }
+            if let number = line.newNumber { newIDs[number] = line.id }
+        }
+        var old: [Int: [String]] = [:], new: [Int: [String]] = [:]
+        for thread in lineDiscussions {
+            guard let anchor = thread.anchor else { continue }
+            if anchor.side == .old, let id = oldIDs[anchor.line] { old[id, default: []].append(thread.id) }
+            if anchor.side == .new, let id = newIDs[anchor.line] { new[id, default: []].append(thread.id) }
+        }
+        return (old, new)
+    }
+
+    private func showLineDiscussion(_ id: Int, side: HostedLineAnchor.Side?, markers: LineMarkers) {
+        selectedLines = [id]
+        selectedSide = side
+        inlineThreadIDs = Set((side == .new ? [] : markers.old[id] ?? []) + (side == .old ? [] : markers.new[id] ?? []))
+    }
+
+    private var inlineDiscussion: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("Line discussions", systemImage: "bubble.left.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
+                Spacer()
+                GlyphButton(symbol: "xmark", label: "Close line discussions") { inlineThreadIDs = [] }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(lineDiscussions.filter { inlineThreadIDs.contains($0.id) }) { thread in
+                        if let anchor = thread.anchor {
+                            Text("\(anchor.side == .old ? "Before" : "After") · Line \(anchor.line)\(thread.resolved == true ? " · Resolved" : "")")
+                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.secondary)
+                        }
+                        ForEach(thread.comments) { comment in
+                            Text("@\(comment.author)").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.accent)
+                            Text(comment.body).font(.system(size: 12)).foregroundStyle(Theme.text).textSelection(.enabled)
+                        }
+                        if thread.canReply && model.request?.state == .open {
+                            Button("Reply") {
+                                model.replyingTo = thread; model.anchor = nil; showAI = false; inspectorVisible = true; compactDiscussion = true
+                            }.buttonStyle(SoftButton(compact: true)).disabled(model.loading || model.writing)
+                        }
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.compactScrollbars().frame(height: min(135, CGFloat(lineDiscussions.filter { inlineThreadIDs.contains($0.id) }.reduce(0) { $0 + $1.comments.count }) * 65 + 20))
+        }.padding(10).background(Theme.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 9)).padding(.horizontal, 8)
     }
 
     private var discussionPanel: some View {
@@ -369,6 +459,7 @@ struct HostedReviewWorkspace: View {
 
     private func selectionAnchor(_ file: HostedReviewFile) -> HostedLineAnchor? {
         guard selectedLines.count == 1, let selected = selectedLines.first, let line = lines.first(where: { $0.id == selected }) else { return nil }
+        if selectedSide == .old, let old = line.oldNumber { return HostedLineAnchor(path: file.path, side: .old, line: old) }
         if let new = line.newNumber { return HostedLineAnchor(path: file.path, side: .new, line: new) }
         if let old = line.oldNumber { return HostedLineAnchor(path: file.path, side: .old, line: old) }
         return nil
@@ -384,6 +475,7 @@ struct HostedReviewWorkspace: View {
     private func revealAnchor(_ anchor: HostedLineAnchor) {
         guard let line = lines.first(where: { anchor.side == .old ? $0.oldNumber == anchor.line : $0.newNumber == anchor.line }) else { return }
         selectedLines = [line.id]
+        selectedSide = anchor.side
         reveal = DiffRevealRequest(lineID: line.id)
     }
 

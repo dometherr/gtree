@@ -6,6 +6,10 @@ struct SplitDiffView: View {
     let lines: [DiffLine]
     let wrap: Bool
     @Binding var selection: Set<Int>
+    var oldReviewMarkers: [Int: Int] = [:]
+    var newReviewMarkers: [Int: Int] = [:]
+    var onReviewMarker: ((Int, Bool) -> Void)? = nil
+    var onSelectSide: ((Bool) -> Void)? = nil
     @State private var anchor: Int?
     @State private var beforeScroll = PinnedHorizontalScroll()
     @State private var afterScroll = PinnedHorizontalScroll()
@@ -222,7 +226,17 @@ struct SplitDiffView: View {
                 }
             }
             .contentShape(Rectangle())
-            .onTapGesture { if let line { choose(line) } }
+            .onTapGesture { if let line { onSelectSide?(old); choose(line) } }
+            .overlay(alignment: .topLeading) {
+                if showGutter, let line, let count = (old ? oldReviewMarkers : newReviewMarkers)[line.id], let onReviewMarker {
+                    Button { onReviewMarker(line.id, old) } label: {
+                        Text(count > 9 ? "+" : String(count)).font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.black).frame(width: 13, height: 14)
+                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 4))
+                    }.buttonStyle(.plain).padding(.top, 5).padding(.leading, 3)
+                        .help("Open line discussions").accessibilityLabel("\(count) line discussions")
+                }
+            }
             .contextMenu {
                 if let line {
                     Button("Copy line") {
@@ -232,7 +246,7 @@ struct SplitDiffView: View {
                 }
             }
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { if let line { choose(line) } }
+            .accessibilityAction { if let line { onSelectSide?(old); choose(line) } }
     }
 
     private func choose(_ line: DiffLine) {

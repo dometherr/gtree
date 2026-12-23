@@ -1,3 +1,4 @@
+import CryptoKit
 import GtreeCore
 import SwiftUI
 
@@ -66,11 +67,12 @@ final class PrivateAgentReview: ObservableObject {
 
     func run(context: AgentReviewContext, purpose: AgentReviewPurpose, question: String = "") {
         let contextKey = key
-        let scope = [context.revision] + context.files.map(\.path)
+        let scope = [context.revision] + context.files.map { file in
+            "\(file.path)|\(SHA256.hash(data: Data(file.content.utf8)))"
+        }
         var history = purpose == .question && chatScope == scope ? messages : []
         if purpose == .question, reviewScope == scope, !summary.isEmpty {
-            let details = findings.map { "\($0.finding.path):\($0.finding.line) \($0.message)" }.joined(separator: "\n")
-            history.insert(AgentReviewMessage(role: "assistant", text: String((summary + "\n" + details).prefix(10_000))), at: 0)
+            history.insert(AgentReviewMessage(role: "assistant", text: String(summary.prefix(10_000))), at: 0)
         }
         let scopedHistory = history
         perform {
@@ -153,4 +155,4 @@ final class PrivateAgentReview: ObservableObject {
     private func report(_ message: String, failed: Bool = false) { notice = message; self.failed = failed }
 }
 
-enum AgentScope: String, CaseIterable { case changedFiles = "Changed files", currentFile = "Current file", repository = "Repository snapshot" }
+enum AgentScope: String, CaseIterable { case changedFiles = "Changed files", currentFile = "Current file", selectedLines = "Selected lines", repository = "Repository snapshot" }

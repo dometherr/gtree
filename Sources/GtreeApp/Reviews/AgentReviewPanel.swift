@@ -5,6 +5,8 @@ struct AgentReviewPanel: View {
     @ObservedObject var model: HostedReviewModel
     @ObservedObject var agent: PrivateAgentReview
     let localRevision: String?
+    var selectedLineIDs: Set<Int> = []
+    var selectionRequest: UUID? = nil
     @State private var scope = AgentScope.changedFiles
     @State private var preparing = false
     @State private var localError: String?
@@ -39,7 +41,7 @@ struct AgentReviewPanel: View {
                 HStack(spacing: 8) {
                     SectionTitle(text: "Scope")
                     Spacer()
-                    ReviewChooser(label: scope.rawValue, symbol: "scope", options: AgentScope.allCases, selection: scope, action: { scope = $0 }) { option in
+                    ReviewChooser(label: scope.rawValue, symbol: "scope", options: AgentScope.allCases.filter { $0 != .selectedLines || !selectedLineIDs.isEmpty }, selection: scope, action: { scope = $0 }) { option in
                         Text(option.rawValue).font(.system(size: 12)).foregroundStyle(Theme.text)
                     }.accessibilityLabel("Review scope").disabled(agent.running || preparing)
                 }
@@ -89,6 +91,8 @@ struct AgentReviewPanel: View {
             }
         }
         .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity).tint(Theme.accent)
+        .onChange(of: selectedLineIDs) { _, ids in if ids.isEmpty && scope == .selectedLines { scope = .currentFile } }
+        .onChange(of: selectionRequest, initial: true) { _, request in if request != nil && !selectedLineIDs.isEmpty { scope = .selectedLines } }
         .onChange(of: contextKey, initial: true) { _, key in agent.use(key); if localRevision != nil { scope = .repository } }
         .confirmationDialog("Send review context to ChatGPT?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
             if let pending {
@@ -133,12 +137,12 @@ struct AgentReviewPanel: View {
 
     private func prepare(_ purpose: AgentReviewPurpose) {
         guard !preparing, !agent.running else { return }
-        let key = contextKey, question = agent.question, selectedScope = scope
+        let key = contextKey, question = agent.question, selectedScope = scope, lineIDs = selectedLineIDs
         preparing = true; localError = nil
         Task {
             defer { preparing = false }
             do {
-                let context = try await model.reviewContext(scope: selectedScope, localRevision: localRevision)
+                let context = try await model.reviewContext(scope: selectedScope, localRevision: localRevision, selectedLineIDs: lineIDs)
                 guard contextKey == key, agent.key == key else { return }
                 pending = Pending(context: context, purpose: purpose, question: purpose == .question ? question : "", key: key)
             } catch { localError = error.localizedDescription }
