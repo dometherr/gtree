@@ -22,7 +22,9 @@ struct PinnedHorizontalScrollTests {
         #expect(abs(beforeBar.knobProportion - 1.0 / 3.0) < 0.01)
         #expect(abs(afterBar.knobProportion - 0.25) < 0.01)
         beforeBar.doubleValue = 0.5
-        beforeBar.sendAction(beforeBar.action, to: beforeBar.target)
+        // Exercise the same action as a native drag without requiring an
+        // application event dispatcher in the headless test process.
+        beforeController.scrollFromBar(beforeBar)
         #expect(abs(before.contentView.bounds.minX - 300) < 1)
         #expect(after.contentView.bounds.minX == 0)
 
