@@ -4,6 +4,7 @@
 
 - Delete local or remote branches with confirmation, protected-branch checks, and verification of the branch revision.
 - Configure GitHub and GitLab account connections through native settings with OAuth and macOS Keychain storage.
+- Browse hosted change requests in a native Reviews workspace, inspect unified or split diffs, discuss individual lines, and submit reviews or merges. A local Canopy simulation lets users explore the workflow without a connected account.
 
 ## 0.6.0
 

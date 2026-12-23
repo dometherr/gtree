@@ -3,9 +3,9 @@ import GtreeCore
 import AppKit
 
 enum WorkspaceTab: String, CaseIterable {
-    case history = "History", changes = "Changes", files = "Files", activity = "Activity"
+    case history = "History", changes = "Changes", files = "Files", reviews = "Reviews", activity = "Activity"
     var icon: String {
-        switch self { case .history: "point.3.connected.trianglepath.dotted"; case .changes: "square.stack"; case .files: "folder"; case .activity: "terminal" }
+        switch self { case .history: "point.3.connected.trianglepath.dotted"; case .changes: "square.stack"; case .files: "folder"; case .reviews: "arrow.triangle.branch"; case .activity: "terminal" }
     }
 }
 
@@ -76,6 +76,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var fileContents: String?
     @Published var fileContentsError: String?
     private var sessions: [String: RepositorySession] = [:]
+    private var reviewSessions: [URL: HostedReviewModel] = [:]
     private var historyPresentations: [URL: HistoryPresentation] = [:]
     private var branchFileSessions: [URL: BranchFileSession] = [:]
     private var lastWorkingFiles: [String: SelectedFile] = [:]
@@ -219,6 +220,7 @@ final class WorkspaceModel: ObservableObject {
             else { activate(repositoryTabs[min(index, repositoryTabs.count - 1)]) }
         }
         sessions.removeValue(forKey: entry.id)
+        reviewSessions.removeValue(forKey: entry.path)?.cancelRead()
         historyPresentations.removeValue(forKey: entry.path)
         branchFileSessions.removeValue(forKey: entry.path)
         lastWorkingFiles.removeValue(forKey: entry.id)
@@ -391,7 +393,7 @@ final class WorkspaceModel: ObservableObject {
             switch destination {
             case .history where ref == nil && query.isEmpty: return
             case .changes where selectedFile != nil: return
-            case .files, .activity: return
+            case .files, .reviews, .activity: return
             default: break
             }
         }
@@ -401,7 +403,14 @@ final class WorkspaceModel: ObservableObject {
             invalidatePreview()
         }
         if destination == .changes { selectWorktree(); restoreWorkingFile() }
-        if destination == .files || destination == .activity { clearChangePreview() }
+        if destination == .files || destination == .activity || destination == .reviews { clearChangePreview() }
+    }
+
+    func reviewSession(for path: URL) -> HostedReviewModel {
+        if let existing = reviewSessions[path] { return existing }
+        let session = HostedReviewModel(directory: path, git: git, service: hosting)
+        reviewSessions[path] = session
+        return session
     }
 
     func browseFiles(at reference: Ref? = nil) {
