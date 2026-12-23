@@ -17,8 +17,7 @@ struct WorkspaceView: View {
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
-                topbar
-                repositoryTabBar
+                workspaceHeader
                 if let repo = model.repo {
                     GeometryReader { geometry in
                         let width = geometry.size.width
@@ -62,7 +61,7 @@ struct WorkspaceView: View {
                     .padding(.horizontal, 10).padding(.bottom, 7)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                statusbar
+                workspaceFooter
             }
             if let notice = model.notice {
                 HStack(spacing: 10) {
@@ -75,7 +74,7 @@ struct WorkspaceView: View {
                 .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border))
                 .shadow(color: .black.opacity(0.35), radius: 20, y: 8)
-                .padding(.trailing, 24).padding(.bottom, 42)
+                .padding(.trailing, 24).padding(.bottom, 55)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -114,136 +113,147 @@ struct WorkspaceView: View {
         }
     }
 
-    private var topbar: some View {
-        GeometryReader { geometry in
-            topbarContent(compact: geometry.size.width < 1050)
-        }.frame(height: 44)
-    }
+    private var workspaceHeader: some View {
+        HStack(spacing: 12) {
+            repositoryTabs.frame(maxWidth: .infinity, alignment: .leading)
 
-    private func topbarContent(compact: Bool) -> some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 7) {
-                Image(systemName: "point.3.connected.trianglepath.dotted")
-                    .font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.accent)
-                Text("gtree").font(.system(size: 21, weight: .semibold)).tracking(-0.8).foregroundStyle(Theme.text)
+            FloatingControlDock {
+                DockIconButton(symbol: "sidebar.left", label: model.sidebarVisible ? "Collapse sidebar" : "Expand sidebar",
+                               active: model.sidebarVisible) { model.sidebarVisible.toggle() }
+                DockIconButton(symbol: "magnifyingglass", label: "Quick actions") { model.palette = true }
+                    .keyboardShortcut("k", modifiers: .command).help("Quick actions · ⌘ K")
+                dockDivider
+                DockIconButton(symbol: "rectangle.topthird.inset.filled", label: "Toggle overview",
+                               active: model.overviewVisible) { model.overviewVisible.toggle() }
+                DockIconButton(symbol: "sidebar.right", label: "Toggle inspector", active: model.inspectorVisible && model.tab != .files) {
+                    model.inspectorVisible.toggle()
+                }.disabled(model.tab == .files)
+                DockIconButton(symbol: "terminal", label: "Toggle terminal", active: terminals.visible) {
+                    if let repo = model.repo { terminals.toggle(repository: repo, reference: model.ref, git: model.git) }
+                }.disabled(model.repo == nil).keyboardShortcut("j", modifiers: .command)
             }
-            GlyphButton(symbol: "sidebar.left", label: model.sidebarVisible ? "Collapse sidebar" : "Expand sidebar") { model.sidebarVisible.toggle() }
-            Rectangle().fill(Theme.border).frame(width: 1, height: 22)
-            HStack(spacing: 3) {
-                toolbarAction("arrow.clockwise", "Fetch", compact: compact) { model.run(.fetch) }
-                toolbarAction("arrow.down.to.line", "Pull", compact: compact) { model.run(.pull) }
-                toolbarAction("arrow.up.to.line", "Push", compact: compact) { model.confirm("Push changes", "Push committed changes to the configured upstream remote.", action: .push) }
-                Rectangle().fill(Theme.border).frame(width: 1, height: 22).padding(.horizontal, 3)
-                toolbarAction("arrow.branch", "Branch", compact: compact, action: model.newBranch)
-                toolbarAction("archivebox", "Stash", compact: compact, action: model.newStash)
-                Menu {
-                    Button("Merge branch…", action: model.mergeBranch)
-                    Button("Open repositories…", action: model.chooseRepository)
-                    Button("Open sample", action: model.openDemo)
-                    Button("Refresh", action: model.refresh)
-                    Divider()
-                    Menu("Panel widths") {
-                        Button("Compact") { sidebarWidth = 190; inspectorWidth = 275 }
-                        Button("Balanced") { sidebarWidth = 224; inspectorWidth = 354 }
-                        Button("Wide inspector") { sidebarWidth = 224; inspectorWidth = 510 }
-                    }
-                    Button("Zoom window") { WindowZoom.toggle(NSApp.keyWindow) }
-                    Toggle("Translucent window", isOn: $translucentWindow)
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.secondary).frame(width: 27, height: 28)
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .pointerTarget()
-            }.fixedSize(horizontal: true, vertical: false)
-                .disabled(model.repo == nil || model.busy)
+
             WindowDragRegion().frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityHidden(true)
-            Button { model.palette = true } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 12))
-                    if !compact { Text("Quick actions").font(.system(size: 11)) }
-                    Text("⌘ K").font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Theme.muted).padding(.leading, 4)
-                }
-            }.buttonStyle(GlassToolbarButtonStyle()).keyboardShortcut("k", modifiers: .command)
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityLabel("Quick actions").help("Quick actions · ⌘ K")
-            GlyphButton(symbol: model.overviewVisible ? "rectangle.topthird.inset.filled" : "rectangle.topthird.inset", label: "Toggle overview") { model.overviewVisible.toggle() }
-            GlyphButton(symbol: "sidebar.right", label: "Toggle inspector") { model.inspectorVisible.toggle() }.disabled(model.tab == .files)
-            GlyphButton(symbol: terminals.visible ? "terminal.fill" : "terminal", label: "Toggle terminal") {
-                if let repo = model.repo { terminals.toggle(repository: repo, reference: model.ref, git: model.git) }
-            }.disabled(model.repo == nil).keyboardShortcut("j", modifiers: .command)
         }
-        .frame(height: 44)
-        .padding(.horizontal, 15)
+        .padding(.horizontal, 12).frame(height: 46)
     }
 
-    private var repositoryTabBar: some View {
-        HStack(spacing: 7) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 5) {
-                    ForEach(model.repositoryTabs) { entry in
-                        let active = model.repo?.path == entry.path
-                        HStack(spacing: 1) {
-                            Button { model.switchRepository(entry) } label: {
-                                HStack(spacing: 7) {
-                                    Image(systemName: "folder").font(.system(size: 11, weight: .medium))
-                                    Text(entry.name).font(.system(size: 12, weight: active ? .semibold : .medium)).lineLimit(1)
-                                }.foregroundStyle(active ? Theme.text : Theme.secondary)
-                                    .padding(.leading, 12).padding(.trailing, 8).frame(height: 31)
-                            }.buttonStyle(InteractiveStyle()).help(entry.path.path)
-                            Button { model.closeRepository(entry) } label: {
-                                Image(systemName: "xmark").font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.muted)
-                                    .frame(width: 26, height: 31)
-                            }.buttonStyle(InteractiveStyle()).help("Close \(entry.name)").accessibilityLabel("Close \(entry.name)")
+    private var repositoryTabs: some View {
+        HStack(spacing: 4) {
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        ForEach(model.repositoryTabs) { entry in
+                            let active = model.repo?.path == entry.path
+                            HStack(spacing: 0) {
+                                Button { model.switchRepository(entry) } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: active ? "folder.fill" : "folder")
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(active ? Theme.accent : Theme.muted)
+                                        Text(entry.name)
+                                            .font(.system(size: 11, weight: active ? .semibold : .medium))
+                                            .lineLimit(1).truncationMode(.middle)
+                                    }
+                                    .foregroundStyle(active ? Theme.text : Theme.secondary)
+                                    .padding(.leading, 9).padding(.trailing, 5).frame(height: 30)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(InteractiveStyle())
+                                .accessibilityLabel(entry.name)
+                                .accessibilityAddTraits(active ? .isSelected : [])
+                                .help(entry.path.path)
+                                Button { model.closeRepository(entry) } label: {
+                                    Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
+                                        .foregroundStyle(Theme.muted).frame(width: 24, height: 30)
+                                        .contentShape(Rectangle())
+                                }.buttonStyle(InteractiveStyle()).help("Close \(entry.name)").accessibilityLabel("Close \(entry.name)")
+                            }
+                            .frame(maxWidth: 148)
+                            .background(active ? Theme.panelRaised.opacity(translucent ? 0.72 : 1) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(alignment: .bottom) {
+                                if active { Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 9) }
+                            }
+                            .id(entry.id)
+                            .disabled(model.busy)
                         }
-                        .background(active ? Theme.panelRaised.opacity(0.85) : Theme.canvas.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(alignment: .bottom) {
-                            if active { Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 8) }
-                        }
-                        .disabled(model.busy)
-                    }
-                }.padding(.vertical, 3)
-            }
-            .frame(maxWidth: min(900, CGFloat(max(1, model.repositoryTabs.count)) * 123))
-            .fixedSize(horizontal: false, vertical: true)
-            GlyphButton(symbol: "plus", label: "Add repository tab", action: model.chooseRepository)
+                    }.padding(.vertical, 3)
+                }
+                .onChange(of: model.repo?.path, initial: true) { _, path in
+                    if let path { proxy.scrollTo(path.path, anchor: .center) }
+                }
+            }.frame(maxWidth: min(440, CGFloat(max(1, model.repositoryTabs.count)) * 148))
+            DockIconButton(symbol: "plus", label: "Add repository tab", action: model.chooseRepository)
                 .disabled(model.busy)
             RecentRepositoryMenu(model: model, compact: true)
-            Spacer(minLength: 0)
-        }.padding(.horizontal, 12).frame(height: 38)
-            .background(Theme.canvas.opacity(translucent ? 0.42 : 1))
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1).allowsHitTesting(false) }
+        }
     }
 
-    private func toolbarAction(_ symbol: String, _ title: String, compact: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                if !compact { Text(title).lineLimit(1) }
+    private var gitActions: some View {
+        FloatingControlDock {
+            DockIconButton(symbol: "arrow.clockwise", label: "Fetch") { model.run(.fetch) }
+            DockIconButton(symbol: "arrow.down.to.line", label: "Pull") { model.run(.pull) }
+            DockIconButton(symbol: "arrow.up.to.line", label: "Push") {
+                model.confirm("Push changes", "Push committed changes to the configured upstream remote.", action: .push)
             }
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(Theme.secondary).padding(.horizontal, 7).padding(.vertical, 7)
-                .contentShape(Rectangle())
-        }.buttonStyle(InteractiveStyle()).accessibilityLabel(title).help(title)
+            dockDivider
+            DockIconButton(symbol: "arrow.branch", label: "Branch", action: model.newBranch)
+            DockIconButton(symbol: "archivebox", label: "Stash", action: model.newStash)
+            Menu {
+                Button("Merge branch…", action: model.mergeBranch)
+                Button("Open repositories…", action: model.chooseRepository)
+                Button("Open sample", action: model.openDemo)
+                Button("Refresh", action: model.refresh)
+                Divider()
+                Menu("Panel widths") {
+                    Button("Compact") { sidebarWidth = 190; inspectorWidth = 275 }
+                    Button("Balanced") { sidebarWidth = 224; inspectorWidth = 354 }
+                    Button("Wide inspector") { sidebarWidth = 224; inspectorWidth = 510 }
+                }
+                Button("Zoom window") { WindowZoom.toggle(NSApp.keyWindow) }
+                Toggle("Translucent window", isOn: $translucentWindow)
+            } label: {
+                Image(systemName: "ellipsis").font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.secondary).frame(width: 32, height: 32)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .frame(width: 32, height: 32).pointerTarget()
+            .accessibilityLabel("More actions").help("More actions")
+        }.disabled(model.repo == nil || model.busy)
     }
 
-    private var statusbar: some View {
-        HStack(spacing: 9) {
-            if model.busy { ProgressView().controlSize(.mini) } else { EmeraldDot() }
-            Text(model.busy ? "Git operation in progress" : "Ready").foregroundStyle(model.busy ? Theme.secondary : Theme.accent)
-            if let repo = model.repo {
-                Text("·").foregroundStyle(Theme.muted)
-                Text(repo.branch).fontDesign(.monospaced)
-                Spacer()
-                Text(repo.version).lineLimit(1)
-            } else { Spacer() }
-            Text("·")
-            Text("Gtree \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")").foregroundStyle(Theme.muted)
+    private var dockDivider: some View {
+        Rectangle().fill(Theme.border).frame(width: 1, height: 20).padding(.horizontal, 3)
+    }
+
+    private var workspaceFooter: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 7) {
+                if model.busy { ProgressView().controlSize(.mini) } else { EmeraldDot() }
+                Text(model.busy ? "Git operation in progress" : "Ready")
+                    .foregroundStyle(model.busy ? Theme.secondary : Theme.accent)
+                    .lineLimit(1)
+                if let repo = model.repo {
+                    Text("·").foregroundStyle(Theme.muted)
+                    Text(repo.branch).fontDesign(.monospaced).lineLimit(1).truncationMode(.middle)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+
+            gitActions
+
+            HStack(spacing: 6) {
+                if let repo = model.repo { Text(repo.version).lineLimit(1).truncationMode(.tail) }
+                Text("·")
+                Text("Gtree \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev")")
+                    .foregroundStyle(Theme.muted).fixedSize(horizontal: true, vertical: false)
+            }.frame(maxWidth: .infinity, alignment: .trailing)
         }
         .font(.system(size: 10, weight: .medium))
         .foregroundStyle(Theme.secondary)
-        .padding(.horizontal, 20).frame(height: 27)
+        .padding(.horizontal, 16).padding(.bottom, 5).frame(height: 45)
     }
+
 }
 
