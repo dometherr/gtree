@@ -70,6 +70,8 @@ struct HostingAccountTests {
         #expect(account.provider == .github && account.username == "canopy-reviewer")
         #expect(try vault.load(account)?.refreshToken == "fixture-refresh")
         #expect(try vault.load(account)?.clientID == GitHubAppRegistration.clientID)
+        let access = try await service.githubRepositoryAccess(for: account)
+        #expect(access.installationCount == 1 && access.repositoryCount == 3 && !access.includesAllRepositories)
         #expect(try await service.disconnect(account) == false)
         #expect(try await service.accounts().isEmpty)
     }
@@ -107,6 +109,14 @@ private final class HostingFixtureProtocol: URLProtocol, @unchecked Sendable {
             if request.value(forHTTPHeaderField: "Authorization") != "Bearer fixture-access" { status = 401 }
         case ("gitlab.com", "/api/v4/projects/acme/team/project"), ("gitlab.com", "/api/v4/projects/acme%2Fteam%2Fproject"):
             json = #"{"id":12}"#
+            if request.value(forHTTPHeaderField: "Authorization") != "Bearer fixture-access" { status = 401 }
+        case ("api.github.com", "/user/installations"):
+            json = """
+            {"installations":[{"id":5,"app_id":43,"repository_selection":"all","suspended_at":null},{"id":6,"app_id":\(GitHubAppRegistration.appID),"repository_selection":"selected","suspended_at":null},{"id":7,"app_id":\(GitHubAppRegistration.appID),"repository_selection":"all","suspended_at":"2025-01-01"}]}
+            """
+            if request.value(forHTTPHeaderField: "Authorization") != "Bearer fixture-access" { status = 401 }
+        case ("api.github.com", "/user/installations/6/repositories"):
+            json = #"{"total_count":3,"repositories":[]}"#
             if request.value(forHTTPHeaderField: "Authorization") != "Bearer fixture-access" { status = 401 }
         case ("gitlab.com", "/oauth/revoke"):
             json = "{}"

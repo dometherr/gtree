@@ -5,7 +5,28 @@ import Security
 /// Publisher registration identifiers are public. User authorization tokens remain in Keychain.
 public enum GitHubAppRegistration {
     public static let clientID = "Iv23liDsInKK0bqNH8pQ"
+    public static let appID: Int64 = 6359501
     public static let installationURL = URL(string: "https://github.com/apps/gtree-desktop/installations/new")!
+}
+
+public struct GitHubRepositoryAccess: Equatable, Sendable {
+    public let installationCount: Int
+    public let repositoryCount: Int
+    public let includesAllRepositories: Bool
+}
+
+private struct GitHubInstallationPage: Decodable {
+    struct Installation: Decodable {
+        let id: Int64
+        let appId: Int64
+        let repositorySelection: String
+        let suspendedAt: String?
+    }
+    let installations: [Installation]
+}
+
+private struct GitHubRepositoryCount: Decodable {
+    let totalCount: Int
 }
 
 public struct GitHubDeviceAuthorization: Sendable {
@@ -188,6 +209,41 @@ public actor HostingAccountService {
             _ = try await transport.form(provider: .gitlab, path: "/oauth/revoke", fields: ["client_id": credential.clientID, "token": credential.accessToken])
             return true
         } catch { return false }
+    }
+
+    /// Read only the registered app's installation metadata and accessible repository counts.
+    public func githubRepositoryAccess(for account: HostingAccount) async throws -> GitHubRepositoryAccess {
+        guard account.provider == .github else { throw HostingFailure.authorizationRequired }
+        let credential = try await validCredential(account)
+        guard credential.clientID == GitHubAppRegistration.clientID,
+              try store.load(account)?.accessToken == credential.accessToken else { throw HostingFailure.authorizationRequired }
+        let generation = generations[account.id]
+        var installations: [GitHubInstallationPage.Installation] = []
+        var seenIDs: Set<Int64> = []
+        var page = 1
+        while true {
+            let result = try await transport.request(provider: .github, path: "/user/installations", query: [URLQueryItem(name: "per_page", value: "100"), URLQueryItem(name: "page", value: String(page))], token: credential.accessToken)
+            guard generation == generations[account.id] else { throw HostingFailure.authorizationRequired }
+            let decoded: GitHubInstallationPage = try decode(result.data)
+            for installation in decoded.installations where installation.appId == GitHubAppRegistration.appID && installation.suspendedAt == nil {
+                guard installation.id > 0 else { throw HostingFailure.invalidResponse }
+                if seenIDs.insert(installation.id).inserted { installations.append(installation) }
+            }
+            guard result.headers["link"]?.contains("rel=\"next\"") == true else { break }
+            guard page < 10 else { throw HostingFailure.invalidResponse }
+            page += 1
+        }
+        var repositoryCount = 0
+        for installation in installations {
+            let result = try await transport.request(provider: .github, path: "/user/installations/\(installation.id)/repositories", query: [URLQueryItem(name: "per_page", value: "1")], token: credential.accessToken)
+            guard generation == generations[account.id] else { throw HostingFailure.authorizationRequired }
+            let count: GitHubRepositoryCount = try decode(result.data)
+            let (sum, overflow) = repositoryCount.addingReportingOverflow(count.totalCount)
+            guard count.totalCount >= 0, !overflow else { throw HostingFailure.invalidResponse }
+            repositoryCount = sum
+        }
+        return GitHubRepositoryAccess(installationCount: installations.count, repositoryCount: repositoryCount,
+                                      includesAllRepositories: installations.contains { $0.repositorySelection == "all" })
     }
 
     func request(account: HostingAccount, repository: HostedRepository, path: String,
