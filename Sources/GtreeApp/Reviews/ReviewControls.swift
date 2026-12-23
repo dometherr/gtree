@@ -1,0 +1,72 @@
+import SwiftUI
+
+/// Compact, emerald-accented choices that share the workspace's hover treatment.
+struct ReviewTabs<Option: Hashable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let title: (Option) -> String
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(options, id: \.self) { option in
+                Button { selection = option } label: {
+                    Text(title(option))
+                        .font(.system(size: 11, weight: selection == option ? .semibold : .medium))
+                        .foregroundStyle(selection == option ? Theme.accent : Theme.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity)
+                        .background(selection == option ? Theme.accent.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(InteractiveStyle(radius: 7))
+                .accessibilityAddTraits(selection == option ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Theme.canvas.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border.opacity(0.75), lineWidth: 1))
+    }
+}
+
+struct ReviewChooser<Option: Hashable, Row: View>: View {
+    let label: String
+    var symbol = ""
+    let options: [Option]
+    let selection: Option?
+    let action: (Option) -> Void
+    @ViewBuilder let row: (Option) -> Row
+    @State private var presented = false
+
+    var body: some View {
+        Button { presented.toggle() } label: {
+            HStack(spacing: 6) {
+                if !symbol.isEmpty { Image(systemName: symbol) }
+                Text(label).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+        }
+        .buttonStyle(SoftButton(active: presented, compact: true))
+        .popover(isPresented: $presented, arrowEdge: .bottom) {
+            ScrollView {
+                VStack(spacing: 3) {
+                    ForEach(options, id: \.self) { option in
+                        Button { presented = false; action(option) } label: {
+                            HStack(spacing: 8) {
+                                row(option).frame(maxWidth: .infinity, alignment: .leading)
+                                if selection == option {
+                                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
+                                }
+                            }.padding(8).contentShape(Rectangle())
+                        }.buttonStyle(InteractiveStyle(radius: 7))
+                    }
+                    if options.isEmpty { Text("No available choices").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(10) }
+                }.padding(7)
+            }.compactScrollbars()
+                .frame(width: 248, height: min(320, max(48, CGFloat(options.count) * 39 + 14)))
+                .background(Theme.panel)
+        }
+        .tint(Theme.accent)
+    }
+}
