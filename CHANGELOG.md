@@ -4,6 +4,8 @@
 
 ## 0.7.0
 
+- Make AI reviews context-aware with the patch and bounded full committed after-file when available. Review the exact diff and supplemental source in a resizable consent sheet, with explicit coverage and omission information.
+
 - Harden ChatGPT review transfers by verifying the signed Codex runtime, pinned provider endpoints and acknowledged tool-free sessions. Inspect the exact approved files and follow-up conversation before sending; filter additional credential formats and reject findings outside the admitted text.
 
 - Remove the open-request-only resize bottleneck by laying out one set of review buttons. Show animated loading placeholders for cold review data, deliver files and discussions as each becomes available, and parse the selected diff off the UI thread. Keep line-review actions compact and accessible in narrow panels.

@@ -30,6 +30,98 @@ struct AgentReviewTests {
         #expect(snapshot.files.map(\.content) == ["After\n"] && snapshot.omittedFileCount == 1)
     }
 
+    @Test func hostedReviewAddsOnlyMatchingImmutableHeadSource() async throws {
+        let git = GitService()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("gtree-contextual-review-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = try await git.git(directory, ["init", "-b", "main"])
+        _ = try await git.git(directory, ["config", "user.name", "Gtree Tests"])
+        _ = try await git.git(directory, ["config", "user.email", "test@example.test"])
+        _ = try await git.git(directory, ["config", "commit.gpgsign", "false"])
+        let source = directory.appendingPathComponent("Example.swift")
+        let sensitive = directory.appendingPathComponent("Settings.swift")
+        let contextLines = (1...12).map { "// unchanged context \($0)" }.joined(separator: "\n")
+        let old = "func unchangedHelper() {}\n" + contextLines + "\nlet value = 1\n"
+        let new = "func unchangedHelper() {}\n" + contextLines + "\nlet value = 2\n"
+        let secretPrefix = #"    let api_key = "fictional-fixture-secret""# + "\n" + contextLines + "\n"
+        try old.write(to: source, atomically: true, encoding: .utf8)
+        try (secretPrefix + "let value = 1\n").write(to: sensitive, atomically: true, encoding: .utf8)
+        _ = try await git.git(directory, ["add", "."])
+        _ = try await git.git(directory, ["commit", "-m", "Base"])
+        let base = try await git.headSummary(directory).id
+        try new.write(to: source, atomically: true, encoding: .utf8)
+        try (secretPrefix + "let value = 2\n").write(to: sensitive, atomically: true, encoding: .utf8)
+        _ = try await git.git(directory, ["add", "."])
+        _ = try await git.git(directory, ["commit", "-m", "Change"])
+        let head = try await git.headSummary(directory).id
+        let patch = try await git.git(directory, ["diff", base, head, "--", "Example.swift"])
+        let secretPatch = try await git.git(directory, ["diff", base, head, "--", "Settings.swift"])
+        let files = [
+            HostedReviewFile(path: "Example.swift", previousPath: nil, status: "modified", patch: patch, additions: 1, deletions: 1),
+            HostedReviewFile(path: "Settings.swift", previousPath: nil, status: "modified", patch: secretPatch, additions: 1, deletions: 1),
+            HostedReviewFile(path: "Missing.swift", previousPath: nil, status: "modified", patch: "@@ -1 +1 @@\n-old\n+new", additions: 1, deletions: 1)
+        ]
+        try "uncommitted private edit\n".write(to: source, atomically: true, encoding: .utf8)
+        _ = try await git.git(directory, ["add", "Example.swift"])
+        _ = try await git.git(directory, ["commit", "-m", "Unrelated later commit"])
+        let later = try await git.headSummary(directory).id
+        _ = try await git.git(directory, ["replace", head, later])
+        let review = try await git.agentHostedReviewContext(directory, revision: head, files: files)
+        #expect(review.files.map(\.path) == files.map(\.path))
+        let contextual = try #require(review.files.first { $0.path == "Example.swift" })
+        let filtered = try #require(review.files.first { $0.path == "Settings.swift" })
+        let missing = try #require(review.files.first { $0.path == "Missing.swift" })
+        #expect(contextual.content == patch)
+        #expect(contextual.headSource == new)
+        #expect(contextual.headSource?.contains("unchangedHelper") == true)
+        #expect(filtered.headSource == nil)
+        #expect(missing.headSource == nil)
+        #expect(!review.contains(AgentReviewFinding(path: "Example.swift", side: "new", line: 1, severity: "low", message: "Outside patch")))
+        #expect(review.contains(AgentReviewFinding(path: "Example.swift", side: "new", line: 14, severity: "low", message: "Changed line")))
+        try AgentReviewInput(purpose: .review, context: review).validateForTransfer()
+        let missingRevision = try await git.agentHostedReviewContext(directory, revision: String(repeating: "f", count: 40), files: files)
+        #expect(missingRevision.files.map(\.content) == review.files.map(\.content))
+        #expect(missingRevision.files.allSatisfy { $0.headSource == nil })
+    }
+
+    @Test func hostedReviewOmitsIncompletePatchesInsteadOfGuessing() throws {
+        let patch = "@@ -1 +1 @@\n-old\n+new"
+        let files = [
+            HostedReviewFile(path: "Complete.swift", previousPath: nil, status: "modified", patch: patch, additions: 1, deletions: 1),
+            HostedReviewFile(path: "Incomplete.swift", previousPath: nil, status: "modified", patch: patch, additions: 2, deletions: 1)
+        ]
+        let context = try AgentReviewContext.fromHosted(revision: "fixture", files: files,
+                                                         headSources: ["Complete.swift": "new\ncontext", "Incomplete.swift": "new\ncontext"])
+        #expect(context.files.map(\.path) == ["Complete.swift"])
+        #expect(context.omittedFileCount == 1)
+    }
+
+    @Test func supplementalSourceRespectsPatchCoverageAndTransferValidation() throws {
+        let patch = "@@ -1 +1 @@\n-old\n+new"
+        let files = (0..<4).map { index in
+            AgentReviewFile(path: "Example\(index).swift", content: patch, format: .unifiedDiff,
+                            headSource: "new\n" + String(repeating: "context ", count: 6_000))
+        }
+        let context = try AgentReviewContext(revision: "fixture", files: files)
+        #expect(context.files.count == 4)
+        #expect(context.files.filter { $0.headSource != nil }.count == 3)
+        #expect(context.files.reduce(0) { $0 + $1.textBytes } <= AgentReviewContext.totalByteLimit)
+        let mismatching = try AgentReviewContext(revision: "fixture", files: [
+            AgentReviewFile(path: "Example.swift", content: patch, format: .unifiedDiff, headSource: "wrong\n")
+        ])
+        #expect(mismatching.files[0].headSource == nil)
+        let safe = try AgentReviewInput(purpose: .review, context: context)
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(safe)) as? [String: Any])
+        var decoded = try #require(json["context"] as? [String: Any])
+        var entries = try #require(decoded["files"] as? [[String: Any]])
+        entries[0]["headSource"] = "new\n" + #"let api_key = "fictional-fixture-secret""#
+        decoded["files"] = entries
+        json["context"] = decoded
+        let forged = try JSONDecoder().decode(AgentReviewInput.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(throws: AgentReviewFailure.sensitiveInput) { try forged.validateForTransfer() }
+    }
+
     @Test func filtersSensitivePathsAndTokensAndValidatesDiffAnchors() throws {
         let context = try AgentReviewContext(revision: "fixture", files: [
             AgentReviewFile(path: ".env", content: "PASSWORD=fixture"),
@@ -114,6 +206,7 @@ struct AgentReviewTests {
                 assert params['sandboxPolicy']=={'type':'readOnly','networkAccess':False} and params['environments']==[]
                 assert params['model']=='fixture-deep' and params['effort']=='high'
                 context=json.loads(params['input'][0]['text']); assert context['context']['files'][0]['path']=='README.md'
+                assert context['context']['files'][0]['headSource']=='new\ncontext'
                 emit({'id':ident,'result':{'turn':{'id':'fixture-turn'}}})
                 findings=[{'path':'README.md','side':'new','line':1,'severity':'low','message':'Admitted'},
                           {'path':'elsewhere.txt','side':'new','line':1,'severity':'low','message':'Unadmitted'},
@@ -126,7 +219,9 @@ struct AgentReviewTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
         let agent = CodexReviewAgent(executable: executable)
         try await agent.verifyConnection()
-        let context = try AgentReviewContext(revision: "fixture", files: [AgentReviewFile(path: "README.md", content: "+new")])
+        let context = try AgentReviewContext(revision: "fixture", files: [
+            AgentReviewFile(path: "README.md", content: "@@ -1 +1 @@\n-old\n+new", format: .unifiedDiff, headSource: "new\ncontext")
+        ])
         let models = try await agent.listModels()
         #expect(models.map(\.model) == ["fixture-review", "fixture-deep"])
         let selected = try #require(models.last)

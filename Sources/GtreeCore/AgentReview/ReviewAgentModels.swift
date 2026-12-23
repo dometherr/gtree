@@ -7,9 +7,29 @@ public struct AgentReviewFile: Codable, Equatable, Sendable {
     public let path: String
     public let content: String
     public let format: Format
+    /// Optional complete post-change file from the context's immutable head.
+    /// The patch stays authoritative for finding coordinates.
+    public let headSource: String?
 
-    public init(path: String, content: String, format: Format = .source) {
-        self.path = path; self.content = content; self.format = format
+    public init(path: String, content: String, format: Format = .source, headSource: String? = nil) {
+        self.path = path; self.content = content; self.format = format; self.headSource = headSource
+    }
+
+    var textBytes: Int { path.utf8.count + content.utf8.count + (headSource?.utf8.count ?? 0) }
+
+    func acceptsHeadSource(_ source: String) -> Bool {
+        guard format == .unifiedDiff, !source.isEmpty, !source.contains("\0"),
+              source.utf8.count <= AgentReviewContext.fileByteLimit,
+              !AgentReviewContext.containsCredential(source) else { return false }
+        let diff = UnifiedDiff(content)
+        guard diff.hasCompleteHunks else { return false }
+        var sourceLines = source.components(separatedBy: "\n")
+        if source.utf8.last == 10 { sourceLines.removeLast() }
+        let afterLines = diff.lines.filter { $0.newNumber != nil }
+        return !afterLines.isEmpty && afterLines.allSatisfy { line in
+            guard let number = line.newNumber, number > 0, number <= sourceLines.count else { return false }
+            return sourceLines[number - 1] == line.text
+        }
     }
 }
 
@@ -17,28 +37,46 @@ public struct AgentReviewContext: Codable, Equatable, Sendable {
     public let revision: String
     public let files: [AgentReviewFile]
     public let omittedFileCount: Int
+    static let fileByteLimit = 60_000
+    static let totalByteLimit = 180_000
 
     public init(revision: String, files: [AgentReviewFile], additionalOmitted: Int = 0) throws {
         guard revision.utf8.count <= 128, !Self.containsCredential(revision),
               additionalOmitted >= 0, additionalOmitted <= Int.max - files.count else { throw AgentReviewFailure.sensitiveInput }
         var admitted: [AgentReviewFile] = []
+        var supplemental: [Int: String] = [:]
         var bytes = 0
+        // Preserve patch coverage first. File context consumes only the
+        // remaining transfer budget, so it cannot crowd out approved diffs.
         for file in files {
             let size = file.path.utf8.count + file.content.utf8.count
-            guard !file.content.isEmpty, size <= 60_000, bytes + size <= 180_000, admitted.count < 40,
+            guard !file.content.isEmpty, size <= Self.fileByteLimit, bytes + size <= Self.totalByteLimit, admitted.count < 40,
                   !Self.sensitivePath(file.path), !Self.containsCredential(file.path), !Self.containsCredential(file.content) else { continue }
-            admitted.append(file)
+            if let source = file.headSource { supplemental[admitted.count] = source }
+            admitted.append(AgentReviewFile(path: file.path, content: file.content, format: file.format))
             bytes += size
         }
         guard !admitted.isEmpty else { throw AgentReviewFailure.noReviewableContent }
+        for index in admitted.indices {
+            guard let source = supplemental[index], bytes + source.utf8.count <= Self.totalByteLimit else { continue }
+            let file = admitted[index]
+            guard file.acceptsHeadSource(source) else { continue }
+            admitted[index] = AgentReviewFile(path: file.path, content: file.content, format: file.format, headSource: source)
+            bytes += source.utf8.count
+        }
         self.revision = revision
         self.files = admitted
-        omittedFileCount = files.count - admitted.count + max(0, additionalOmitted)
+        omittedFileCount = files.count - admitted.count + additionalOmitted
     }
 
-    public static func fromHosted(revision: String, files: [HostedReviewFile]) throws -> AgentReviewContext {
-        try AgentReviewContext(revision: revision, files: files.map { AgentReviewFile(path: $0.path, content: $0.patch ?? "", format: .unifiedDiff) })
+    public static func fromHosted(revision: String, files: [HostedReviewFile], headSources: [String: String] = [:]) throws -> AgentReviewContext {
+        try AgentReviewContext(revision: revision, files: files.map { file in
+            let patch = file.patch ?? ""
+            let complete = patch.utf8.count <= Self.fileByteLimit && file.validatedDiff() != nil
+            return AgentReviewFile(path: file.path, content: complete ? patch : "", format: .unifiedDiff, headSource: headSources[file.path])
+        })
     }
+
 
     static func sensitivePath(_ path: String) -> Bool {
         let components = path.lowercased().split(separator: "/")

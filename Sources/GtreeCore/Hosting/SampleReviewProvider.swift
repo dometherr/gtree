@@ -47,6 +47,38 @@ public actor SampleReviewProvider: HostedReviewProvider {
             patch: "@@ -1,3 +1,5 @@\n # Canopy\n \n-A sample workspace.\n+A sample workspace for tracking a small project.\n+\n+Use the arrow keys to navigate items.", additions: 3, deletions: 1)]
     }
 
+    /// Fictional complete source at the sample's fixed head. Kept consistent
+    /// with the synthetic patches and never read from a real repository.
+    public func agentReviewContext(files: [HostedReviewFile], expectedRevision: String) throws -> AgentReviewContext {
+        guard state == .open, expectedRevision == revision.head else { throw HostedReviewFailure.staleRevision }
+        let sources = [
+            "Sources/Navigation.swift": """
+            struct Navigation {
+                func move(_ direction: Int) {
+                    guard !items.isEmpty else { return }
+                    let next = selection + direction
+                    selection = min(max(next, 0), items.count - 1)
+                    refresh()
+                }
+            }
+
+            // Navigation refreshes the current workspace after moving.
+            """,
+            "README.md": """
+            # Canopy
+
+            A sample workspace for tracking a small project.
+
+            Use the arrow keys to navigate items.
+
+            ## Workspace
+
+            Canopy uses fictional items for local review.
+            """
+        ]
+        return try AgentReviewContext.fromHosted(revision: revision.head, files: files, headSources: sources)
+    }
+
     public func discussions(_ request: HostedReviewRequest) -> [HostedDiscussion] { notes }
 
     public func create(_ draft: HostedRequestDraft) throws -> HostedReviewRequest {

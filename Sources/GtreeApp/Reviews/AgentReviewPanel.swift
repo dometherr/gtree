@@ -1,3 +1,4 @@
+import AppKit
 import GtreeCore
 import SwiftUI
 
@@ -271,16 +272,20 @@ struct AgentTransferConsent: View {
     @Environment(\.dismiss) private var dismiss
     @State private var selection: Selection = .file(0)
 
-    private enum Selection: Hashable { case file(Int), question, conversation }
+    private enum Selection: Hashable { case file(Int), source(Int), question, conversation }
+
+    private var diffCount: Int { input.context.files.filter { $0.format == .unifiedDiff }.count }
+    private var contextualCount: Int { input.context.files.filter { $0.headSource != nil }.count }
 
     private var totalBytes: Int {
-        input.context.files.reduce(0) { $0 + $1.content.utf8.count } +
+        input.context.files.reduce(0) { $0 + $1.content.utf8.count + ($1.headSource?.utf8.count ?? 0) } +
             input.question.utf8.count + input.conversation.reduce(0) { $0 + $1.text.utf8.count }
     }
 
     private var preview: String {
         switch selection {
         case .file(let index): input.context.files[index].content
+        case .source(let index): input.context.files[index].headSource ?? ""
         case .question: input.question
         case .conversation: input.conversation.map { "\($0.role):\n\($0.text)" }.joined(separator: "\n\n")
         }
@@ -310,7 +315,12 @@ struct AgentTransferConsent: View {
                     LazyVStack(alignment: .leading, spacing: 4) {
                         ForEach(input.context.files.indices, id: \.self) { index in
                             let file = input.context.files[index]
-                            entry(file.path, symbol: "doc.text", value: .file(index))
+                            entry(file.path, symbol: file.format == .unifiedDiff ? "arrow.left.arrow.right" : "doc.text", value: .file(index),
+                                  detail: file.format == .unifiedDiff ? "Diff" : file.format == .selectedLines ? "Selected lines" : "Committed source")
+                            if file.headSource != nil {
+                                entry("Full committed file", symbol: "doc.text", value: .source(index))
+                                    .padding(.leading, 12)
+                            }
                         }
                         if !input.question.isEmpty { entry("Your question", symbol: "questionmark.bubble", value: .question) }
                         if !input.conversation.isEmpty { entry("Prior conversation (\(input.conversation.count))", symbol: "bubble.left.and.bubble.right", value: .conversation) }
@@ -325,22 +335,41 @@ struct AgentTransferConsent: View {
                     }.compactScrollbars().defaultScrollAnchor(.topLeading)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 10))
-            }.frame(height: 340)
-            Text("\(input.context.omittedFileCount) files omitted by sensitive-data and size filters. Check the listed text before sending.")
-                .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+            }.frame(minHeight: 220, idealHeight: 370, maxHeight: .infinity)
+            VStack(alignment: .leading, spacing: 4) {
+                if diffCount > 0 {
+                    Text("\(contextualCount) of \(diffCount) patches include the full committed after-file. Other patches have diff context only.")
+                        .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                    if contextualCount < diffCount {
+                        Text("Full files may be unavailable locally, filtered, or outside the size budget. Fetch the request branch or select Current file for a focused follow-up.")
+                            .font(.system(size: 10)).foregroundStyle(Theme.muted)
+                    }
+                }
+                Text("\(input.context.omittedFileCount) files omitted because their content was unavailable, incomplete, filtered, or over budget. Check the listed text before sending.")
+                    .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+            }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.buttonStyle(SoftButton())
                 Button(confirmTitle, action: confirm).buttonStyle(AccentButton())
             }
-        }.padding(24).frame(width: 800).background(Theme.panel).preferredColorScheme(.dark)
+        }
+        .padding(24)
+        .frame(minWidth: 660, idealWidth: 900, maxWidth: .infinity,
+               minHeight: 500, idealHeight: 660, maxHeight: .infinity)
+        .background(Theme.panel)
+        .background(ResizableConsentSheet())
+        .preferredColorScheme(.dark)
     }
 
-    private func entry(_ title: String, symbol: String, value: Selection) -> some View {
+    private func entry(_ title: String, symbol: String, value: Selection, detail: String? = nil) -> some View {
         Button { selection = value } label: {
             HStack(spacing: 7) {
                 Image(systemName: symbol).foregroundStyle(selection == value ? Theme.accent : Theme.muted)
-                Text(verbatim: title).lineLimit(2).truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: title).lineLimit(2).truncationMode(.middle)
+                    if let detail { Text(detail).font(.system(size: 10)).foregroundStyle(Theme.muted) }
+                }
                 Spacer(minLength: 0)
             }.font(.system(size: 11)).foregroundStyle(Theme.text)
                 .padding(8).frame(maxWidth: .infinity, alignment: .leading)
@@ -348,5 +377,25 @@ struct AgentTransferConsent: View {
                 .contentShape(Rectangle())
         }.buttonStyle(InteractiveStyle()).help(title)
             .accessibilityAddTraits(selection == value ? .isSelected : [])
+    }
+}
+
+
+/// SwiftUI's default macOS sheet may use a fixed presentation size. Make only
+/// this consent sheet resizable, leaving the workspace and other sheets alone.
+private struct ResizableConsentSheet: NSViewRepresentable {
+    func makeNSView(context: Context) -> SheetAnchor { SheetAnchor() }
+    func updateNSView(_ view: SheetAnchor, context: Context) {}
+
+    final class SheetAnchor: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            DispatchQueue.main.async { [weak self] in
+                guard let window = self?.window, window.isSheet else { return }
+                window.styleMask.insert(.resizable)
+                window.contentMinSize = NSSize(width: 660, height: 500)
+                window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            }
+        }
     }
 }

@@ -123,7 +123,8 @@ final class PrivateAgentReview: ObservableObject {
 
     private func contextScope(_ context: AgentReviewContext) -> [String] {
         [context.revision] + context.files.map { file in
-            "\(file.path)|\(file.format.rawValue)|\(SHA256.hash(data: Data(file.content.utf8)))"
+            let supplemental = file.headSource.map { String(describing: SHA256.hash(data: Data($0.utf8))) } ?? "none"
+            return "\(file.path)|\(file.format.rawValue)|\(SHA256.hash(data: Data(file.content.utf8)))|\(supplemental)"
         }
     }
 
