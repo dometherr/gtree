@@ -45,6 +45,8 @@ Use isolated Git fixtures or the sample repository for tests that mutate reposit
 
 Use mock agent responses and fictional review fixtures for routine AI and integration tests. A live inference smoke test consumes the account holder’s usage and should only run when the maintainer explicitly requests it. Once the integration is verified, exercise consent, scope isolation, rendering, and publication locally without starting live AI turns.
 
+For UI releases, benchmark warm panel changes, repeated request selection, and sidebar resizing with a realistic fictional large review. Aim for local state changes within 5 ms and layout within a 60 Hz frame budget (16.7 ms); measure these separately from network waits and frame presentation. Compare against the previous build, record median and worst observed update/layout times, and investigate regressions. Preserve the user’s visual settings unless measured evidence supports a change.
+
 Run the validation scripts locally on the feature branch and repeat them on the integrated release branch. Record the results with the review before integrating. GitHub Actions are not used for this project. Allow merge commits for feature pull requests and squash merging for release pull requests. Disallow force pushes on the published `main` branch in the repository settings.
 
 Every release candidate requires a local security scan and manual review before maintainer review. Follow the [security review](SECURITY.md), resolve actionable findings, and record the checked commit, tool results, and residual risks in the release pull request. Recheck any subsequent changes to the candidate.

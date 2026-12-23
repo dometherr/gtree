@@ -7,6 +7,10 @@ final class DiffEditorContainer: NSView {
     let scroll: NSScrollView
     let gutter: SourceLineNumberGutter
     private var gutterWidth: CGFloat = 0
+    private var pendingReflow: DispatchWorkItem?
+    private var lastViewportWidth: CGFloat = 0
+    var deferReviewReflow = false
+    var reviewWrap = false
 
     init(scroll: NSScrollView, editor: DiffTextView) {
         self.scroll = scroll
@@ -32,9 +36,39 @@ final class DiffEditorContainer: NSView {
         super.layout()
         gutter.frame = NSRect(x: 0, y: 0, width: gutterWidth, height: bounds.height)
         scroll.frame = NSRect(x: gutterWidth, y: 0, width: max(0, bounds.width - gutterWidth), height: bounds.height)
-        (scroll.documentView as? DiffTextView)?.updateDiscussionWidth(viewportWidth: scroll.contentSize.width)
+        let width = scroll.contentSize.width
+        if deferReviewReflow {
+            if lastViewportWidth == 0 {
+                applyReviewWidth()
+            } else if width != lastViewportWidth {
+                lastViewportWidth = width
+                pendingReflow?.cancel()
+                let work = DispatchWorkItem { [weak self] in self?.applyReviewWidth() }
+                pendingReflow = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(65), execute: work)
+            }
+        } else {
+            (scroll.documentView as? DiffTextView)?.updateDiscussionWidth(viewportWidth: width)
+        }
         gutter.needsDisplay = true
     }
+
+    /// Keep the viewport responsive while dividers move; wrap the text once
+    /// at the settled width instead of reshaping every line for every event.
+    func applyReviewWidth() {
+        pendingReflow?.cancel()
+        pendingReflow = nil
+        guard deferReviewReflow, let editor = scroll.documentView as? DiffTextView else { return }
+        let width = scroll.contentSize.width
+        guard width > 0 else { return }
+        lastViewportWidth = width
+        if reviewWrap {
+            editor.frame.size.width = max(80, width)
+            editor.textContainer?.containerSize.width = max(80, width - 2 * editor.textContainerInset.width)
+        }
+        editor.updateDiscussionWidth(viewportWidth: width)
+    }
+
 }
 
 final class SourceLineNumberGutter: NSView {
