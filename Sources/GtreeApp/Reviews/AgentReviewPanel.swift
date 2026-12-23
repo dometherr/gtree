@@ -8,6 +8,7 @@ struct AgentReviewPanel: View {
     var selectedLineIDs: Set<Int> = []
     var selectionRequest: UUID? = nil
     @State private var scope = AgentScope.changedFiles
+    @AppStorage("agentReviewModel") private var selectedModelID = ""
     @State private var preparing = false
     @State private var localError: String?
     @State private var pending: Pending?
@@ -21,10 +22,37 @@ struct AgentReviewPanel: View {
         let scope: AgentScope
         let fileID: String?
         let lineIDs: Set<Int>
+        let reviewModel: AgentReviewModel
     }
 
     private var contextKey: String { localRevision.map { "local|\($0)" } ?? model.privateReviewKey }
     private var selected: [PrivateFinding] { agent.findings.filter { $0.selected && $0.publication == .privateDraft } }
+
+    private var reviewModel: AgentReviewModel? {
+        agent.models.first { $0.model == selectedModelID }
+            ?? agent.models.first { $0.isDefault }
+            ?? agent.models.first
+    }
+
+    private var modelSelector: some View {
+        HStack(spacing: 8) {
+            SectionTitle(text: "Model")
+            Spacer()
+            if agent.loadingModels { ProgressView().controlSize(.small) }
+            else if let reviewModel {
+                ReviewChooser(label: reviewModel.displayName, symbol: "cpu", options: agent.models, selection: reviewModel, action: { selectedModelID = $0.model }) { option in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(option.displayName).font(.system(size: 12)).foregroundStyle(Theme.text)
+                        if let effort = option.defaultReasoningEffort {
+                            Text("\(effort.capitalized) reasoning\(option.isDefault ? " · Default" : "")").font(.system(size: 10)).foregroundStyle(Theme.muted)
+                        }
+                    }
+                }.accessibilityLabel("Review model: \(reviewModel.displayName)").disabled(agent.running || preparing)
+            } else {
+                Button("Load models", action: agent.loadModels).buttonStyle(SoftButton(compact: true)).disabled(!agent.connected)
+            }
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -50,8 +78,10 @@ struct AgentReviewPanel: View {
                     }.accessibilityLabel("Review scope").disabled(agent.running || preparing)
                 }
             }
+            modelSelector
+            if let error = agent.modelCatalogError, agent.models.isEmpty { Text(error).font(.system(size: 11)).foregroundStyle(Theme.red) }
             Button { prepare(.review) } label: { Label("Run automated review", systemImage: "sparkles").frame(maxWidth: .infinity) }
-                .buttonStyle(AccentButton()).disabled(!agent.connected || contextKey.isEmpty || agent.running || preparing || model.loading)
+                .buttonStyle(AccentButton()).disabled(!agent.connected || reviewModel == nil || contextKey.isEmpty || agent.running || preparing || model.loading)
             if let localError { Text(localError).font(.system(size: 11)).foregroundStyle(Theme.red) }
             if let notice = agent.notice { Text(notice).font(.system(size: 11)).foregroundStyle(agent.failed ? Theme.red : Theme.secondary) }
             ScrollView {
@@ -91,18 +121,19 @@ struct AgentReviewPanel: View {
                 Button("Clear private review", action: agent.clear).buttonStyle(SoftButton(compact: true)).disabled(agent.running)
                 Spacer()
                 Button { prepare(.question) } label: { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)) }
-                    .buttonStyle(AccentButton()).accessibilityLabel("Ask ChatGPT").disabled(!agent.connected || agent.running || preparing || agent.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(AccentButton()).accessibilityLabel("Ask ChatGPT").disabled(!agent.connected || reviewModel == nil || agent.running || preparing || agent.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity).tint(Theme.accent)
+        .task(id: agent.connected) { if agent.connected { agent.loadModels() } }
         .onChange(of: selectedLineIDs) { _, ids in if ids.isEmpty && scope == .selectedLines { scope = .currentFile } }
         .onChange(of: selectionRequest, initial: true) { _, request in if request != nil && !selectedLineIDs.isEmpty { scope = .selectedLines } }
         .onChange(of: contextKey, initial: true) { _, key in agent.use(key); if localRevision != nil { scope = .repository } }
         .confirmationDialog("Send review context to ChatGPT?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
             if let pending {
                 Button("Send to ChatGPT") {
-                    if pending.key == contextKey && selectionMatches(scope: pending.scope, fileID: pending.fileID, lineIDs: pending.lineIDs) {
-                        agent.run(context: pending.context, purpose: pending.purpose, question: pending.question)
+                    if pending.key == contextKey && pending.reviewModel == reviewModel && selectionMatches(scope: pending.scope, fileID: pending.fileID, lineIDs: pending.lineIDs) {
+                        agent.run(context: pending.context, purpose: pending.purpose, question: pending.question, model: pending.reviewModel)
                     } else { localError = "The selection changed. Prepare the review again." }
                     self.pending = nil
                 }
@@ -110,7 +141,7 @@ struct AgentReviewPanel: View {
         } message: {
             if let pending {
                 let description = pending.scope == .selectedLines ? "Selected lines from \(pending.context.files.first?.path ?? "the selected file")" : "\(pending.context.files.count) selected text files"
-                Text("Send \(description) and omit \(pending.context.omittedFileCount) unavailable, sensitive or oversized files. Follow-up questions include previous conversation for the same review scope. Responses remain in your private review session.")
+                Text("Use \(pending.reviewModel.displayName)\(pending.reviewModel.defaultReasoningEffort.map { " (\($0) reasoning)" } ?? ""). Send \(description) and omit \(pending.context.omittedFileCount) unavailable, sensitive or oversized files. Follow-up questions include previous conversation for the same review scope. Responses remain in your private review session.")
             }
         }
         .confirmationDialog("Publish selected review comments?", isPresented: $confirmPublication, titleVisibility: .visible) {
@@ -150,7 +181,7 @@ struct AgentReviewPanel: View {
     }
 
     private func prepare(_ purpose: AgentReviewPurpose) {
-        guard !preparing, !agent.running else { return }
+        guard !preparing, !agent.running, let reviewModel else { return }
         let key = contextKey, question = agent.question, selectedScope = scope, lineIDs = selectedLineIDs, fileID = model.selectedFile?.id
         preparing = true; localError = nil
         Task {
@@ -159,7 +190,7 @@ struct AgentReviewPanel: View {
                 guard selectionMatches(scope: selectedScope, fileID: fileID, lineIDs: lineIDs) else { return }
                 let context = try await model.reviewContext(scope: selectedScope, localRevision: localRevision, selectedLineIDs: lineIDs)
                 guard contextKey == key, agent.key == key, selectionMatches(scope: selectedScope, fileID: fileID, lineIDs: lineIDs) else { return }
-                pending = Pending(context: context, purpose: purpose, question: purpose == .question ? question : "", key: key, scope: selectedScope, fileID: fileID, lineIDs: lineIDs)
+                pending = Pending(context: context, purpose: purpose, question: purpose == .question ? question : "", key: key, scope: selectedScope, fileID: fileID, lineIDs: lineIDs, reviewModel: reviewModel)
             } catch { localError = error.localizedDescription }
         }
     }

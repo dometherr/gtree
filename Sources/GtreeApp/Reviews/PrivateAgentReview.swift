@@ -16,12 +16,16 @@ struct PrivateFinding: Identifiable, Equatable {
 @MainActor
 final class AgentConnectionStatus: ObservableObject {
     @Published fileprivate(set) var connected = false
+    @Published fileprivate(set) var models: [AgentReviewModel] = []
 }
 
 @MainActor
 final class PrivateAgentReview: ObservableObject {
     @Published private(set) var connected = false
     @Published private(set) var running = false
+    @Published private(set) var models: [AgentReviewModel] = []
+    @Published private(set) var loadingModels = false
+    @Published private(set) var modelCatalogError: String?
     @Published var summary = ""
     @Published var findings: [PrivateFinding] = []
     @Published var messages: [AgentReviewMessage] = []
@@ -32,6 +36,7 @@ final class PrivateAgentReview: ObservableObject {
     private let agent: any ReviewAgent
     private let connection: AgentConnectionStatus?
     private var connectionObservation: AnyCancellable?
+    private var modelsObservation: AnyCancellable?
     private var task: Task<Void, Never>?
     private var generation = UUID()
     private var drafts: [String: Draft] = [:]
@@ -51,6 +56,7 @@ final class PrivateAgentReview: ObservableObject {
         self.agent = agent
         self.connection = connection
         connectionObservation = connection?.$connected.sink { [weak self] connected in self?.connected = connected }
+        modelsObservation = connection?.$models.sink { [weak self] models in self?.models = models }
     }
 
     private func markConnected(_ value: Bool) {
@@ -76,6 +82,7 @@ final class PrivateAgentReview: ObservableObject {
     func connect() {
         guard !running else { return }
         markConnected(false)
+        models = []; connection?.models = []
         perform {
             try await self.agent.verifyConnection()
             try Task.checkCancellation()
@@ -84,7 +91,21 @@ final class PrivateAgentReview: ObservableObject {
         }
     }
 
-    func run(context: AgentReviewContext, purpose: AgentReviewPurpose, question: String = "") {
+    func loadModels() {
+        guard connected, !loadingModels, models.isEmpty else { return }
+        loadingModels = true; modelCatalogError = nil
+        Task {
+            defer { loadingModels = false }
+            do {
+                let available = try await agent.listModels()
+                guard connected else { return }
+                models = available; connection?.models = available
+                if available.isEmpty { modelCatalogError = "No review models available. Check your Codex account." }
+            } catch { modelCatalogError = "Unable to load review models. Retry the connection." }
+        }
+    }
+
+    func run(context: AgentReviewContext, purpose: AgentReviewPurpose, question: String = "", model: AgentReviewModel? = nil) {
         let contextKey = key
         let scope = [context.revision] + context.files.map { file in
             "\(file.path)|\(SHA256.hash(data: Data(file.content.utf8)))"
@@ -96,7 +117,7 @@ final class PrivateAgentReview: ObservableObject {
         let scopedHistory = history
         perform {
             let input = try AgentReviewInput(purpose: purpose, context: context, question: question, conversation: scopedHistory)
-            let response = try await self.agent.respond(to: input)
+            let response = try await self.agent.respond(to: input, model: model)
             try Task.checkCancellation()
             guard self.key == contextKey else { return }
             self.markConnected(true)

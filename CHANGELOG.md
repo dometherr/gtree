@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Choose a ChatGPT review model from the connected Codex model catalog and confirm the selected model before sending a private review or question.
+
 - Add a welcome workspace and global account and AI settings, with a shared ChatGPT connection status and provider-specific setup entry points.
 
 - Show line discussion badges in unified and split review diffs, with a line-linked conversation preview and selected-line private AI review.
