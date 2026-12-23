@@ -70,7 +70,7 @@ struct GlyphButton: View {
                 .foregroundStyle(Theme.secondary).frame(width: 30, height: 30)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(InteractiveStyle())
+        .buttonStyle(InteractiveStyle(radius: 10, animatedControl: true))
         .help(label)
         .accessibilityLabel(label)
     }
@@ -121,11 +121,35 @@ struct Panel<Content: View>: View {
     }
 }
 
+/// A slightly denser surface for source and rendered documents, using the
+/// same rounded edges and subtle rim as the workspace panels.
+struct DocumentSurface: ViewModifier {
+    @Environment(\.translucentWorkspace) private var translucent
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        content
+            .clipShape(shape)
+            .background(Theme.document.opacity(translucent ? 0.62 : 1), in: shape)
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(colors: [Color.white.opacity(translucent ? 0.14 : 0.07), Theme.border.opacity(0.55)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+extension View {
+    func documentSurface() -> some View { modifier(DocumentSurface()) }
+}
+
 struct InteractiveStyle: ButtonStyle {
     var radius: CGFloat = 7
     var highlight = true
+    var animatedControl = false
     func makeBody(configuration: Configuration) -> some View {
-        HoverTarget(pressed: configuration.isPressed, radius: radius, highlight: highlight) {
+        HoverTarget(pressed: configuration.isPressed, radius: radius, highlight: highlight, animatedControl: animatedControl) {
             configuration.label
         }
     }
@@ -138,6 +162,7 @@ private struct HoverTarget<Content: View>: View {
     let pressed: Bool
     let radius: CGFloat
     let highlight: Bool
+    let animatedControl: Bool
     @ViewBuilder var content: Content
     var body: some View {
         content
@@ -148,13 +173,22 @@ private struct HoverTarget<Content: View>: View {
                     .allowsHitTesting(false)
             }
             .opacity(pressed ? 0.82 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: pressed)
+            .scaleEffect(controlScale)
+            .shadow(color: enabled && animatedControl && hovering ? Theme.accent.opacity(0.13) : .clear,
+                    radius: 7, y: 2)
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.72), value: hovering)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.70), value: pressed)
             .onHover { inside in
                 hovering = inside
                 if enabled { (inside ? NSCursor.pointingHand : NSCursor.arrow).set() }
             }
             .onDisappear { if hovering { NSCursor.arrow.set() } }
+    }
+
+    private var controlScale: CGFloat {
+        guard animatedControl, enabled, !reduceMotion else { return 1 }
+        if pressed { return 0.92 }
+        return hovering ? 1.055 : 1
     }
 }
 

@@ -22,7 +22,7 @@ The build script packages the Swift executable, application icon and local docum
 ## Workspace
 
 - Open one or more Git repositories with the native folder picker. Each gets an independent tab. Gtree restores open tabs and per-repository commit drafts on launch. Use **Recent repositories** or **File → Open Recent** to reopen a closed repository.
-- Drag or double-click panel dividers to adjust or reset widths. Collapse the sidebar to a compact icon rail that retains navigation and actions. The floating top controls toggle panels and open Quick Actions (Command-K). The bottom controls provide Git actions and the **More** menu for width presets, window zoom and translucency.
+- Drag or double-click panel dividers to adjust or reset widths. Collapse the sidebar to a compact icon rail using the first floating top control or Command-Option-1. The floating top controls toggle panels and open Quick Actions (Command-K). The bottom controls provide Git actions and the **More** menu for width presets, window zoom and translucency.
 - Browse or search commit history, load additional history, view branches and tags, and open individual committed-file patches.
 - Open **Files** to explore all committed files and folders at the selected branch, remote reference or tag. Choose a branch in the file browser or right-click a reference and choose **Browse files**. Search paths and preview or copy file contents without switching branches.
 - Markdown files open in **Preview** mode with formatted documentation, tables, repository images and Mermaid diagrams. Use **Source** to inspect the highlighted Markdown, and use diagram controls to zoom or fit wide diagrams. Document links and image paths in Files resolve against the selected Git snapshot. Rendering works offline with bundled dependencies; remote images are omitted.
@@ -33,7 +33,7 @@ The build script packages the Swift executable, application icon and local docum
 
 ## Branch files and documentation
 
-Browse the complete tree at a selected commit, branch or tag. The source viewer reads committed file content directly from Git and displays syntax highlighting on an opaque document surface. Its fixed line-number gutter stays outside selectable source text.
+Browse the complete tree at a selected commit, branch or tag. The source viewer reads committed file content directly from Git and displays syntax highlighting on a gently translucent, rounded document surface. Its fixed line-number gutter stays outside selectable source text.
 
 ![Syntax-highlighted committed JavaScript in Canopy's branch file browser](docs/screenshots/source.jpg)
 

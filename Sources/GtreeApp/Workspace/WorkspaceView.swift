@@ -137,6 +137,8 @@ struct WorkspaceView: View {
             FloatingControlDock {
                 DockIconButton(symbol: "sidebar.left", label: model.sidebarVisible ? "Collapse sidebar" : "Expand sidebar",
                                active: model.sidebarVisible) { model.sidebarVisible.toggle() }
+                    .keyboardShortcut("1", modifiers: [.command, .option])
+                    .help(model.sidebarVisible ? "Collapse sidebar · ⌘⌥1" : "Expand sidebar · ⌘⌥1")
                 DockIconButton(symbol: "magnifyingglass", label: "Quick actions", active: model.palette) { model.palette.toggle() }
                     .popover(isPresented: $model.palette, arrowEdge: .top) { PaletteView(model: model) }
                     .keyboardShortcut("k", modifiers: .command).help("Quick actions · ⌘ K")

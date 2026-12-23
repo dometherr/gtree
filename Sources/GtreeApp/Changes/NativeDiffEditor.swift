@@ -17,6 +17,7 @@ struct NativeDiffEditor: NSViewRepresentable {
     let scrollCache: DiffScrollCache
     var syntax: SourceSyntax? = nil
     @Binding var selection: Set<Int>
+    @Environment(\.translucentWorkspace) private var translucent
 
     func makeNSView(context: Context) -> DiffEditorContainer {
         let scroll = NSScrollView()
@@ -51,6 +52,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         guard let editor = scroll.documentView as? DiffTextView else { return }
         let coordinator = context.coordinator
         coordinator.parent = self
+        view.gutter.translucent = translucent
         let sourceChanged = coordinator.previousSource != source
         if coordinator.previousLines != lines || coordinator.previousSource != source || coordinator.previousKey != scrollKey || coordinator.previousSyntax != syntax {
             coordinator.previousKey = scrollKey
@@ -65,8 +67,6 @@ struct NativeDiffEditor: NSViewRepresentable {
             editor.source = source
             view.setGutterWidth(source ? rendered.gutterWidth : 0)
             editor.setAccessibilityLabel(source ? "File contents" : "Diff text")
-            scroll.backgroundColor = NSColor(Theme.document)
-            scroll.drawsBackground = source
             editor.resetSelectionState()
             editor.textStorage?.setAttributedString(rendered.text)
             view.gutter.needsDisplay = true

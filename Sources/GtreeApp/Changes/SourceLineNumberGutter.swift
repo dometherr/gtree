@@ -38,6 +38,9 @@ final class DiffEditorContainer: NSView {
 
 final class SourceLineNumberGutter: NSView {
     private weak var editor: DiffTextView?
+    var translucent = false {
+        didSet { if translucent != oldValue { needsDisplay = true } }
+    }
     override var isFlipped: Bool { true }
 
     init(editor: DiffTextView, clip: NSClipView) {
@@ -59,9 +62,9 @@ final class SourceLineNumberGutter: NSView {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSBezierPath(rect: clipped).addClip()
-        NSColor(Theme.documentGutter).setFill()
+        NSColor(Theme.documentGutter).withAlphaComponent(translucent ? 0.46 : 1).setFill()
         clipped.fill()
-        NSColor(Theme.border).setFill()
+        NSColor(Theme.border).withAlphaComponent(translucent ? 0.52 : 1).setFill()
         NSRect(x: bounds.maxX - 1, y: 0, width: 1, height: bounds.height).fill()
         guard let editor, let layout = editor.layoutManager, let container = editor.textContainer else { return }
         let origin = editor.textContainerOrigin

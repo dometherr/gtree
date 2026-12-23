@@ -26,6 +26,7 @@ struct BranchFilesView: View {
     @State private var lineSelection: Set<Int> = []
     @State private var previewLines: [DiffLine] = []
     @State private var scrollCache = DiffScrollCache()
+    @Environment(\.translucentWorkspace) private var translucent
     @AppStorage("branchFilesWidth") private var treeWidth = 300.0
 
     private var activeRef: Ref? {
@@ -249,9 +250,9 @@ struct BranchFilesView: View {
         }
     }
 
-    private func filePreview(compact: Bool) -> some View {
-        VStack(spacing: 0) {
-            if loadedSnapshot == snapshot, let selected {
+    @ViewBuilder private func filePreview(compact: Bool) -> some View {
+        if loadedSnapshot == snapshot, let selected {
+            VStack(spacing: 0) {
                 Group {
                     if compact {
                         VStack(alignment: .leading, spacing: 6) {
@@ -270,14 +271,19 @@ struct BranchFilesView: View {
                             fileActions
                         }
                     }
-                }.padding(12).background(Theme.panelRaised)
-                Rectangle().fill(Theme.border).frame(height: 1)
+                }
+                .padding(12)
+                .background(Theme.panelRaised.opacity(translucent ? 0.46 : 1))
+                Rectangle().fill(Theme.border.opacity(0.55)).frame(height: 1)
                 previewBody
-            } else {
-                statusMessage("Select a file to review its content at this branch.", symbol: "doc.text.magnifyingglass")
             }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(loadedSnapshot == snapshot && selected != nil ? Theme.document : .clear)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .documentSurface()
+            .padding([.top, .trailing, .bottom], 8)
+            .padding(.leading, 3)
+        } else {
+            statusMessage("Select a file to review its content at this branch.", symbol: "doc.text.magnifyingglass")
+        }
     }
 
     private func fileIdentity(_ entry: RepositoryTreeEntry) -> some View {
