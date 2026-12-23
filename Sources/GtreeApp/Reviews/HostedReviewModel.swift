@@ -376,24 +376,24 @@ final class HostedReviewModel: ObservableObject {
         }
         let hostedFiles = files
         let file = selectedFile
+        if scope != .selectedLines {
+            let selected = scope == .currentFile ? (file.map { [$0] } ?? []) : hostedFiles
+            if let demo = provider as? SampleReviewProvider {
+                return try await demo.agentReviewContext(files: selected, expectedRevision: revision.head)
+            }
+            return try await git.agentHostedReviewContext(directory, revision: revision.head, files: selected)
+        }
         let task = Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
-            switch scope {
-            case .changedFiles, .repository:
-                return try AgentReviewContext.fromHosted(revision: revision.head, files: hostedFiles)
-            case .currentFile:
-                return try AgentReviewContext.fromHosted(revision: revision.head, files: file.map { [$0] } ?? [])
-            case .selectedLines:
-                guard let file else { throw AgentReviewFailure.noReviewableContent }
-                let selected = file.lines.filter { selectedLineIDs.contains($0.id) && ($0.oldNumber != nil || $0.newNumber != nil) }
-                guard !selected.isEmpty else { throw AgentReviewFailure.noReviewableContent }
-                let text = selected.map { line in
-                    let old = line.oldNumber.map(String.init) ?? "—"
-                    let new = line.newNumber.map(String.init) ?? "—"
-                    return "old \(old) | new \(new) | \(line.clipboardText)"
-                }.joined(separator: "\n")
-                return try AgentReviewContext(revision: revision.head, files: [AgentReviewFile(path: file.path, content: text, format: .selectedLines)])
-            }
+            guard let file else { throw AgentReviewFailure.noReviewableContent }
+            let selected = file.lines.filter { selectedLineIDs.contains($0.id) && ($0.oldNumber != nil || $0.newNumber != nil) }
+            guard !selected.isEmpty else { throw AgentReviewFailure.noReviewableContent }
+            let text = selected.map { line in
+                let old = line.oldNumber.map(String.init) ?? "—"
+                let new = line.newNumber.map(String.init) ?? "—"
+                return "old \(old) | new \(new) | \(line.clipboardText)"
+            }.joined(separator: "\n")
+            return try AgentReviewContext(revision: revision.head, files: [AgentReviewFile(path: file.path, content: text, format: .selectedLines)])
         }
         let context = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
         try Task.checkCancellation()

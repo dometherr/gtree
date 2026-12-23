@@ -47,6 +47,7 @@ struct PrivateAgentReviewTests {
         #expect(context.files.count == 1)
         #expect(context.files.first?.content.contains(line.clipboardText) == true)
         #expect(context.files.first?.content.split(separator: "\n").count == 1)
+        #expect(context.files.first?.headSource == nil)
         await #expect(throws: AgentReviewFailure.noReviewableContent) {
             try await model.reviewContext(scope: .selectedLines, selectedLineIDs: [])
         }
@@ -63,6 +64,8 @@ struct PrivateAgentReviewTests {
         try await model.validateAIReview(expectedKey: model.privateReviewKey)
         let context = try await model.reviewContext(scope: .changedFiles)
         #expect(!context.files.isEmpty)
+        #expect(context.files.allSatisfy { $0.headSource != nil })
+        #expect(context.files.first?.headSource?.contains("Navigation refreshes") == true)
         model.merge(.squash) { _ in }
         for _ in 0..<100 where model.writing { try await Task.sleep(for: .milliseconds(10)) }
         #expect(model.request?.state == .merged)
@@ -140,6 +143,24 @@ struct PrivateAgentReviewTests {
         review.run(context: narrow, purpose: .question, question: "Follow up", lineAnchor: anchor)
         for _ in 0..<100 where review.running { try await Task.sleep(for: .milliseconds(10)) }
         #expect(await agent.lastInput?.conversation.first?.text == "Narrow question")
+    }
+
+    @Test func changingSupplementalFileContextDoesNotReuseEarlierConversation() async throws {
+        let agent = RecordingAgent()
+        let review = PrivateAgentReview(agent: agent)
+        let patch = "@@ -1 +1 @@\n-old\n+new"
+        let first = try AgentReviewContext(revision: "head", files: [
+            AgentReviewFile(path: "README.md", content: patch, format: .unifiedDiff, headSource: "new\nfirst context")
+        ])
+        let second = try AgentReviewContext(revision: "head", files: [
+            AgentReviewFile(path: "README.md", content: patch, format: .unifiedDiff, headSource: "new\nsecond context")
+        ])
+        review.use("sample|request|head")
+        review.run(context: first, purpose: .question, question: "First question")
+        for _ in 0..<100 where review.running { try await Task.sleep(for: .milliseconds(10)) }
+        let next = try review.prepareInput(context: second, purpose: .question, question: "Next question")
+        #expect(next.conversation.isEmpty)
+        #expect(next.context.files.first?.headSource == "new\nsecond context")
     }
 
     @Test func confirmedTransferKeepsTheExactPreparedConversation() async throws {
