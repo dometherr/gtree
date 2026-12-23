@@ -6,7 +6,7 @@ Gtree uses [Semantic Versioning](https://semver.org/) and annotated `vMAJOR.MINO
 
 - Assign the next version. Use a patch increment for compatible fixes, a minor increment for compatible features, and a major increment for breaking changes. During zero-major development, document any breaking changes explicitly.
 - Create `release/<version>` from the latest release on `main`. Update `CFBundleShortVersionString` and increment `CFBundleVersion` in `Packaging/Info.plist`.
-- Start each independent feature, fix or documentation branch from the release branch. For parallel work, use its common release preparation commit as the base. Validate each branch and squash merge it into the release branch after review. Resolve any integration conflicts on the release branch and repeat the affected checks.
+- Start each independent feature, fix or documentation branch from the release branch. For parallel work, use its common release preparation commit as the base. Validate each branch and merge it into the release branch with `git merge --no-ff` after review. Preserve feature commits and their branch topology, and delete the merged feature reference once it is safe. Resolve any integration conflicts on the release branch and repeat the affected checks.
 - Record user-facing changes in the changelog. Once the release is complete, move those entries under its version and run the full native tests and build, signature verification and UI smoke checks.
 - Run the local [security scan and review](SECURITY.md) on the integrated release branch before requesting maintainer review. Fix actionable findings, rerun the relevant tests and scans, and include the results and remaining risks in the pull request.
 - Identify the final tested release candidate by its commit SHA in the release pull request. Wait for maintainer approval before merging the pull request or creating the published version tag.
@@ -17,9 +17,9 @@ flowchart TD
     B --> F1[feat/workspace-controls]
     B --> F2[feat/file-viewer]
     B --> F3[feat/terminal-resize]
-    F1 -->|Reviewed squash| C[Release integration]
-    F2 -->|Reviewed squash| C
-    F3 -->|Reviewed squash| C
+    F1 -->|Reviewed no-ff merge| C[Release integration]
+    F2 -->|Reviewed no-ff merge| C
+    F3 -->|Reviewed no-ff merge| C
     C --> D[Native tests and UI validation]
     D --> S[Local security scan and review]
     S -->|Findings to resolve| C

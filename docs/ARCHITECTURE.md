@@ -89,7 +89,7 @@ Build and run the Swift Testing suite using isolated real Git repositories. Veri
 
 ### Act
 
-Keep iterating against observed usability issues. Remaining product work includes an explicit merge/rebase/conflict editor, hunk-oriented operations, Git reflog recovery history, comprehensive remote and authentication workflows, and broader accessibility/performance and distribution testing. The local app is ad-hoc signed; external distribution would require a Developer ID signature and notarization.
+Keep iterating against observed usability issues. Remaining product work includes a local branch merge review with explicit merge-commit, squash and fast-forward strategies, an explicit rebase/conflict editor, hunk-oriented operations, Git reflog recovery history, comprehensive remote and authentication workflows, and broader accessibility/performance and distribution testing. The local app is ad-hoc signed; external distribution would require a Developer ID signature and notarization.
 
 ## References
 
