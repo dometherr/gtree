@@ -26,7 +26,7 @@ enum Theme {
     static let violet = Color(hex: 0xA18BFF)
     static let diffAdded = Color(hex: 0x18D68D)
     static let diffRemoved = Color(hex: 0xEF5264)
-    static let diffBackgroundOpacity = 0.22
+    static let diffBackgroundOpacity = 0.16
 }
 
 struct SoftButton: ButtonStyle {
