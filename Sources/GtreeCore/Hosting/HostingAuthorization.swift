@@ -198,14 +198,14 @@ public actor HostingAccountService {
         return response
     }
 
-    func githubGraphQL(account: HostingAccount, repository: HostedRepository, query: String,
+    func graphQL(account: HostingAccount, repository: HostedRepository, query: String,
                        variables: [String: any Sendable]) async throws -> HostingResponse {
-        guard account.provider == .github, repository.provider == .github else { throw HostingFailure.authorizationRequired }
+        guard account.provider == repository.provider else { throw HostingFailure.authorizationRequired }
         let credential = try await validCredential(account)
         let generation = generations[account.id]
         guard try store.load(account)?.accessToken == credential.accessToken else { throw HostingFailure.authorizationRequired }
         let json = try JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
-        let response = try await transport.request(provider: .github, path: "/graphql", method: "POST", token: credential.accessToken, json: json)
+        let response = try await transport.request(provider: repository.provider, path: "/graphql", method: "POST", token: credential.accessToken, json: json)
         guard generation == generations[account.id] else { throw HostingFailure.authorizationRequired }
         return response
     }
