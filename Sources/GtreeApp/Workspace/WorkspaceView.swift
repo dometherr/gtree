@@ -61,7 +61,7 @@ struct WorkspaceView: View {
                                 SidebarRail(model: model, repo: repo).frame(width: left).transition(.opacity)
                             }
                             VStack(spacing: 9) {
-                                if model.overviewVisible { RepositoryHeader(repo: repo).transition(.opacity.combined(with: .move(edge: .top))) }
+                                if model.overviewVisible { RepositoryHeader(repo: repo, compact: geometry.size.height < 390).transition(.opacity.combined(with: .move(edge: .top))) }
                                 GeometryReader { content in
                                     HStack(alignment: .top, spacing: 0) {
                                         center(repo).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
@@ -91,9 +91,9 @@ struct WorkspaceView: View {
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 if terminals.visible, let repo = model.repo {
-                    let height = TerminalPanelSizing.height(terminalHeight, in: availableHeight)
+                    let height = TerminalPanelSizing.height(terminalHeight, in: availableHeight, overviewVisible: model.overviewVisible)
                     VStack(spacing: 0) {
-                        TerminalDivider(height: $terminalHeight, renderedHeight: height, availableHeight: availableHeight)
+                        TerminalDivider(height: $terminalHeight, renderedHeight: height, availableHeight: availableHeight, overviewVisible: model.overviewVisible)
                         TerminalPanel(sessions: terminals, repository: repo) {
                             terminals.restart(repository: repo, reference: model.ref, git: model.git)
                         }

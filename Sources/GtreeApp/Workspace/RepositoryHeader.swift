@@ -4,7 +4,31 @@ import GtreeCore
 
 struct RepositoryHeader: View {
     let repo: Repository
+    var compact = false
+
     var body: some View {
+        if compact { compactHeader } else { expandedHeader }
+    }
+
+    private var compactHeader: some View {
+        HStack(spacing: 12) {
+            Text(repo.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.text)
+                .lineLimit(1).help(repo.path.path)
+            Spacer(minLength: 0)
+            Label(repo.branch, systemImage: "arrow.branch")
+                .foregroundStyle(Theme.accent).lineLimit(1).help("Branch: \(repo.branch)")
+            Label("\(repo.changes.count)", systemImage: "square.stack")
+                .foregroundStyle(Theme.secondary).help("\(repo.staged.count) staged · \(repo.unstaged.count) unstaged")
+            Label(repo.remotes.isEmpty ? "Local" : "↑ \(repo.ahead)  ↓ \(repo.behind)", systemImage: "arrow.triangle.swap")
+                .foregroundStyle(Theme.secondary).lineLimit(1).help("Sync status")
+        }
+        .font(.system(size: 11, weight: .medium))
+        .padding(.horizontal, 12).frame(height: 40)
+        .background(Theme.panel.opacity(0.67), in: RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Theme.border))
+    }
+
+    private var expandedHeader: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 7) {

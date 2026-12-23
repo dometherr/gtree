@@ -63,12 +63,13 @@ enum TerminalPanelSizing {
     static let defaultHeight = 238.0
     static let minimumHeight: CGFloat = 126
 
-    static func maximumHeight(in workspaceHeight: CGFloat) -> CGFloat {
-        max(minimumHeight, min(workspaceHeight * 0.65, workspaceHeight - 325))
+    static func maximumHeight(in workspaceHeight: CGFloat, overviewVisible: Bool) -> CGFloat {
+        let workspaceReserve: CGFloat = overviewVisible ? 420 : 325
+        return max(minimumHeight, min(workspaceHeight * 0.65, workspaceHeight - workspaceReserve))
     }
 
-    static func height(_ requested: Double, in workspaceHeight: CGFloat) -> CGFloat {
-        min(max(minimumHeight, CGFloat(requested)), maximumHeight(in: workspaceHeight))
+    static func height(_ requested: Double, in workspaceHeight: CGFloat, overviewVisible: Bool) -> CGFloat {
+        min(max(minimumHeight, CGFloat(requested)), maximumHeight(in: workspaceHeight, overviewVisible: overviewVisible))
     }
 }
 
@@ -76,10 +77,11 @@ struct TerminalDivider: View {
     @Binding var height: Double
     let renderedHeight: CGFloat
     let availableHeight: CGFloat
+    let overviewVisible: Bool
 
     var body: some View {
         NativePaneHandle(renderedSize: renderedHeight, resize: { requested in
-            height = Double(TerminalPanelSizing.height(Double(requested), in: availableHeight))
+            height = Double(TerminalPanelSizing.height(Double(requested), in: availableHeight, overviewVisible: overviewVisible))
         }, direction: 1, reset: { height = TerminalPanelSizing.defaultHeight }, axis: .vertical)
             .frame(height: 10)
             .help("Drag to resize terminal · double-click to reset")
@@ -88,7 +90,7 @@ struct TerminalDivider: View {
             .accessibilityValue("\(Int(renderedHeight)) points")
             .accessibilityAdjustableAction { adjustment in
                 let requested = Double(renderedHeight) + (adjustment == .increment ? 20 : -20)
-                height = Double(TerminalPanelSizing.height(requested, in: availableHeight))
+                height = Double(TerminalPanelSizing.height(requested, in: availableHeight, overviewVisible: overviewVisible))
             }
     }
 }
