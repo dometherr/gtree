@@ -106,7 +106,27 @@ public enum AgentReviewFailure: LocalizedError, Equatable, Sendable {
     }
 }
 
+public struct AgentReviewModel: Codable, Hashable, Sendable, Identifiable {
+    public let model: String
+    public let displayName: String
+    public let defaultReasoningEffort: String?
+    public let isDefault: Bool
+    public var id: String { model }
+
+    public init(model: String, displayName: String, defaultReasoningEffort: String? = nil, isDefault: Bool = false) {
+        self.model = model; self.displayName = displayName
+        self.defaultReasoningEffort = defaultReasoningEffort; self.isDefault = isDefault
+    }
+}
+
 public protocol ReviewAgent: Sendable {
     func verifyConnection() async throws
-    func respond(to input: AgentReviewInput) async throws -> AgentReviewOutput
+    func listModels() async throws -> [AgentReviewModel]
+    func respond(to input: AgentReviewInput, model: AgentReviewModel?) async throws -> AgentReviewOutput
+}
+
+public extension ReviewAgent {
+    func respond(to input: AgentReviewInput) async throws -> AgentReviewOutput {
+        try await respond(to: input, model: nil)
+    }
 }

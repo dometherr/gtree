@@ -61,13 +61,22 @@ struct AgentReviewTests {
             if method == 'initialize': emit({'id':ident,'result':{}})
             elif method == 'initialized': pass
             elif method == 'account/read': emit({'id':ident,'result':{'account':{'type':'chatgpt'}}})
+            elif method == 'model/list':
+                assert params['modelProvider']=='openai' and not params['includeHidden']
+                if 'cursor' not in params:
+                    emit({'id':ident,'result':{'data':[{'model':'fixture-review','displayName':'Fixture Review','defaultReasoningEffort':'low','isDefault':True},{'model':'hidden','displayName':'Hidden','hidden':True}],'nextCursor':'page2'}})
+                else:
+                    assert params['cursor']=='page2'
+                    emit({'id':ident,'result':{'data':[{'model':'fixture-deep','displayName':'Fixture Deep','defaultReasoningEffort':'high','isDefault':False}],'nextCursor':None}})
             elif method == 'thread/start':
                 assert params['isolatedDynamicTools'] and params['ephemeral'] and params['approvalPolicy']=='never' and params['sandbox']=='read-only'
                 assert params['dynamicTools']==[] and params['environments']==[] and params['baseInstructions'] and params['developerInstructions']
+                if 'model' in params: assert params['model']=='fixture-deep'
                 assert 'GITHUB_TOKEN' not in os.environ and 'OPENAI_API_KEY' not in os.environ
                 emit({'id':ident,'result':{'thread':{'id':'fixture-thread'}}})
             elif method == 'turn/start':
                 assert params['sandboxPolicy']=={'type':'readOnly','networkAccess':False} and params['environments']==[]
+                assert params['model']=='fixture-deep' and params['effort']=='high'
                 context=json.loads(params['input'][0]['text']); assert context['context']['files'][0]['path']=='README.md'
                 emit({'id':ident,'result':{'turn':{'id':'fixture-turn'}}})
                 answer={'summary':'Review complete','findings':[],'title':None,'description':None}
@@ -79,7 +88,10 @@ struct AgentReviewTests {
         let agent = CodexReviewAgent(executable: executable)
         try await agent.verifyConnection()
         let context = try AgentReviewContext(revision: "fixture", files: [AgentReviewFile(path: "README.md", content: "+new")])
-        let answer = try await agent.respond(to: AgentReviewInput(purpose: .review, context: context))
+        let models = try await agent.listModels()
+        #expect(models.map(\.model) == ["fixture-review", "fixture-deep"])
+        let selected = try #require(models.last)
+        let answer = try await agent.respond(to: AgentReviewInput(purpose: .review, context: context), model: selected)
         #expect(answer.summary == "Review complete" && answer.findings.isEmpty)
     }
 }

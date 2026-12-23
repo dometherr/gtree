@@ -75,7 +75,8 @@ struct PrivateAgentReviewTests {
 
 private struct FixtureReviewAgent: ReviewAgent {
     func verifyConnection() async throws {}
-    func respond(to input: AgentReviewInput) async throws -> AgentReviewOutput {
+    func listModels() async throws -> [AgentReviewModel] { [] }
+    func respond(to input: AgentReviewInput, model: AgentReviewModel?) async throws -> AgentReviewOutput {
         AgentReviewOutput(summary: "Example review", findings: [AgentReviewFinding(path: "README.md", side: "new", line: 1, severity: "low", message: "Add an example")], title: nil, description: nil)
     }
 }
@@ -83,7 +84,8 @@ private struct FixtureReviewAgent: ReviewAgent {
 private actor RecordingAgent: ReviewAgent {
     var lastInput: AgentReviewInput?
     func verifyConnection() async throws {}
-    func respond(to input: AgentReviewInput) async throws -> AgentReviewOutput {
+    func listModels() async throws -> [AgentReviewModel] { [] }
+    func respond(to input: AgentReviewInput, model: AgentReviewModel?) async throws -> AgentReviewOutput {
         lastInput = input
         return AgentReviewOutput(summary: "Example response", findings: [], title: nil, description: nil)
     }
