@@ -128,9 +128,23 @@ struct ReviewSelectionTests {
         for _ in 0..<150 where model.files.isEmpty && model.loading { try await Task.sleep(for: .milliseconds(10)) }
         #expect(model.request != nil)
         #expect(!model.files.isEmpty && model.selectedFile != nil)
-        #expect(model.loading && !model.reviewReady && !model.canRunAIReview)
+        #expect(model.loading && model.filesReady && !model.discussionsReady && !model.reviewReady && !model.canRunAIReview)
         try await waitForRead(model)
         #expect(model.reviewReady && model.canRunAIReview)
+    }
+
+    @Test func discussionsAppearBeforeSlowFilesAndReviewActionsStayGated() async throws {
+        let provider = DelayedReviewProvider()
+        await provider.addDiscussion()
+        await provider.slowFiles()
+        let model = HostedReviewModel(directory: FileManager.default.temporaryDirectory, git: GitService(), service: HostingAccountService())
+        model.startSample(using: provider)
+        for _ in 0..<150 where !model.discussionsReady && model.loading { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.request != nil && model.discussions.count == 1)
+        #expect(model.discussionsReady && !model.filesReady && model.selectedFile == nil)
+        #expect(model.loading && !model.reviewReady && !model.canRunAIReview)
+        try await waitForRead(model)
+        #expect(model.filesReady && model.discussionsReady && model.reviewReady && model.canRunAIReview)
     }
 
     private func waitForRead(_ model: HostedReviewModel) async throws {
@@ -153,6 +167,7 @@ private actor DelayedReviewProvider: HostedReviewProvider {
     private var head = String(repeating: "a", count: 40)
     private var notes: [HostedDiscussion] = []
     private var discussionDelay: Duration = .milliseconds(40)
+    private var fileDelay: Duration = .milliseconds(40)
 
     func list(state: HostedRequestState, page: Int) -> HostedRequestPage {
         counts.lists += 1
@@ -171,7 +186,7 @@ private actor DelayedReviewProvider: HostedReviewProvider {
     func branchRevision(source: String, target: String) throws -> HostedRevision { throw HostedReviewFailure.unsupportedAction }
     func files(_ request: HostedReviewRequest) async throws -> [HostedReviewFile] {
         counts.files += 1
-        try await Task.sleep(for: .milliseconds(40))
+        try await Task.sleep(for: fileDelay)
         let newRevision = head.hasPrefix("c")
         let text = newRevision ? "new revision" : "initial revision"
         let line = newRevision ? 2 : 1
@@ -185,6 +200,7 @@ private actor DelayedReviewProvider: HostedReviewProvider {
         return notes
     }
     func slowDiscussions() { discussionDelay = .milliseconds(600) }
+    func slowFiles() { fileDelay = .milliseconds(600) }
     func addDiscussion() {
         notes = [HostedDiscussion(id: "reply", anchor: nil, outdated: false, resolved: nil, canReply: false,
                                   comments: [HostedReviewComment(id: "comment", author: "sample", body: "Local reply", kind: nil)])]

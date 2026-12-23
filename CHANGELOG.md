@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Remove the open-request-only resize bottleneck by laying out one set of review buttons. Show animated loading placeholders for cold review data, deliver files and discussions as each becomes available, and parse the selected diff off the UI thread.
+
 - Keep the Discussion and AI Review panels ready for instant local switching, virtualize grouped changed-file rows, and defer wrapped review diff reflow until resizing settles. Show open, resolved and private AI line markers with distinct icons.
 
 - Preserve recently visited Open, Merged and Closed request lists and diffs, and show the verified file preview while discussions continue loading.
