@@ -2,6 +2,12 @@
 
 Gtree is a local-first native macOS application. Keep `GtreeCore` independent of the UI, use SwiftUI and AppKit for application behavior, and preserve Git's repository and index semantics. Read the [architecture](ARCHITECTURE.md) before making structural changes.
 
+## Plan and document each release
+
+Before implementing a new release, create a versioned brief in `docs/releases/` from the [release brief template](RELEASE_BRIEF_TEMPLATE.md). Agree the user journey, scope, design, acceptance criteria, dependencies, and security implications with the maintainer. Keep the brief current as features land. Record actual validation and scope decisions so the release pull request can identify exactly what is ready for review.
+
+The active [0.7.0 review workspace brief](releases/0.7.0.md) contains the current release plan. Small changes within an agreed feature can update its acceptance notes without requiring a separate document.
+
 ## Work in short-lived branches
 
 Start each change from the active release branch, which is cut from the latest published `main`. Use `feat/<description>`, `fix/<description>`, `docs/<description>`, or `chore/<description>` for focused branches. Include an issue or specification identifier when one exists.

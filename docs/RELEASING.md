@@ -5,6 +5,7 @@ Gtree uses [Semantic Versioning](https://semver.org/) and annotated `vMAJOR.MINO
 ## Prepare a release
 
 - Assign the next version. Use a patch increment for compatible fixes, a minor increment for compatible features, and a major increment for breaking changes. During zero-major development, document any breaking changes explicitly.
+- Prepare and review the versioned [release brief](RELEASE_BRIEF_TEMPLATE.md) in `docs/releases/` before implementing the release. Track user outcomes, design and architecture, acceptance tests, security requirements, work branches, and review decisions in the brief.
 - Create `release/<version>` from the latest release on `main`. Update `CFBundleShortVersionString` and increment `CFBundleVersion` in `Packaging/Info.plist`.
 - Start each independent feature, fix or documentation branch from the release branch. For parallel work, use its common release preparation commit as the base. Validate each branch and merge it into the release branch with `git merge --no-ff` after review. Preserve feature commits and their branch topology, and delete the merged feature reference once it is safe. Resolve any integration conflicts on the release branch and repeat the affected checks.
 - Record user-facing changes in the changelog. Once the release is complete, move those entries under its version and run the full native tests and build, signature verification and UI smoke checks.
