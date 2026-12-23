@@ -30,6 +30,8 @@ struct HostedReviewWorkspace: View {
     @State private var requestsExpanded = true
     @State private var filesExpanded = true
     @State private var fileSearch = ""
+    @State private var groupFilesByFolder = true
+    @State private var collapsedFileFolders: Set<String> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -175,19 +177,17 @@ struct HostedReviewWorkspace: View {
                 requestList.frame(maxHeight: filesExpanded ? min(220, CGFloat(max(1, model.requests.count)) * 92 + (model.hasMore ? 32 : 0)) : .infinity)
             }
             Rectangle().fill(Theme.border.opacity(0.65)).frame(height: 1).padding(.horizontal, 10)
-            sectionHeader("Changed files", count: model.files.count, expanded: $filesExpanded)
+            sectionHeader("Changed files", count: filteredFiles.count, expanded: $filesExpanded)
             if filesExpanded {
-                HStack(spacing: 7) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
-                    TextField("Filter files", text: $fileSearch).textFieldStyle(.plain).font(.system(size: 11))
-                }.padding(8).background(Theme.canvas.opacity(0.55), in: RoundedRectangle(cornerRadius: 8)).padding(.horizontal, 9)
+                ChangedFileFilter(query: $fileSearch, groupByFolder: $groupFilesByFolder).padding(.horizontal, 9)
                 ScrollView {
-                    LazyVStack(spacing: 3) {
-                        ForEach(filteredFiles) { file in
-                            Button { model.selectedFile = file } label: { fileRow(file, active: model.selectedFile?.id == file.id) }
-                                .buttonStyle(InteractiveStyle(radius: 8))
-                        }
-                    }.padding(.horizontal, 7)
+                    let discussedPaths = Set(model.discussions.filter { !$0.outdated }.compactMap { $0.anchor?.path })
+                    ChangedFileRows(files: filteredFiles, path: \.path,
+                                    status: { ChangedFileNavigation.hostedStatus($0.status) },
+                                    selectedID: model.selectedFile?.id, groupByFolder: groupFilesByFolder,
+                                    query: fileSearch, collapsedFolders: $collapsedFileFolders,
+                                    hasDiscussion: { discussedPaths.contains($0.path) }) { model.selectedFile = $0 }
+                        .padding(.horizontal, 9)
                 }.compactScrollbars()
             }
             Spacer(minLength: 0)
@@ -195,8 +195,7 @@ struct HostedReviewWorkspace: View {
     }
 
     private var filteredFiles: [HostedReviewFile] {
-        let query = fileSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        return query.isEmpty ? model.files : model.files.filter { $0.path.localizedCaseInsensitiveContains(query) }
+        ChangedFileNavigation.filtered(model.files, path: \.path, query: fileSearch)
     }
 
     private func sectionHeader(_ title: String, count: Int, expanded: Binding<Bool>) -> some View {
@@ -228,24 +227,6 @@ struct HostedReviewWorkspace: View {
                 if model.requests.isEmpty { Text(model.loading ? "Loading…" : "No \(model.state.rawValue) requests").font(.system(size: 11)).foregroundStyle(Theme.muted).padding(10) }
             }.padding(.horizontal, 7)
         }.compactScrollbars()
-    }
-
-    private func fileRow(_ file: HostedReviewFile, active: Bool = false) -> some View {
-        let color = file.status == "added" ? Theme.accent : file.status == "removed" || file.status == "deleted" ? Theme.red : Theme.amber
-        let name = (file.path as NSString).lastPathComponent
-        let folder = (file.path as NSString).deletingLastPathComponent
-        return HStack(spacing: 8) {
-            Image(systemName: "doc.text").font(.system(size: 13)).foregroundStyle(active ? Theme.accent : Theme.muted)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(name).font(.system(size: 12, weight: active ? .semibold : .medium)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
-                if !folder.isEmpty { Text(folder).font(.system(size: 10)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle) }
-            }
-            Spacer(minLength: 3)
-            if model.discussions.contains(where: { !$0.outdated && $0.anchor?.path == file.path }) { Image(systemName: "bubble.left").font(.system(size: 10)).foregroundStyle(Theme.accent) }
-            Text(String(file.status.prefix(1)).uppercased()).font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(color)
-        }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
-            .background(active ? Theme.accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle()).help(file.path)
     }
 
     private var compactRequests: some View {
@@ -301,8 +282,12 @@ struct HostedReviewWorkspace: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 if inlineFileChooser {
-                    ReviewChooser(label: model.selectedFile?.path ?? "Choose changed file", symbol: "doc.text", options: model.files.map(\.id), selection: model.selectedFile?.id, action: { id in model.selectedFile = model.files.first { $0.id == id } }) { id in
-                        if let file = model.files.first(where: { $0.id == id }) { fileRow(file) }
+                    ReviewChooser(label: model.selectedFile?.path ?? "Choose changed file", symbol: "doc.text", options: model.files.map(\.id), selection: model.selectedFile?.id, action: { id in model.selectedFile = model.files.first { $0.id == id } },
+                                  searchText: { $0 }, searchPlaceholder: "Search files") { id in
+                        if let file = model.files.first(where: { $0.id == id }) {
+                            ChangedFileRowContent(path: file.path, status: ChangedFileNavigation.hostedStatus(file.status),
+                                                  hasDiscussion: model.discussions.contains { !$0.outdated && $0.anchor?.path == file.path })
+                        }
                     }
                 } else {
                     Label(model.selectedFile?.path ?? "Choose changed file", systemImage: "doc.text").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)

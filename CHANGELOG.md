@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use the same searchable, collapsible folder-based changed-file navigation in Compare, Reviews and commit history.
+
 - Compare any two local or remote-tracking branches in a dedicated read-only workspace with commit divergence, changed files, and unified/split committed diffs.
 
 - Choose source and target from the selected host’s published branches in a larger, searchable pull request composer with remote refresh and verified branch revisions.
