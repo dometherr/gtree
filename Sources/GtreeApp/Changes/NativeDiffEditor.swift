@@ -22,6 +22,8 @@ struct NativeDiffEditor: NSViewRepresentable {
     let scrollCache: DiffScrollCache
     var syntax: SourceSyntax? = nil
     var reveal: DiffRevealRequest? = nil
+    var reviewMarkers: [Int: Int] = [:]
+    var onReviewMarker: ((Int) -> Void)? = nil
     @Binding var selection: Set<Int>
     @Environment(\.translucentWorkspace) private var translucent
 
@@ -59,16 +61,20 @@ struct NativeDiffEditor: NSViewRepresentable {
         guard let editor = scroll.documentView as? DiffTextView else { return }
         let coordinator = context.coordinator
         coordinator.parent = self
+        editor.onReviewMarker = onReviewMarker
+        let markersChanged = editor.reviewMarkers != reviewMarkers || editor.hasReviewGutter != (onReviewMarker != nil)
+        editor.reviewMarkers = reviewMarkers
+        editor.hasReviewGutter = onReviewMarker != nil
         view.gutter.translucent = translucent
         let sourceChanged = coordinator.previousSource != source
-        if coordinator.previousLines != lines || coordinator.previousSource != source || coordinator.previousKey != scrollKey || coordinator.previousSyntax != syntax {
+        if coordinator.previousLines != lines || coordinator.previousSource != source || coordinator.previousKey != scrollKey || coordinator.previousSyntax != syntax || markersChanged {
             coordinator.previousKey = scrollKey
             let offset = scrollCache.positions[scrollKey] ?? .zero
             coordinator.previousLines = lines
             coordinator.previousSource = source
             coordinator.previousSyntax = syntax
             coordinator.isUpdating = true
-            let rendered = Self.render(lines, source: source, syntax: syntax)
+            let rendered = Self.render(lines, source: source, syntax: syntax, reviewMarkers: reviewMarkers, showReviewGutter: editor.hasReviewGutter)
             editor.lineRanges = rendered.ranges
             editor.gutterWidth = rendered.gutterWidth
             editor.source = source
@@ -152,7 +158,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         let range: NSRange
     }
 
-    static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat) {
+    static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?, reviewMarkers: [Int: Int] = [:], showReviewGutter: Bool = false) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat) {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 5
@@ -163,9 +169,10 @@ struct NativeDiffEditor: NSViewRepresentable {
         let result = NSMutableAttributedString(string: "")
         var ranges: [RenderedLine] = []
         let digits = max(3, String(lines.reduce(0) { max($0, max($1.oldNumber ?? 0, $1.newNumber ?? 0)) }).count)
+        let markerWidth = showReviewGutter ? 2 : 0
         let diffParagraph = NSMutableParagraphStyle()
         diffParagraph.setParagraphStyle(paragraph)
-        diffParagraph.headIndent = CGFloat(2 * digits + 5) * ("0" as NSString).size(withAttributes: [.font: font]).width
+        diffParagraph.headIndent = CGFloat(2 * digits + 5 + markerWidth) * ("0" as NSString).size(withAttributes: [.font: font]).width
         var diffAttributes = base
         diffAttributes[.paragraphStyle] = diffParagraph
         func number(_ value: Int?) -> String {
@@ -184,7 +191,9 @@ struct NativeDiffEditor: NSViewRepresentable {
             let start = result.length
             let metadata = line.kind == .hunk || line.kind == .note
             let mark = line.kind == .addition ? "+" : line.kind == .deletion ? "−" : " "
-            let prefix = metadata || source ? "" : number(line.oldNumber) + " " + number(line.newNumber) + "  " + mark + " "
+            let count = reviewMarkers[line.id] ?? 0
+            let badge = showReviewGutter ? (count > 0 ? (count > 9 ? "+ " : "\(count) ") : "  ") : ""
+            let prefix = metadata || source ? "" : badge + number(line.oldNumber) + " " + number(line.newNumber) + "  " + mark + " "
             let newline = !source || index < lines.count - 1 ? "\n" : ""
             let row = NSMutableAttributedString(string: prefix + line.text + newline,
                                                 attributes: prefix.isEmpty ? base : diffAttributes)
@@ -199,6 +208,9 @@ struct NativeDiffEditor: NSViewRepresentable {
                 row.addAttribute(.foregroundColor, value: tint, range: marker)
             } else if metadata {
                 row.addAttribute(.foregroundColor, value: NSColor(srgbRed: 0.68, green: 0.60, blue: 0.95, alpha: 1), range: NSRange(location: 0, length: row.length))
+            }
+            if count > 0 && showReviewGutter && !prefix.isEmpty {
+                row.addAttributes([.foregroundColor: NSColor.black, .backgroundColor: green], range: NSRange(location: 0, length: 1))
             }
             // Tokens refer to the original file, before line-number prefixes.
             let contentRange = NSRange(location: sourceOffset, length: line.text.utf16.count)
@@ -218,7 +230,7 @@ struct NativeDiffEditor: NSViewRepresentable {
             result.append(row)
             ranges.append(RenderedLine(line: line, range: NSRange(location: start, length: row.length)))
         }
-        let gutterCharacters = source ? digits + 2 : 2 * digits + 5
+        let gutterCharacters = source ? digits + 2 : 2 * digits + 5 + markerWidth
         let gutterWidth = CGFloat(gutterCharacters) * font.maximumAdvancement.width + 12
         return (result, ranges, gutterWidth)
     }
@@ -231,6 +243,9 @@ final class DiffTextView: NSTextView {
     private var anchor: Int?
     private var gutterSelection = false
     var fixedGutter = false
+    var reviewMarkers: [Int: Int] = [:]
+    var hasReviewGutter = false
+    var onReviewMarker: ((Int) -> Void)?
 
     func resetSelectionState() {
         anchor = nil
@@ -281,6 +296,7 @@ final class DiffTextView: NSTextView {
             let prefix = NSMutableAttributedString(attributedString:
                 storage.attributedSubstring(from: NSRange(location: row.range.location, length: prefixLength)))
             prefix.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: prefix.length))
+            if reviewMarkers[row.line.id] != nil { prefix.addAttribute(.backgroundColor, value: NSColor(Theme.accent), range: NSRange(location: 0, length: 1)) }
             prefix.draw(at: NSPoint(x: visible.minX + textContainerOrigin.x + container.lineFragmentPadding, y: y))
 
         }
@@ -319,6 +335,15 @@ final class DiffTextView: NSTextView {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if !source, point.x <= (fixedGutter ? visibleRect.minX : 0) + gutterWidth && !lineRanges.isEmpty {
+            let markerX = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 17
+            if point.x <= markerX, !reviewMarkers.isEmpty {
+                let markerCharacter = characterIndexForInsertion(at: NSPoint(x: textContainerOrigin.x + 5, y: point.y))
+                if markerCharacter >= 0, let row = rows(intersecting: NSRange(location: markerCharacter, length: 1)).first,
+                   reviewMarkers[row.line.id] != nil, let onReviewMarker {
+                    onReviewMarker(row.line.id)
+                    return
+                }
+            }
             let character = characterIndexForInsertion(at: point)
             guard selectLine(containing: character, event: event) else {
                 super.mouseDown(with: event); return

@@ -199,7 +199,7 @@ final class HostedReviewModel: ObservableObject {
             if let thread { try await provider.reply(request, discussion: thread, body: body) }
             else { try await provider.comment(request, body: body, anchor: line) }
             self.comment = ""; self.anchor = nil; self.replyingTo = nil
-            self.report("Comment published.")
+            self.report(self.sample ? "Comment added to the local sample." : "Comment published.")
             await self.reloadAfterWrite(request.id)
         }
     }
@@ -233,12 +233,22 @@ final class HostedReviewModel: ObservableObject {
         }
     }
 
-    func reviewContext(scope: AgentScope, localRevision: String? = nil) async throws -> AgentReviewContext {
+    func reviewContext(scope: AgentScope, localRevision: String? = nil, selectedLineIDs: Set<Int> = []) async throws -> AgentReviewContext {
         if let localRevision { return try await git.agentRepositoryContext(directory, revision: localRevision) }
         guard let revision = request?.revision else { throw AgentReviewFailure.noReviewableContent }
         switch scope {
         case .changedFiles: return try AgentReviewContext.fromHosted(revision: revision.head, files: files)
         case .currentFile: return try AgentReviewContext.fromHosted(revision: revision.head, files: selectedFile.map { [$0] } ?? [])
+        case .selectedLines:
+            guard let file = selectedFile else { throw AgentReviewFailure.noReviewableContent }
+            let selected = file.lines.filter { selectedLineIDs.contains($0.id) && ($0.oldNumber != nil || $0.newNumber != nil) }
+            guard !selected.isEmpty else { throw AgentReviewFailure.noReviewableContent }
+            let text = selected.map { line in
+                let old = line.oldNumber.map(String.init) ?? "—"
+                let new = line.newNumber.map(String.init) ?? "—"
+                return "old \(old) | new \(new) | \(line.clipboardText)"
+            }.joined(separator: "\n")
+            return try AgentReviewContext(revision: revision.head, files: [AgentReviewFile(path: file.path, content: text)])
         case .repository:
             if sample { return try AgentReviewContext.fromHosted(revision: revision.head, files: files) }
             return try await git.agentRepositoryContext(directory, revision: revision.head)

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show line discussion badges in unified and split review diffs, with a line-linked conversation preview and selected-line private AI review.
+
 - Refine Reviews with translucent, independently resizable and collapsible islands, emerald controls, compact navigation, and a searchable changed-file list.
 
 - Delete local or remote branches with confirmation, protected-branch checks, and verification of the branch revision.
