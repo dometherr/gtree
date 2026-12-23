@@ -6,6 +6,7 @@
 
 - Reclaim workspace space with compact repository tabs and a padded, translucent movable palette for Git actions and view controls. Its location is remembered across launches.
 - Dismiss Quick Actions by clicking outside the popover or pressing Escape.
+- Extend split diff columns to the bottom of the preview and use compact scrollbars.
 - Give full-file previews a rounded, softly translucent document surface and separate, fixed line-number gutter. Native selection and copying contain only source text.
 - Add spring feedback and subtle emerald highlights to floating controls, plus a keyboard shortcut for the sidebar.
 - Maintain native window translucency with darker working panels and consistent material when the window is inactive.

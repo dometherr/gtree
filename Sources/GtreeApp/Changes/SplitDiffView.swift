@@ -50,70 +50,86 @@ struct SplitDiffView: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let rows = pairs
             let maxLine = CGFloat(lines.map { $0.text.count }.max() ?? 0) * 7.5 + 65
-            let width =
-                wrap ? max(130, geometry.size.width / 2) : max(maxLine, geometry.size.width / 2)
+            let width = wrap ? max(130, geometry.size.width / 2) : max(maxLine, geometry.size.width / 2)
+            let contentHeight = max(0, geometry.size.height - 29)
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    Text("Before").frame(maxWidth: .infinity, alignment: .leading).padding(
-                        .leading, 14)
-                    Text("After").frame(maxWidth: .infinity, alignment: .leading).padding(
-                        .leading, 14)
-                }.font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.secondary)
-                    .frame(height: 29).background(Theme.panelRaised.opacity(0.7))
-                if wrap {
+                    Text("Before").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14)
+                    Text("After").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14)
+                }
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Theme.secondary)
+                .frame(height: 29)
+                .background(Theme.panelRaised.opacity(0.7))
 
-                    ScrollView(.vertical) {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(pairs) { pair in
-                                if let metadata = pair.metadata {
-                                    Text(metadata.text).font(
-                                        .system(size: 10, weight: .medium, design: .monospaced)
-                                    )
-                                    .foregroundStyle(Theme.violet).padding(8)
-                                    .frame(maxWidth: .infinity, alignment: .leading).background(
-                                        Theme.panelRaised.opacity(0.6))
-                                } else {
-                                    HStack(alignment: .top, spacing: 0) {
-                                        cell(pair.old, old: true, width: width)
-                                        Rectangle().fill(Theme.border.opacity(0.6)).frame(width: 1)
-                                        cell(pair.new, old: false, width: width - 1)
-                                    }.fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if wrap {
+                        ScrollView(.vertical) {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(rows) { pair in
+                                    if let metadata = pair.metadata {
+                                        Text(metadata.text)
+                                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(Theme.violet).padding(8)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(Theme.panelRaised.opacity(0.6))
+                                    } else {
+                                        HStack(alignment: .top, spacing: 0) {
+                                            cell(pair.old, old: true, width: width)
+                                            cell(pair.new, old: false, width: width)
+                                        }.fixedSize(horizontal: false, vertical: true)
+                                    }
                                 }
                             }
-                        }.frame(minWidth: 2 * width, alignment: .leading)
+                            .frame(minWidth: 2 * width, minHeight: contentHeight, alignment: .topLeading)
+                            .background(CompactDiffScrollers().frame(width: 0, height: 0))
+                        }
+                    } else {
+                        unwrappedColumns(rows: rows, width: width, viewport: geometry.size.width, height: contentHeight)
                     }
-                } else {
-                    unwrappedColumns(width: width, viewport: geometry.size.width)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Theme.canvas.opacity(0.25))
+                .overlay {
+                    Rectangle().fill(Theme.border.opacity(0.6)).frame(width: 1)
+                        .allowsHitTesting(false)
                 }
             }
         }.focusable()
             .focused($focused)
             .focusEffectDisabled()
             .onCopyCommand {
-                let text = lines.filter { selection.contains($0.id) }.map(\.clipboardText).joined(
-                    separator: "\n")
+                let text = lines.filter { selection.contains($0.id) }.map(\.clipboardText).joined(separator: "\n")
                 return text.isEmpty ? [] : [NSItemProvider(object: text as NSString)]
             }
     }
 
-    private func unwrappedColumns(width: CGFloat, viewport: CGFloat) -> some View {
-        ScrollView(.vertical) {
+    private func unwrappedColumns(rows: [Pair], width: CGFloat, viewport: CGFloat, height: CGFloat) -> some View {
+        let scrollbarHeight = NSScroller.preferredScrollerStyle == .legacy
+            ? NSScroller.scrollerWidth(for: .mini, scrollerStyle: .legacy) : 0
+        let rowsHeight = rows.reduce(CGFloat.zero) { $0 + ($1.metadata == nil ? 25 : 29) }
+        let columnHeight = max(rowsHeight, height - scrollbarHeight)
+        return ScrollView(.vertical) {
             HStack(alignment: .top, spacing: 0) {
-                unwrappedColumn(old: true, width: width, viewportWidth: viewport / 2).frame(width: viewport / 2).overlay(
-                    alignment: .trailing
-                ) { Rectangle().fill(Theme.border.opacity(0.6)).frame(width: 1) }
-                unwrappedColumn(old: false, width: width, viewportWidth: viewport / 2).frame(width: viewport / 2)
+                unwrappedColumn(rows: rows, old: true, width: width, viewportWidth: viewport / 2,
+                                height: columnHeight, scrollbarHeight: scrollbarHeight)
+                unwrappedColumn(rows: rows, old: false, width: width, viewportWidth: viewport / 2,
+                                height: columnHeight, scrollbarHeight: scrollbarHeight)
             }
+            .background(CompactDiffScrollers().frame(width: 0, height: 0))
         }
     }
+
     // Both stacks use matching row heights so the gutter stays aligned while content scrolls.
-    private func unwrappedColumn(old: Bool, width: CGFloat, viewportWidth: CGFloat) -> some View {
+    private func unwrappedColumn(rows: [Pair], old: Bool, width: CGFloat, viewportWidth: CGFloat,
+                                 height: CGFloat, scrollbarHeight: CGFloat) -> some View {
         let gutterWidth: CGFloat = 68
         let contentWidth = max(1, width - gutterWidth)
         return HStack(alignment: .top, spacing: 0) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(pairs) { pair in
+                ForEach(rows) { pair in
                     if pair.metadata != nil {
                         Theme.panelRaised.opacity(0.6).frame(width: gutterWidth, height: 29)
                     } else {
@@ -121,10 +137,11 @@ struct SplitDiffView: View {
                             .frame(height: 25)
                     }
                 }
-            }.frame(width: gutterWidth, alignment: .leading)
+            }
+            .frame(width: gutterWidth, height: height, alignment: .topLeading)
             ScrollView(.horizontal) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(pairs) { pair in
+                    ForEach(rows) { pair in
                         if let metadata = pair.metadata {
                             Text(metadata.text)
                                 .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -136,9 +153,13 @@ struct SplitDiffView: View {
                                 .frame(height: 25)
                         }
                     }
-                }.frame(width: contentWidth, alignment: .leading)
-            }.frame(width: max(1, viewportWidth - gutterWidth))
+                }
+                .frame(width: contentWidth, height: height, alignment: .topLeading)
+                .background(CompactDiffScrollers().frame(width: 0, height: 0))
+            }
+            .frame(width: max(1, viewportWidth - gutterWidth), height: height + scrollbarHeight, alignment: .topLeading)
         }
+        .frame(width: viewportWidth, height: height + scrollbarHeight, alignment: .topLeading)
     }
 
     private func cell(_ line: DiffLine?, old: Bool, width: CGFloat, showGutter: Bool = true, showContent: Bool = true) -> some View {
@@ -168,7 +189,7 @@ struct SplitDiffView: View {
             .background(
                 selected
                     ? Theme.accent.opacity(0.17)
-                    : line?.isChange == true ? tint.opacity(0.055) : Theme.canvas.opacity(0.25)
+                    : line?.isChange == true ? tint.opacity(0.055) : .clear
             )
             .contentShape(Rectangle())
             .onTapGesture { if let line { choose(line) } }
@@ -200,6 +221,31 @@ struct SplitDiffView: View {
         } else {
             selection = [line.id]
             anchor = line.id
+        }
+    }
+}
+
+/// Apply the compact native scroller size to the containing SwiftUI scroll view.
+private struct CompactDiffScrollers: NSViewRepresentable {
+    func makeNSView(context: Context) -> ScrollerView { ScrollerView() }
+
+    func updateNSView(_ view: ScrollerView, context: Context) { view.configureScrollers() }
+
+    final class ScrollerView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            configureScrollers()
+        }
+
+        func configureScrollers() {
+            DispatchQueue.main.async { [weak self] in
+                guard let scroll = self?.enclosingScrollView else { return }
+                let scrollers = [scroll.horizontalScroller, scroll.verticalScroller].compactMap { $0 }
+                let regular = scrollers.filter { $0.controlSize != .mini }
+                guard !regular.isEmpty else { return }
+                for scroller in regular { scroller.controlSize = .mini }
+                scroll.tile()
+            }
         }
     }
 }
