@@ -13,7 +13,7 @@ git switch -c feat/branch-file-search
 
 Commit related changes together using concise Conventional Commit subjects, for example `feat(files): support branch file search`. Explain important decisions in the commit body. Keep generated builds, caches, temporary repositories, local configuration, credentials, and editor artifacts out of Git.
 
-Review the change against the active release branch and open a pull request to that branch when it is hosted. Describe the outcome, affected functionality, verification, observed limitations, and any user-facing changes. Resolve review feedback and ensure the native checks pass. Squash merge the approved change into the release branch with a descriptive conventional subject, then delete the feature branch when appropriate. Keep independent work isolated and fast-forward `main` only when the release is approved and tagged. Changes already integrated into `main` should be corrected with a new pull request or revert; do not rewrite shared history.
+Review the change against the active release branch and open a pull request to that branch when it is hosted. Describe the outcome, affected functionality, verification, observed limitations, and any user-facing changes. Resolve review feedback and ensure the native checks pass. Squash merge the approved change into the release branch with a descriptive conventional subject, then delete the feature branch when appropriate. Keep independent work isolated and squash merge the release pull request into `main` only after maintainer approval. Tag the resulting release commit on `main` according to the release workflow. Changes already integrated into `main` should be corrected with a new pull request or revert; do not rewrite shared history.
 
 ## PDCA
 

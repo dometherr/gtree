@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.0
+
+- Reclaim workspace space with compact repository tabs, floating view controls at the top and Git actions at the bottom.
+- Dismiss Quick Actions by clicking outside the popover or pressing Escape.
+- Give full-file previews an opaque document surface and separate, fixed line-number gutter. Native selection and copying contain only source text.
+- Resize the native terminal vertically, double-click its divider to reset, and retain its height preference between launches.
+
 ## 0.5.0
 
 - Merge contiguous commits on the checked-out branch directly from the history graph, with a confirmation before rewriting history.
