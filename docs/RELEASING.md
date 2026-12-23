@@ -44,7 +44,7 @@ git push origin v0.6.0
 
 Run the tag commands only after the tree comparison succeeds and the maintainer authorizes publication. Verify that the tag matches the bundle version and changelog and points to the merged release commit. If the merged tree differs from the tested candidate, repeat validation and security review before tagging. Publish a GitHub Release manually if desired, using its changelog section and tagged source archives. GitHub Actions are disabled for Gtree and the project contains no hosted automation workflows. Use a new patch release to correct a published release.
 
-The local build script produces an ad-hoc signed macOS app for development and testing. A production downloadable app requires Developer ID signing and notarization. Source releases do not include the development app bundle.
+The local build script defaults to an ad-hoc signed macOS app for development and testing. If a trusted code-signing identity is installed, set `GTREE_SIGNING_IDENTITY` to its name or fingerprint when running the build script. Keep the same bundle identifier and signing identity across updates so macOS can associate the app with the Keychain access it previously granted. A production downloadable app requires Developer ID signing, hardened runtime, and notarization. Source releases do not include the development app bundle.
 
 ## After publication
 

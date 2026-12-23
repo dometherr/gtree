@@ -33,7 +33,9 @@ struct WorkspaceView: View {
         .sheet(item: $model.branchPrompt) { prompt in BranchPromptView(prompt: prompt) }
         .onChange(of: model.repo?.path, initial: true) { _, path in terminals.selectRepository(path) }
         .onChange(of: model.repositoryTabs) { _, tabs in terminals.retainRepositories(Set(tabs.map(\.path))) }
-        .onReceive(NotificationCenter.default.publisher(for: .gtreeHostingAccountsChanged)) { _ in model.hostingAccountsChanged() }
+        .onReceive(NotificationCenter.default.publisher(for: .gtreeHostingAccountsChanged)) { notification in
+            if let accounts = notification.object as? [HostingAccount] { model.hostingAccountsChanged(accounts) }
+        }
         .onDisappear { terminals.closeAll() }
         .task { await model.start() }
         .task {

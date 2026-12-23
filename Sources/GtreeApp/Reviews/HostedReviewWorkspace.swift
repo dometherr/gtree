@@ -140,7 +140,7 @@ struct HostedReviewWorkspace: View {
                 }
             }
             if model.loading || model.writing { ProgressView().controlSize(.small) }
-            GlyphButton(symbol: "arrow.clockwise", label: "Refresh reviews", action: model.refreshConnections).disabled(model.writing)
+            GlyphButton(symbol: "arrow.clockwise", label: "Refresh reviews", action: { model.refreshConnections() }).disabled(model.writing)
             if model.connected {
                 Button { composer = true } label: { Label("New", systemImage: "plus") }.buttonStyle(SoftButton(active: true, compact: true)).disabled(model.writing || model.loading)
             }

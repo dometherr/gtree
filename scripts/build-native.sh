@@ -13,5 +13,7 @@ cp Resources/AppIcon.icns Resources/AppIcon.png build/Gtree.app/Contents/Resourc
 ditto "$bin_path/Gtree_Gtree.bundle" build/Gtree.app/Contents/Resources/Gtree_Gtree.bundle
 ditto "$bin_path/SwiftTerm_SwiftTerm.bundle" build/Gtree.app/Contents/Resources/SwiftTerm_SwiftTerm.bundle
 ditto Resources/ThirdParty build/Gtree.app/Contents/Resources/ThirdParty
-codesign --force --sign - build/Gtree.app
+signing_identity="${GTREE_SIGNING_IDENTITY:--}"
+codesign --force --sign "$signing_identity" build/Gtree.app
+codesign --verify --strict build/Gtree.app
 echo "Built $PWD/build/Gtree.app"
