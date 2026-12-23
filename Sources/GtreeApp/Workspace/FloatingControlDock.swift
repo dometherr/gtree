@@ -4,6 +4,9 @@ import AppKit
 /// Store the dock's center as a fraction of the available travel, so it
 /// remains inside the workspace when the window is resized or reopened.
 struct DockPlacement {
+    static let defaultX = 0.4692
+    static let defaultY = 0.0586
+
     let workspace: CGSize
     let dock: CGSize
     private let margin: CGFloat = 8
@@ -41,8 +44,8 @@ private extension Double {
 struct FloatingControlDock<Content: View>: View {
     @Environment(\.translucentWorkspace) private var translucent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("controlDockX") private var positionX = 0.5
-    @AppStorage("controlDockY") private var positionY = 1.0
+    @AppStorage("controlDockX") private var positionX = DockPlacement.defaultX
+    @AppStorage("controlDockY") private var positionY = DockPlacement.defaultY
     @State private var dockSize = CGSize(width: 454, height: 46)
     @State private var hoveringGrip = false
     @GestureState private var dragOffset = CGSize.zero
@@ -117,8 +120,8 @@ struct FloatingControlDock<Content: View>: View {
 
     private func resetPosition() {
         withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.78)) {
-            positionX = 0.5
-            positionY = 1
+            positionX = DockPlacement.defaultX
+            positionY = DockPlacement.defaultY
         }
     }
 
