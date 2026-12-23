@@ -5,12 +5,26 @@ import Testing
 struct DockPlacementTests {
     @Test func protectsTheDockFromMovingOutsideTheWindow() {
         let placement = DockPlacement(workspace: CGSize(width: 1_000, height: 600), dock: CGSize(width: 450, height: 40))
-        let defaultCenter = placement.center(x: 0.5, y: 1)
-        #expect(defaultCenter == CGPoint(x: 500, y: 572))
+        let bottomCenter = placement.center(x: 0.5, y: 1)
+        #expect(bottomCenter == CGPoint(x: 500, y: 572))
         #expect(placement.clamped(CGPoint(x: -100, y: -100)) == CGPoint(x: 233, y: 28))
         #expect(placement.clamped(CGPoint(x: 1_200, y: 800)) == CGPoint(x: 767, y: 572))
-        let restored = placement.fractions(at: defaultCenter)
+        let restored = placement.fractions(at: bottomCenter)
         #expect(restored == CGPoint(x: 0.5, y: 1))
+    }
+
+    @Test func defaultDockPositionStaysNearTopCenterAtDifferentWindowSizes() {
+        let dock = CGSize(width: 454, height: 46)
+        for workspace in [CGSize(width: 1_400, height: 950), CGSize(width: 850, height: 560)] {
+            let placement = DockPlacement(workspace: workspace, dock: dock)
+            let center = placement.center(x: DockPlacement.defaultX, y: DockPlacement.defaultY)
+            #expect(abs(center.x - workspace.width / 2) < workspace.width * 0.05)
+            #expect(center.y > dock.height / 2)
+            #expect(center.y < workspace.height * 0.15)
+            let restored = placement.fractions(at: center)
+            #expect(abs(restored.x - DockPlacement.defaultX) < 0.0001)
+            #expect(abs(restored.y - DockPlacement.defaultY) < 0.0001)
+        }
     }
 
     @Test func adaptsASavedLocationToACompactWindow() {
