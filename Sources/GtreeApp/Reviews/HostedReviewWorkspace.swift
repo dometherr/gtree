@@ -450,7 +450,7 @@ struct HostedReviewWorkspace: View {
                         Spacer(); GlyphButton(symbol: "xmark", label: "Clear comment target") { model.anchor = nil; model.replyingTo = nil }
                     }
                 }
-                TextEditor(text: $model.comment).font(.system(size: 12)).scrollContentBackground(.hidden)
+                TextEditor(text: $model.comment).font(.system(size: 12)).scrollContentBackground(.hidden).compactScrollbars()
                     .frame(minHeight: 60, maxHeight: 100).padding(7).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9))
                     .accessibilityLabel("Review comment")
                 HStack {
@@ -512,7 +512,7 @@ private struct HostedRequestComposer: View {
             Text("\(model.remote?.path ?? "") · @\(model.account?.username ?? "")").font(.system(size: 12)).foregroundStyle(Theme.secondary)
             HStack { TextField("Source branch", text: $source); Image(systemName: "arrow.right"); TextField("Target branch", text: $target) }.disabled(agent.running)
             TextField("Title", text: $model.draftTitle).disabled(agent.running)
-            TextEditor(text: $model.draftDescription).font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: 145)
+            TextEditor(text: $model.draftDescription).font(.system(size: 13)).scrollContentBackground(.hidden).compactScrollbars().frame(height: 145)
                 .padding(8).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Description").disabled(agent.running)
             if let revision = model.draftRevision { Label("Verified source \(revision.head.prefix(8)) and target \(revision.base.prefix(8))", systemImage: "checkmark.seal").font(.system(size: 11)).foregroundStyle(Theme.accent) }
             if let notice = model.notice { Text(notice).font(.system(size: 11)).foregroundStyle(model.failed ? Theme.red : Theme.accent) }
@@ -576,7 +576,7 @@ private struct HostedDecisionComposer: View {
             ReviewTabs(options: model.capabilities?.requestChanges == true ? [.approve, .requestChanges, .comment] : [.approve, .comment], selection: $decision) { option in
                 switch option { case .approve: "Approve"; case .requestChanges: "Request changes"; case .comment: "Comment" }
             }
-            TextEditor(text: $bodyText).font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: 110)
+            TextEditor(text: $bodyText).font(.system(size: 13)).scrollContentBackground(.hidden).compactScrollbars().frame(height: 110)
                 .padding(8).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Review summary")
             HStack {
                 Spacer(); Button("Cancel") { dismiss() }.buttonStyle(SoftButton())

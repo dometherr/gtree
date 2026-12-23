@@ -124,7 +124,7 @@ struct AgentReviewPanel: View {
                     .buttonStyle(AccentButton()).accessibilityLabel("Ask ChatGPT").disabled(!agent.connected || reviewModel == nil || agent.running || preparing || agent.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity).tint(Theme.accent)
+        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity).tint(Theme.accent).compactScrollbars()
         .task(id: agent.connected) { if agent.connected { agent.loadModels() } }
         .onChange(of: selectedLineIDs) { _, ids in if ids.isEmpty && scope == .selectedLines { scope = .currentFile } }
         .onChange(of: selectionRequest, initial: true) { _, request in if request != nil && !selectedLineIDs.isEmpty { scope = .selectedLines } }

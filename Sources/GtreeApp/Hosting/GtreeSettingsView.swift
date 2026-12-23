@@ -44,7 +44,7 @@ struct GtreeSettingsView: View {
             }
         }
         .frame(width: 540, height: 585)
-        .background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent)
+        .background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent).compactScrollbars()
     }
 
     private var agentSettings: some View {
