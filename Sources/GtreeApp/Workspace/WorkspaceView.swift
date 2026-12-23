@@ -6,6 +6,7 @@ struct WorkspaceView: View {
     @ObservedObject var model: WorkspaceModel
     @State private var previewMode: PreviewMode = .unified
     @State private var diffScrollCache = DiffScrollCache()
+    @State private var dockFrame = CGRect.zero
     @StateObject private var terminals = TerminalSessions()
     @State private var sidebarWidth = UserDefaults.standard.object(forKey: "sidebarWidth") as? Double ?? 224.0
     @State private var inspectorWidth = UserDefaults.standard.object(forKey: "inspectorWidth") as? Double ?? 354.0
@@ -102,7 +103,7 @@ struct WorkspaceView: View {
                 workspaceFooter
             }
             if model.repo != nil && !model.showingWelcome {
-                FloatingControlDock {
+                FloatingControlDock(onPositionChange: { dockFrame = $0 }) {
                     viewControls
                     dockDivider
                     gitActions
@@ -123,12 +124,13 @@ struct WorkspaceView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .coordinateSpace(name: "workspaceDockLayout")
     }
 
     @ViewBuilder private func center(_ repo: Repository) -> some View {
         switch model.tab {
         case .history: HistoryView(model: model, repo: repo)
-        case .changes: DiffWorkspace(model: model, mode: $previewMode, scrollCache: diffScrollCache)
+        case .changes: DiffWorkspace(model: model, mode: $previewMode, scrollCache: diffScrollCache, dockFrame: dockFrame)
         case .activity: ActivityView(model: model)
         case .files: BranchFilesView(model: model, repo: repo).id(repo.path)
         case .compare: BranchComparisonView(model: model, repository: repo).id(repo.path)

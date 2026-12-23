@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Simplify the diff preview header with a back arrow, file context and a revision badge, and keep it clear of the floating controls when the overview is collapsed.
+
 - Use the same searchable, collapsible folder-based changed-file navigation in Compare, Reviews and commit history.
 
 - Compare any two local or remote-tracking branches in a dedicated read-only workspace with commit divergence, changed files, and unified/split committed diffs.
