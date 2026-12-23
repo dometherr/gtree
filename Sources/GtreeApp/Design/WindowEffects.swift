@@ -19,7 +19,7 @@ struct WorkspaceBackdrop: View {
         ZStack {
             if translucent {
                 WindowMaterialView(enabled: true)
-                Theme.window.opacity(0.75)
+                Theme.window.opacity(0.40)
                 LinearGradient(colors: [Color.white.opacity(0.035), .clear, Color.black.opacity(0.11)],
                     startPoint: .topLeading, endPoint: .bottomTrailing)
                 RadialGradient(colors: [Theme.accent.opacity(0.045), .clear], center: .topLeading,
