@@ -10,12 +10,17 @@ extension Notification.Name {
 @MainActor
 private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
     @Published var accounts: [HostingAccount] = []
+    @Published private(set) var checkingAccounts = false
     @Published var busy = false
     @Published var authorizing = false
     @Published var storageAvailable = false
     @Published var status: String?
     @Published var failed = false
     @Published var device: GitHubDeviceAuthorization?
+    @Published private(set) var githubAccess: [String: GitHubRepositoryAccess] = [:]
+    @Published private(set) var checkingAccess = false
+    @Published private(set) var accessError: String?
+    @Published private(set) var openRepositorySetup: UUID?
     let service: HostingAccountService
     private var task: Task<Void, Never>?
     private var browserSession: ASWebAuthenticationSession?
@@ -25,13 +30,35 @@ private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthe
     init(service: HostingAccountService) { self.service = service }
 
     func reload() async {
+        guard !checkingAccounts else { return }
+        checkingAccounts = true
+        defer { checkingAccounts = false }
         do {
             try await service.verifyCredentialStorage()
             accounts = try await service.accounts()
             storageAvailable = true
+            await refreshGitHubAccess()
         } catch {
             storageAvailable = false
             report(error.localizedDescription, failed: true)
+        }
+    }
+
+    func refreshGitHubAccess() async {
+        guard !checkingAccess else { return }
+        checkingAccess = true
+        defer { checkingAccess = false }
+        accessError = nil
+        var access: [String: GitHubRepositoryAccess] = [:]
+        for account in accounts where account.provider == .github {
+            do { access[account.id] = try await service.githubRepositoryAccess(for: account) }
+            catch { accessError = "Repository access could not be verified. Refresh or reconnect the account." }
+        }
+        let active = Set(accounts.map(\.id))
+        let next = access.filter { active.contains($0.key) }
+        if next != githubAccess {
+            githubAccess = next
+            NotificationCenter.default.post(name: .gtreeHostingAccountsChanged, object: nil)
         }
     }
 
@@ -62,8 +89,12 @@ private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthe
                 }
                 guard generation == id else { return }
                 await reload()
+                guard generation == id else { return }
                 report("Connected as @\(account.username).", failed: false)
                 NotificationCenter.default.post(name: .gtreeHostingAccountsChanged, object: nil)
+                if provider == .github, githubAccess[account.id]?.repositoryCount == 0 {
+                    openRepositorySetup = UUID()
+                }
             } catch {
                 guard generation == id, !Task.isCancelled else { return }
                 report(error.localizedDescription, failed: true)
@@ -146,7 +177,10 @@ struct HostingAccountsView: View {
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Connected accounts").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                    if model.accounts.isEmpty {
+                    if model.checkingAccounts && model.accounts.isEmpty {
+                        HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Checking secure account storage…") }
+                            .font(.system(size: 13)).foregroundStyle(Theme.secondary).padding(12)
+                    } else if model.accounts.isEmpty {
                         Text("No connected accounts").font(.system(size: 13)).foregroundStyle(Theme.muted)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(12)
                             .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9))
@@ -170,15 +204,7 @@ struct HostingAccountsView: View {
                         .disabled(model.busy)
                         .onChange(of: provider) { _, _ in clientID = "" }
                     if provider == .github {
-                        Text("Sign in with your existing GitHub account to manage pull requests and reviews. Then choose the repositories you want Gtree Desktop to access.")
-                            .font(.system(size: 12)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
-                        HStack {
-                            Link(destination: GitHubAppRegistration.installationURL) {
-                                Label("Choose repositories", systemImage: "arrow.up.right")
-                            }.buttonStyle(SoftButton(compact: true)).font(.system(size: 12))
-                            Spacer()
-                            connectionButton(title: "Sign in with GitHub", available: model.storageAvailable)
-                        }
+                        githubSetup
                     } else {
                         TextField("Registered application client ID", text: $clientID).textFieldStyle(.plain).padding(10)
                             .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8))
@@ -217,11 +243,86 @@ struct HostingAccountsView: View {
         }
         .background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent)
         .task { provider = requestedProvider; await model.reload() }
+        .onChange(of: model.openRepositorySetup) { _, request in
+            if request != nil { openURL(GitHubAppRegistration.installationURL) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if !model.busy { Task { await model.refreshGitHubAccess() } }
+        }
         .onChange(of: requestedProvider) { _, value in if !model.busy { provider = value } }
         .onDisappear { model.cancel(provider: provider) }
         .confirmationDialog("Disconnect account?", isPresented: Binding(get: { pendingDisconnect != nil }, set: { if !$0 { pendingDisconnect = nil } })) {
             if let account = pendingDisconnect { Button("Disconnect @\(account.username)", role: .destructive) { model.disconnect(account); pendingDisconnect = nil } }
         } message: { Text("Remove the saved connection from Gtree.") }
+    }
+
+    private var githubAccounts: [HostingAccount] { model.accounts.filter { $0.provider == .github } }
+
+    private var githubSetup: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                setupStep(number: 1, complete: !githubAccounts.isEmpty)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Sign in to GitHub").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                    if githubAccounts.isEmpty {
+                        Text("Connect your existing account for pull requests and reviews.").font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                    } else {
+                        Text(githubAccounts.map { "@\($0.username)" }.joined(separator: ", ")).font(.system(size: 12)).foregroundStyle(Theme.accent)
+                    }
+                }
+                Spacer(minLength: 4)
+                if githubAccounts.isEmpty || model.authorizing {
+                    connectionButton(title: "Sign in with GitHub", available: model.storageAvailable)
+                } else {
+                    Button("Add account") { model.connect(provider: .github, clientID: "") }
+                        .buttonStyle(SoftButton(compact: true)).disabled(model.busy || !model.storageAvailable)
+                }
+            }.padding(12).background(Theme.canvas.opacity(0.7), in: RoundedRectangle(cornerRadius: 10))
+            if !githubAccounts.isEmpty {
+                let count = model.githubAccess.values.reduce(0) { $0 + $1.repositoryCount }
+                let all = model.githubAccess.values.contains { $0.includesAllRepositories }
+                HStack(alignment: .top, spacing: 10) {
+                    setupStep(number: 2, complete: count > 0)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Repository access").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                        if model.checkingAccess {
+                            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Checking access…").font(.system(size: 12)).foregroundStyle(Theme.secondary) }
+                        } else if count > 0 {
+                            Text("\(count) \(count == 1 ? "repository" : "repositories") available\(all ? " · Includes all-repository access" : "")")
+                                .font(.system(size: 12)).foregroundStyle(Theme.accent)
+                        } else if let error = model.accessError {
+                            Text(error).font(.system(size: 12)).foregroundStyle(Theme.amber)
+                        } else {
+                            Text("Choose the repositories Gtree can review, then return here.").font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                        }
+                        HStack(spacing: 8) {
+                            Link(destination: GitHubAppRegistration.installationURL) {
+                                Label(count > 0 ? "Manage repositories" : "Choose repositories", systemImage: "arrow.up.right")
+                            }.buttonStyle(SoftButton(compact: true))
+                            Button { Task { await model.refreshGitHubAccess() } } label: { Image(systemName: "arrow.clockwise").font(.system(size: 12)) }
+                                .buttonStyle(SoftButton(compact: true)).help("Refresh repository access").disabled(model.checkingAccess || model.busy)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }.padding(12).background(Theme.canvas.opacity(0.7), in: RoundedRectangle(cornerRadius: 10))
+            } else {
+                HStack(alignment: .top, spacing: 10) {
+                    setupStep(number: 2, complete: false)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Repository access").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.secondary)
+                        Text("Available after sign-in.").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    }
+                    Spacer(minLength: 0)
+                }.padding(12).background(Theme.canvas.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+            }
+        }
+    }
+
+    private func setupStep(number: Int, complete: Bool) -> some View {
+        Group {
+            if complete { Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)) }
+            else { Text(String(number)).font(.system(size: 11, weight: .semibold, design: .monospaced)) }
+        }.foregroundStyle(Theme.accent).frame(width: 25, height: 25).background(Theme.accent.opacity(0.09), in: Circle())
     }
 
     @ViewBuilder private func connectionButton(title: String, available: Bool) -> some View {

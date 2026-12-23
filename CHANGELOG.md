@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Guide GitHub sign-in through verified account and repository-access stages, opening repository selection automatically when needed and rechecking access when Gtree regains focus.
+
 - Sign in to GitHub using Gtree Desktop’s publisher registration and choose repository access through GitHub, without manually registering an application.
 
 - Choose a ChatGPT review model from the connected Codex model catalog and confirm the selected model before sending a private review or question.
