@@ -107,11 +107,12 @@ struct SectionTitle: View {
 
 struct Panel<Content: View>: View {
     @Environment(\.translucentWorkspace) private var translucent
+    var translucentOpacity: Double = 0.54
     @ViewBuilder let content: Content
     var body: some View {
         content.clipShape(RoundedRectangle(cornerRadius: 13))
             .background {
-                RoundedRectangle(cornerRadius: 13).fill(Theme.panel.opacity(translucent ? 0.54 : 1))
+                RoundedRectangle(cornerRadius: 13).fill(Theme.panel.opacity(translucent ? translucentOpacity : 1))
                 if translucent {
                     RoundedRectangle(cornerRadius: 13).fill(LinearGradient(colors: [Color.white.opacity(0.035), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
                 }

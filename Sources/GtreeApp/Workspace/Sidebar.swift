@@ -7,7 +7,7 @@ struct Sidebar: View {
     let repo: Repository
     @State private var hiddenGroups: Set<String> = ["Remotes", "Stashes", "Worktrees"]
     var body: some View {
-        Panel {
+        Panel(translucentOpacity: 0.34) {
             GeometryReader { geometry in
                 if geometry.size.height < 450 {
                     ScrollView {
