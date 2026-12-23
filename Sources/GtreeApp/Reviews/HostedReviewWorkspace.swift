@@ -23,8 +23,8 @@ struct HostedReviewWorkspace: View {
     @State private var pendingAnchor: HostedLineAnchor?
     @State private var reveal: DiffRevealRequest?
     @State private var scrollCache = DiffScrollCache()
-    @AppStorage("reviewNavigationWidth") private var navigationWidth = 228.0
-    @AppStorage("reviewDiscussionWidthV2") private var discussionWidth = 370.0
+    @State private var navigationWidth = UserDefaults.standard.object(forKey: "reviewNavigationWidth") as? Double ?? 228.0
+    @State private var discussionWidth = UserDefaults.standard.object(forKey: "reviewDiscussionWidthV2") as? Double ?? 370.0
     @State private var focusedDiscussionID: String?
     @AppStorage("reviewNavigationVisible") private var navigationVisible = true
     @State private var requestsExpanded = true
@@ -55,7 +55,7 @@ struct HostedReviewWorkspace: View {
                     HStack(alignment: .top, spacing: 0) {
                         if showNavigation {
                             Panel { navigationPanel }.frame(width: left)
-                            PaneDivider(width: $navigationWidth, renderedWidth: left, direction: 1, minimum: 180, maximum: max(180, min(390, width * 0.29)), defaultWidth: 228)
+                            PaneDivider(width: $navigationWidth, renderedWidth: left, direction: 1, minimum: 180, maximum: max(180, min(390, width * 0.29)), defaultWidth: 228, onCommit: { UserDefaults.standard.set($0, forKey: "reviewNavigationWidth") })
                         }
                         Panel {
                             VStack(spacing: 0) {
@@ -75,7 +75,7 @@ struct HostedReviewWorkspace: View {
                             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                         if showInspector {
-                            PaneDivider(width: $discussionWidth, renderedWidth: right, direction: -1, minimum: 300, maximum: max(300, min(540, width - left - 310)), defaultWidth: 370)
+                            PaneDivider(width: $discussionWidth, renderedWidth: right, direction: -1, minimum: 300, maximum: max(300, min(540, width - left - 310)), defaultWidth: 370, onCommit: { UserDefaults.standard.set($0, forKey: "reviewDiscussionWidthV2") })
                             Panel { reviewInspector }.frame(width: right)
                         }
                     }
@@ -376,13 +376,15 @@ struct HostedReviewWorkspace: View {
     private typealias LineMarkers = (old: [Int: [String]], new: [Int: [String]])
 
     private var lineMarkers: LineMarkers {
+        let discussions = lineDiscussions
+        guard !discussions.isEmpty else { return ([:], [:]) }
         var oldIDs: [Int: Int] = [:], newIDs: [Int: Int] = [:]
         for line in lines {
             if let number = line.oldNumber { oldIDs[number] = line.id }
             if let number = line.newNumber { newIDs[number] = line.id }
         }
         var old: [Int: [String]] = [:], new: [Int: [String]] = [:]
-        for thread in lineDiscussions {
+        for thread in discussions {
             guard let anchor = thread.anchor else { continue }
             if anchor.side == .old, let id = oldIDs[anchor.line] { old[id, default: []].append(thread.id) }
             if anchor.side == .new, let id = newIDs[anchor.line] { new[id, default: []].append(thread.id) }

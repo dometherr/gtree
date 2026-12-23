@@ -7,9 +7,9 @@ struct WorkspaceView: View {
     @State private var previewMode: PreviewMode = .unified
     @State private var diffScrollCache = DiffScrollCache()
     @StateObject private var terminals = TerminalSessions()
-    @AppStorage("sidebarWidth") private var sidebarWidth = 224.0
-    @AppStorage("inspectorWidth") private var inspectorWidth = 354.0
-    @AppStorage("terminalHeight") private var terminalHeight = TerminalPanelSizing.defaultHeight
+    @State private var sidebarWidth = UserDefaults.standard.object(forKey: "sidebarWidth") as? Double ?? 224.0
+    @State private var inspectorWidth = UserDefaults.standard.object(forKey: "inspectorWidth") as? Double ?? 354.0
+    @State private var terminalHeight = UserDefaults.standard.object(forKey: "terminalHeight") as? Double ?? TerminalPanelSizing.defaultHeight
     @AppStorage("translucentWindow") private var translucentWindow = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -57,7 +57,7 @@ struct WorkspaceView: View {
                         HStack(alignment: .top, spacing: 0) {
                             if model.sidebarVisible {
                                 Sidebar(model: model, repo: repo).frame(width: left).transition(.move(edge: .leading).combined(with: .opacity))
-                                PaneDivider(width: $sidebarWidth, renderedWidth: left, direction: 1, minimum: 180, maximum: min(380, width * 0.31), defaultWidth: 224)
+                                PaneDivider(width: $sidebarWidth, renderedWidth: left, direction: 1, minimum: 180, maximum: min(380, width * 0.31), defaultWidth: 224, onCommit: { UserDefaults.standard.set($0, forKey: "sidebarWidth") })
                             } else {
                                 SidebarRail(model: model, repo: repo).frame(width: left).transition(.opacity)
                             }
@@ -68,7 +68,7 @@ struct WorkspaceView: View {
                                         center(repo).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
                                             .transition(.identity)
                                         if showGitInspector {
-                                            PaneDivider(width: $inspectorWidth, renderedWidth: right, direction: -1, minimum: 250, maximum: max(250, min(600, width - left - 340)), defaultWidth: 354)
+                                            PaneDivider(width: $inspectorWidth, renderedWidth: right, direction: -1, minimum: 250, maximum: max(250, min(600, width - left - 340)), defaultWidth: 354, onCommit: { UserDefaults.standard.set($0, forKey: "inspectorWidth") })
                                             Inspector(model: model, repo: repo).frame(width: right, height: content.size.height)
                                                 .transition(.move(edge: .trailing).combined(with: .opacity))
                                         }
@@ -88,7 +88,7 @@ struct WorkspaceView: View {
                 if terminals.visible, let repo = model.repo, !model.showingWelcome {
                     let height = TerminalPanelSizing.height(terminalHeight, in: availableHeight, overviewVisible: model.overviewVisible)
                     VStack(spacing: 0) {
-                        TerminalDivider(height: $terminalHeight, renderedHeight: height, availableHeight: availableHeight, overviewVisible: model.overviewVisible)
+                        TerminalDivider(height: $terminalHeight, renderedHeight: height, availableHeight: availableHeight, overviewVisible: model.overviewVisible, onCommit: { UserDefaults.standard.set($0, forKey: "terminalHeight") })
                         TerminalPanel(sessions: terminals, repository: repo) {
                             terminals.restart(repository: repo, reference: model.ref, git: model.git)
                         }
