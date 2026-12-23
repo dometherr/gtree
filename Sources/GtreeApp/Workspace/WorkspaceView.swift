@@ -104,6 +104,11 @@ struct WorkspaceView: View {
                 }
                 workspaceFooter
             }
+            FloatingControlDock {
+                viewControls
+                dockDivider
+                gitActions
+            }
             if let notice = model.notice {
                 HStack(spacing: 10) {
                     Image(systemName: model.noticeError ? "exclamationmark.circle" : "checkmark.circle.fill")
@@ -133,30 +138,30 @@ struct WorkspaceView: View {
     private var workspaceHeader: some View {
         HStack(spacing: 12) {
             repositoryTabs.frame(maxWidth: .infinity, alignment: .leading)
-
-            FloatingControlDock {
-                DockIconButton(symbol: "sidebar.left", label: model.sidebarVisible ? "Collapse sidebar" : "Expand sidebar",
-                               active: model.sidebarVisible) { model.sidebarVisible.toggle() }
-                    .keyboardShortcut("1", modifiers: [.command, .option])
-                    .help(model.sidebarVisible ? "Collapse sidebar · ⌘⌥1" : "Expand sidebar · ⌘⌥1")
-                DockIconButton(symbol: "magnifyingglass", label: "Quick actions", active: model.palette) { model.palette.toggle() }
-                    .popover(isPresented: $model.palette, arrowEdge: .top) { PaletteView(model: model) }
-                    .keyboardShortcut("k", modifiers: .command).help("Quick actions · ⌘ K")
-                dockDivider
-                DockIconButton(symbol: "rectangle.topthird.inset.filled", label: "Toggle overview",
-                               active: model.overviewVisible) { model.overviewVisible.toggle() }
-                DockIconButton(symbol: "sidebar.right", label: "Toggle inspector", active: model.inspectorVisible && model.tab != .files) {
-                    model.inspectorVisible.toggle()
-                }.disabled(model.tab == .files)
-                DockIconButton(symbol: "terminal", label: "Toggle terminal", active: terminals.visible) {
-                    if let repo = model.repo { terminals.toggle(repository: repo, reference: model.ref, git: model.git) }
-                }.disabled(model.repo == nil).keyboardShortcut("j", modifiers: .command)
-            }
-
             WindowDragRegion().frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityHidden(true)
         }
-        .padding(.horizontal, 12).frame(height: 46)
+        .padding(.horizontal, 12).frame(height: 42)
+    }
+
+    private var viewControls: some View {
+        Group {
+            DockIconButton(symbol: "sidebar.left", label: model.sidebarVisible ? "Collapse sidebar" : "Expand sidebar",
+                           active: model.sidebarVisible) { model.sidebarVisible.toggle() }
+                .keyboardShortcut("1", modifiers: [.command, .option])
+                .help(model.sidebarVisible ? "Collapse sidebar · ⌘⌥1" : "Expand sidebar · ⌘⌥1")
+            DockIconButton(symbol: "magnifyingglass", label: "Quick actions", active: model.palette) { model.palette.toggle() }
+                .popover(isPresented: $model.palette, arrowEdge: .top) { PaletteView(model: model) }
+                .keyboardShortcut("k", modifiers: .command).help("Quick actions · ⌘ K")
+            DockIconButton(symbol: "rectangle.topthird.inset.filled", label: "Toggle overview",
+                           active: model.overviewVisible) { model.overviewVisible.toggle() }
+            DockIconButton(symbol: "sidebar.right", label: "Toggle inspector", active: model.inspectorVisible && model.tab != .files) {
+                model.inspectorVisible.toggle()
+            }.disabled(model.tab == .files)
+            DockIconButton(symbol: "terminal", label: "Toggle terminal", active: terminals.visible) {
+                if let repo = model.repo { terminals.toggle(repository: repo, reference: model.ref, git: model.git) }
+            }.disabled(model.repo == nil).keyboardShortcut("j", modifiers: .command)
+        }
     }
 
     private var repositoryTabs: some View {
@@ -217,7 +222,7 @@ struct WorkspaceView: View {
     }
 
     private var gitActions: some View {
-        FloatingControlDock {
+        Group {
             DockIconButton(symbol: "arrow.clockwise", label: "Fetch") { model.run(.fetch) }
             DockIconButton(symbol: "arrow.down.to.line", label: "Pull") { model.run(.pull) }
             DockIconButton(symbol: "arrow.up.to.line", label: "Push") {
@@ -250,7 +255,7 @@ struct WorkspaceView: View {
     }
 
     private var dockDivider: some View {
-        Rectangle().fill(Theme.border).frame(width: 1, height: 20).padding(.horizontal, 3)
+        Rectangle().fill(Theme.muted.opacity(0.2)).frame(width: 1, height: 20).padding(.horizontal, 3)
     }
 
     private var workspaceFooter: some View {
@@ -265,8 +270,6 @@ struct WorkspaceView: View {
                     Text(repo.branch).fontDesign(.monospaced).lineLimit(1).truncationMode(.middle)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
-
-            gitActions
 
             HStack(spacing: 6) {
                 if let repo = model.repo { Text(repo.version).lineLimit(1).truncationMode(.tail) }
