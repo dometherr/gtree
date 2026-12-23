@@ -18,7 +18,7 @@ struct NativeDiffEditor: NSViewRepresentable {
     var syntax: SourceSyntax? = nil
     @Binding var selection: Set<Int>
 
-    func makeNSView(context: Context) -> NSScrollView {
+    func makeNSView(context: Context) -> DiffEditorContainer {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -41,12 +41,13 @@ struct NativeDiffEditor: NSViewRepresentable {
         scroll.documentView = editor
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.didScroll(_:)), name: NSScrollView.didLiveScrollNotification, object: scroll)
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.didScroll(_:)), name: NSScrollView.didEndLiveScrollNotification, object: scroll)
-        return scroll
+        return DiffEditorContainer(scroll: scroll, editor: editor)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
+    func updateNSView(_ view: DiffEditorContainer, context: Context) {
+        let scroll = view.scroll
         guard let editor = scroll.documentView as? DiffTextView else { return }
         let coordinator = context.coordinator
         coordinator.parent = self
@@ -62,22 +63,14 @@ struct NativeDiffEditor: NSViewRepresentable {
             editor.lineRanges = rendered.ranges
             editor.gutterWidth = rendered.gutterWidth
             editor.source = source
+            view.setGutterWidth(source ? rendered.gutterWidth : 0)
             editor.setAccessibilityLabel(source ? "File contents" : "Diff text")
             scroll.backgroundColor = NSColor(Theme.document)
             scroll.drawsBackground = source
-            if source {
-                if scroll.verticalRulerView == nil {
-                    let ruler = SourceLineNumberRuler(scrollView: scroll, orientation: .verticalRuler)
-                    ruler.clientView = editor
-                    scroll.verticalRulerView = ruler
-                }
-                scroll.verticalRulerView?.ruleThickness = rendered.gutterWidth
-            }
-            scroll.hasVerticalRuler = source
-            scroll.rulersVisible = source
             editor.resetSelectionState()
             editor.textStorage?.setAttributedString(rendered.text)
-            scroll.verticalRulerView?.needsDisplay = true
+            view.gutter.needsDisplay = true
+            editor.needsDisplay = true
             editor.setSelectedRange(NSRange(location: 0, length: 0))
             if let container = editor.textContainer { editor.layoutManager?.ensureLayout(for: container) }
             scroll.contentView.scroll(to: offset)
@@ -97,10 +90,10 @@ struct NativeDiffEditor: NSViewRepresentable {
             editor.isHorizontallyResizable = !wrap
             editor.autoresizingMask = wrap ? [.width] : []
             editor.textContainer?.widthTracksTextView = wrap
-            editor.textContainer?.containerSize = NSSize(width: wrap ? max(200, scroll.contentSize.width - 24) : CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            editor.textContainer?.containerSize = NSSize(width: wrap ? max(80, scroll.contentSize.width - 2 * editor.textContainerInset.width) : CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             editor.frame.size.width = max(200, scroll.contentSize.width)
-            scroll.verticalRulerView?.needsDisplay = true
+            view.gutter.needsDisplay = true
         }
         let selected = editor.selectedLineIDs()
         if selected != selection {
@@ -110,8 +103,8 @@ struct NativeDiffEditor: NSViewRepresentable {
         }
     }
 
-    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
-        NotificationCenter.default.removeObserver(coordinator, name: nil, object: scroll)
+    static func dismantleNSView(_ view: DiffEditorContainer, coordinator: Coordinator) {
+        NotificationCenter.default.removeObserver(coordinator, name: nil, object: view.scroll)
     }
 
     @MainActor
@@ -232,12 +225,12 @@ final class DiffTextView: NSTextView {
 
     @objc private func clipBoundsChanged(_ notification: Notification) {
         if fixedGutter { needsDisplay = true }
-        enclosingScrollView?.verticalRulerView?.needsDisplay = true
     }
 
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        if source { return }
         let visible = visibleRect
         guard fixedGutter, visible.minX > 0, let layout = layoutManager, let container = textContainer, let storage = textStorage else { return }
         let gutter = NSRect(x: visible.minX, y: visible.minY, width: gutterWidth, height: visible.height)
