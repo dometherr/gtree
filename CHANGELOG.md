@@ -12,7 +12,7 @@
 - Make additions and deletions easier to distinguish with richer emerald and red diff highlights.
 - Give full-file previews a rounded, softly translucent document surface and separate, fixed line-number gutter. Native selection and copying contain only source text.
 - Add spring feedback and subtle emerald highlights to floating controls, plus a keyboard shortcut for the sidebar.
-- Maintain native window translucency with darker working panels and consistent material when the window is inactive.
+- Maintain native window translucency with a more translucent sidebar, darker working panels, and consistent material when the window is inactive.
 - Resize the native terminal vertically, double-click its divider to reset, and retain its height preference between launches.
 
 ## 0.5.0
