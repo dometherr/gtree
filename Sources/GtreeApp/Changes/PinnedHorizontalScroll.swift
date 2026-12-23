@@ -75,7 +75,7 @@ final class PinnedHorizontalScroll: NSObject {
         scroller.doubleValue = travel > 0 ? min(1, max(0, (visible.minX - document.minX) / travel)) : 0
     }
 
-    @objc private func scrollFromBar(_ bar: NSScroller) {
+    @objc func scrollFromBar(_ bar: NSScroller) {
         guard let scroll = scrollView else { return }
         let clip = scroll.contentView
         let document = clip.documentRect
