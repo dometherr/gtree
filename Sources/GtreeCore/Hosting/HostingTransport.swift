@@ -35,7 +35,7 @@ public struct HostingTransport: Sendable {
 
     public func request(provider: HostingProvider, path: String, query: [URLQueryItem] = [], method: String = "GET",
                         token: String? = nil, json: Data? = nil) async throws -> HostingResponse {
-        let prefix = provider == .github ? "" : "/api/v4"
+        let prefix = provider == .github ? "" : path == "/graphql" ? "/api" : "/api/v4"
         guard path.hasPrefix("/"), !path.contains("?"), !path.contains("#"), !path.contains("\\") else { throw HostingFailure.invalidAddress }
         guard var components = URLComponents(string: "https://\(provider.apiHost)\(prefix)\(path)"),
               components.percentEncodedPath == prefix + path, components.host == provider.apiHost,

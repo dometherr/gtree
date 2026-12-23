@@ -9,8 +9,9 @@ public struct HostedRevision: Equatable, Hashable, Sendable {
     public let head: String
     public let base: String
     public let start: String?
+    public var targetHead: String? = nil
 
-    public var isValid: Bool { [head, base].allSatisfy(Self.validSHA) && (start.map(Self.validSHA) ?? true) }
+    public var isValid: Bool { [head, base].allSatisfy(Self.validSHA) && (start.map(Self.validSHA) ?? true) && (targetHead.map(Self.validSHA) ?? true) }
     private static func validSHA(_ sha: String) -> Bool { (sha.count == 40 || sha.count == 64) && sha.utf8.allSatisfy { (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) } }
 }
 
@@ -30,6 +31,7 @@ public struct HostedReviewRequest: Identifiable, Equatable, Sendable {
     public let mergeable: Bool
     public let mergeStatus: String
     public var changedFileCount: Int? = nil
+    public var filesMayBeTruncated = false
 }
 
 public struct HostedReviewFile: Identifiable, Equatable, Sendable {
@@ -115,7 +117,7 @@ public struct HostedRequestPage: Sendable {
 }
 
 public enum HostedReviewFailure: LocalizedError, Equatable, Sendable {
-    case staleRevision, invalidInput, unavailablePatch, blockedMerge, incompleteResult, unsupportedAction
+    case staleRevision, invalidInput, unavailablePatch, blockedMerge, incompleteResult, unsupportedAction, quickAction, decisionRecordedCommentFailed
     public var errorDescription: String? {
         switch self {
         case .staleRevision: "The source or target revision changed. Refresh the request and review it again."
@@ -124,6 +126,8 @@ public enum HostedReviewFailure: LocalizedError, Equatable, Sendable {
         case .blockedMerge: "The hosting service has not marked this request ready to merge."
         case .incompleteResult: "The hosting service returned an incomplete result. Refresh before retrying any action."
         case .unsupportedAction: "This action is unavailable for the selected hosting provider or request."
+        case .quickAction: "GitLab quick actions can change repository state. Remove command lines beginning with a slash before publishing this text."
+        case .decisionRecordedCommentFailed: "Your review decision was recorded, but its accompanying comment could not be confirmed. Refresh discussions before retrying the comment."
         }
     }
 }

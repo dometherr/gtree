@@ -125,7 +125,7 @@ public struct GitHubReviewProvider: HostedReviewProvider {
         _ = try await validate(request)
         let mutation = resolved ? "resolveReviewThread" : "unresolveReviewThread"
         let query = "mutation($id: ID!) { \(mutation)(input: {threadId: $id}) { thread { id isResolved } } }"
-        let response = try await service.githubGraphQL(account: account, repository: repository, query: query, variables: ["id": node])
+        let response = try await service.graphQL(account: account, repository: repository, query: query, variables: ["id": node])
         let envelope: GraphQL<[String: ThreadMutation]> = try decode(response)
         guard envelope.errors?.isEmpty != false, let thread = envelope.data?[mutation]?.thread,
               thread.id == node, thread.isResolved == resolved else { throw HostedReviewFailure.incompleteResult }
@@ -203,7 +203,7 @@ public struct GitHubReviewProvider: HostedReviewProvider {
         for _ in 1...30 {
             var variables: [String: any Sendable] = ["owner": parts[0], "name": parts[1], "number": number]
             if let cursor { variables["cursor"] = cursor }
-            let response = try await service.githubGraphQL(account: account, repository: repository, query: query, variables: variables)
+            let response = try await service.graphQL(account: account, repository: repository, query: query, variables: variables)
             let envelope: GraphQL<ThreadQuery> = try decode(response)
             guard envelope.errors?.isEmpty != false, let page = envelope.data?.repository?.pullRequest?.reviewThreads else { throw HostingFailure.invalidResponse }
             for thread in page.nodes {
