@@ -29,7 +29,7 @@ final class HostedReviewModel: ObservableObject {
     @Published private(set) var draftRevision: HostedRevision?
     @Published private(set) var draftSource = ""
     @Published private(set) var draftTarget = ""
-    let agentReview = PrivateAgentReview()
+    let agentReview: PrivateAgentReview
 
     let directory: URL
     private let git: GitService
@@ -40,7 +40,8 @@ final class HostedReviewModel: ObservableObject {
     private var page = 1
     private var initialized = false
 
-    init(directory: URL, git: GitService, service: HostingAccountService) {
+    init(directory: URL, git: GitService, service: HostingAccountService, agentConnection: AgentConnectionStatus? = nil) {
+        self.agentReview = PrivateAgentReview(connection: agentConnection)
         self.directory = directory
         self.git = git
         self.service = service

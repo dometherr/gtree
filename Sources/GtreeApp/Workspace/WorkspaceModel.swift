@@ -66,7 +66,10 @@ struct SelectedFile: Equatable {
 final class WorkspaceModel: ObservableObject {
     let git = GitService()
     let hosting = HostingAccountService()
+    private let agentConnection = AgentConnectionStatus()
+    lazy var setupAgent = PrivateAgentReview(connection: agentConnection)
     @Published var repo: Repository?
+    @Published var showingWelcome = false
     @Published private(set) var repositoryTabs: [RepositoryTab] = []
     @Published private(set) var recentRepositories = RecentRepositoryHistory(data: UserDefaults.standard.data(forKey: "recentRepositoriesV1"))
     @Published var sidebarVisible = true
@@ -154,9 +157,6 @@ final class WorkspaceModel: ObservableObject {
                 activate(tab)
             } else if let tab = repositoryTabs.first {
                 activate(tab)
-            } else {
-                let url = try await git.demo()
-                install(try await git.overview(url))
             }
         } catch { show(error.localizedDescription, error: true) }
     }
@@ -187,6 +187,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     private func activate(_ entry: RepositoryTab) {
+        showingWelcome = false
         recordRecent(entry)
         if repo?.path == entry.path { return }
         saveSession()
@@ -206,7 +207,9 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func switchRepository(_ entry: RepositoryTab) {
-        guard !busy, repo?.path != entry.path else { return }
+        guard !busy else { return }
+        showingWelcome = false
+        guard repo?.path != entry.path else { return }
         activate(entry)
         refreshRequestedOnSwitch = true
         Task { await refreshIfIdle() }
@@ -408,7 +411,7 @@ final class WorkspaceModel: ObservableObject {
 
     func reviewSession(for path: URL) -> HostedReviewModel {
         if let existing = reviewSessions[path] { return existing }
-        let session = HostedReviewModel(directory: path, git: git, service: hosting)
+        let session = HostedReviewModel(directory: path, git: git, service: hosting, agentConnection: agentConnection)
         reviewSessions[path] = session
         return session
     }

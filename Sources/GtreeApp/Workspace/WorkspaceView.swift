@@ -47,7 +47,7 @@ struct WorkspaceView: View {
         ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
                 workspaceHeader
-                if let repo = model.repo {
+                if let repo = model.repo, !model.showingWelcome {
                     GeometryReader { geometry in
                         let width = geometry.size.width
                         let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
@@ -82,15 +82,9 @@ struct WorkspaceView: View {
                     }
                     .padding(.horizontal, 10).padding(.top, 7).padding(.bottom, terminals.visible ? 0 : 7)
                 } else {
-                    VStack(spacing: 14) {
-                        ProgressView().controlSize(.large).opacity(model.busy ? 1 : 0)
-                        Text("Open a repository").font(.system(size: 25, weight: .semibold)).foregroundStyle(Theme.text)
-                        Button("Choose repository…", action: model.chooseRepository).buttonStyle(AccentButton())
-                        RecentRepositoryMenu(model: model)
-                        Button("Explore sample repository", action: model.openDemo).buttonStyle(SoftButton())
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    WorkspaceWelcome(model: model)
                 }
-                if terminals.visible, let repo = model.repo {
+                if terminals.visible, let repo = model.repo, !model.showingWelcome {
                     let height = TerminalPanelSizing.height(terminalHeight, in: availableHeight, overviewVisible: model.overviewVisible)
                     VStack(spacing: 0) {
                         TerminalDivider(height: $terminalHeight, renderedHeight: height, availableHeight: availableHeight, overviewVisible: model.overviewVisible)
@@ -104,10 +98,12 @@ struct WorkspaceView: View {
                 }
                 workspaceFooter
             }
-            FloatingControlDock {
-                viewControls
-                dockDivider
-                gitActions
+            if model.repo != nil && !model.showingWelcome {
+                FloatingControlDock {
+                    viewControls
+                    dockDivider
+                    gitActions
+                }
             }
             if let notice = model.notice {
                 HStack(spacing: 10) {
@@ -240,7 +236,8 @@ struct WorkspaceView: View {
                 Button("Open repositories…", action: model.chooseRepository)
                 Button("Open sample", action: model.openDemo)
                 Button("Refresh", action: model.refresh)
-                SettingsLink { Text("Hosting accounts…") }
+                Button("Welcome & setup") { model.showingWelcome = true }
+                SettingsLink { Text("Accounts and AI settings…") }
                 Divider()
                 Menu("Panel widths") {
                     Button("Compact") { sidebarWidth = 190; inspectorWidth = 275 }

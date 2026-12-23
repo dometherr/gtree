@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add a welcome workspace and global account and AI settings, with a shared ChatGPT connection status and provider-specific setup entry points.
+
 - Show line discussion badges in unified and split review diffs, with a line-linked conversation preview and selected-line private AI review.
 
 - Refine Reviews with translucent, independently resizable and collapsible islands, emerald controls, compact navigation, and a searchable changed-file list.
