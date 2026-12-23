@@ -8,6 +8,8 @@ struct SplitDiffView: View {
     @Binding var selection: Set<Int>
     var oldReviewMarkers: [Int: Int] = [:]
     var newReviewMarkers: [Int: Int] = [:]
+    var oldReviewThreads: [Int: [HostedDiscussion]] = [:]
+    var newReviewThreads: [Int: [HostedDiscussion]] = [:]
     var onReviewMarker: ((Int, Bool) -> Void)? = nil
     var onSelectSide: ((Bool) -> Void)? = nil
     @State private var anchor: Int?
@@ -88,6 +90,12 @@ struct SplitDiffView: View {
                                             cell(pair.old, old: true, width: width)
                                             cell(pair.new, old: false, width: width)
                                         }.fixedSize(horizontal: false, vertical: true)
+                                        if discussionHeight(pair) > 0 {
+                                            HStack(alignment: .top, spacing: 0) {
+                                                discussionCard(pair, old: true, width: width)
+                                                discussionCard(pair, old: false, width: width)
+                                            }.frame(height: discussionHeight(pair), alignment: .top)
+                                        }
                                     }
                                 }
                             }
@@ -117,7 +125,7 @@ struct SplitDiffView: View {
     private func unwrappedColumns(rows: [Pair], width: CGFloat, viewport: CGFloat, height: CGFloat) -> some View {
         let scrollbarHeight = PinnedHorizontalScroll.height
         let visibleHeight = max(0, height - scrollbarHeight)
-        let rowsHeight = rows.reduce(CGFloat.zero) { $0 + ($1.metadata == nil ? 25 : 29) }
+        let rowsHeight = rows.reduce(CGFloat.zero) { $0 + rowHeight($1) + discussionHeight($1) }
         let columnHeight = max(rowsHeight, visibleHeight)
         let footerWidth = columnViewportWidth > 0 ? min(viewport, columnViewportWidth) : viewport
         return VStack(spacing: 0) {
@@ -166,6 +174,7 @@ struct SplitDiffView: View {
                         cell(old ? pair.old : pair.new, old: old, width: gutterWidth, showContent: false)
                             .frame(height: 25)
                     }
+                    if discussionHeight(pair) > 0 { Color.clear.frame(height: discussionHeight(pair)) }
                 }
             }
             .frame(width: gutterWidth, height: height, alignment: .topLeading)
@@ -182,6 +191,7 @@ struct SplitDiffView: View {
                             cell(old ? pair.old : pair.new, old: old, width: contentWidth, showGutter: false)
                                 .frame(height: 25)
                         }
+                        if discussionHeight(pair) > 0 { Color.clear.frame(height: discussionHeight(pair)) }
                     }
                 }
                 .frame(width: contentWidth, height: height, alignment: .topLeading)
@@ -190,6 +200,64 @@ struct SplitDiffView: View {
             .frame(width: max(1, viewportWidth - gutterWidth), height: height, alignment: .topLeading)
         }
         .frame(width: viewportWidth, height: height, alignment: .topLeading)
+        .overlay(alignment: .topLeading) {
+            // Keep discussion cards attached to the visible column rather than
+            // allowing horizontal code scrolling to move them off-screen.
+            if !oldReviewThreads.isEmpty || !newReviewThreads.isEmpty {
+                ZStack(alignment: .topLeading) {
+                    ForEach(discussionOffsets(rows)) { item in
+                        discussionCard(item.pair, old: old, width: viewportWidth)
+                            .offset(y: item.offset)
+                    }
+                }.allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func rowHeight(_ pair: Pair) -> CGFloat { pair.metadata == nil ? 25 : 29 }
+
+    private func threads(_ pair: Pair, old: Bool) -> [HostedDiscussion] {
+        guard let line = old ? pair.old : pair.new else { return [] }
+        return (old ? oldReviewThreads : newReviewThreads)[line.id] ?? []
+    }
+
+    private func discussionHeight(_ pair: Pair) -> CGFloat {
+        max(InlineReviewDiscussion.height(for: threads(pair, old: true)),
+            InlineReviewDiscussion.height(for: threads(pair, old: false)))
+    }
+
+    private struct DiscussionOffset: Identifiable {
+        let pair: Pair
+        let offset: CGFloat
+        var id: Int { pair.id }
+    }
+
+    private func discussionOffsets(_ rows: [Pair]) -> [DiscussionOffset] {
+        var offset: CGFloat = 0
+        var result: [DiscussionOffset] = []
+        for pair in rows {
+            offset += rowHeight(pair)
+            let height = discussionHeight(pair)
+            if height > 0 {
+                result.append(DiscussionOffset(pair: pair, offset: offset))
+                offset += height
+            }
+        }
+        return result
+    }
+
+    private func discussionCard(_ pair: Pair, old: Bool, width: CGFloat) -> some View {
+        let comments = threads(pair, old: old)
+        return Group {
+            if !comments.isEmpty {
+                InlineReviewDiscussion(threads: comments)
+                    .padding(.leading, min(20, width / 8))
+                    .padding(.trailing, 6)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: width, height: discussionHeight(pair), alignment: .topLeading)
     }
 
     private func cell(_ line: DiffLine?, old: Bool, width: CGFloat, showGutter: Bool = true, showContent: Bool = true) -> some View {
@@ -233,7 +301,7 @@ struct SplitDiffView: View {
                         Text(count > 9 ? "+" : String(count)).font(.system(size: 9, weight: .bold))
                             .foregroundStyle(.black).frame(width: 13, height: 14)
                             .background(Theme.accent, in: RoundedRectangle(cornerRadius: 4))
-                    }.buttonStyle(.plain).padding(.top, 5).padding(.leading, 3)
+                    }.buttonStyle(InteractiveStyle(radius: 4)).padding(.top, 5).padding(.leading, 3)
                         .help("Open line discussions").accessibilityLabel("\(count) line discussions")
                 }
             }

@@ -1,5 +1,5 @@
 import AppKit
-import GtreeCore
+@testable import GtreeCore
 import Testing
 @testable import Gtree
 
@@ -23,4 +23,28 @@ struct SourcePreviewTests {
         let noTrailingNewline = Array(lines.dropLast())
         #expect(NativeDiffEditor.render(noTrailingNewline, source: true, syntax: .swift).text.string == String(contents.dropLast()))
     }
+    @Test func inlineDiscussionFollowsAnchorWithoutBecomingCode() {
+        let lines = [
+            DiffLine(id: 1, text: "before", oldNumber: 3, newNumber: 3, kind: .context),
+            DiffLine(id: 2, text: "after", oldNumber: nil, newNumber: 4, kind: .addition)
+        ]
+        let thread = HostedDiscussion(
+            id: "thread", anchor: HostedLineAnchor(path: "sample.swift", side: .new, line: 3),
+            outdated: false, resolved: false, canReply: true,
+            comments: [HostedReviewComment(id: "comment", author: "canopy", body: "Check this line.", kind: nil)]
+        )
+        let rendered = NativeDiffEditor.render(lines, source: false, syntax: nil,
+                                               reviewMarkers: [1: 1], showReviewGutter: true,
+                                               reviewThreads: [1: [thread]])
+        let text = rendered.text.string as NSString
+        let comment = text.range(of: "Check this line.")
+        #expect(comment.location > NSMaxRange(rendered.ranges[0].range))
+        #expect(NSMaxRange(comment) < rendered.ranges[1].range.location)
+        let editor = DiffTextView()
+        editor.string = rendered.text.string
+        editor.lineRanges = rendered.ranges
+        #expect(editor.rows(intersecting: comment).isEmpty)
+        #expect(editor.rows(intersecting: NSRange(location: 0, length: text.length)).map(\.line.id) == [1, 2])
+    }
+
 }
