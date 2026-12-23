@@ -16,10 +16,9 @@ struct AgentReviewPanel: View {
     @State private var pending: Pending?
     @State private var confirmPublication = false
 
-    private struct Pending {
-        let context: AgentReviewContext
-        let purpose: AgentReviewPurpose
-        let question: String
+    private struct Pending: Identifiable {
+        let id = UUID()
+        let input: AgentReviewInput
         let key: String
         let scope: AgentScope
         let fileID: String?
@@ -136,17 +135,11 @@ struct AgentReviewPanel: View {
         .onChange(of: selectedLineIDs) { _, ids in if ids.isEmpty && scope == .selectedLines { scope = .currentFile } }
         .onChange(of: selectionRequest, initial: true) { _, request in if request != nil && !selectedLineIDs.isEmpty { scope = .selectedLines } }
         .onChange(of: canReview) { _, allowed in if !allowed { pending = nil; confirmPublication = false } }
-        .confirmationDialog("Send review context to ChatGPT?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
-            if let pending {
-                Button("Send to ChatGPT") {
-                    self.pending = nil
-                    send(pending)
-                }
-            }
-        } message: {
-            if let pending {
-                let description = pending.scope == .selectedLines ? "Selected lines from \(pending.context.files.first?.path ?? "the selected file")" : "\(pending.context.files.count) selected text files"
-                Text("Use \(pending.reviewModel.displayName)\(pending.reviewModel.defaultReasoningEffort.map { " (\($0) reasoning)" } ?? ""). Send \(description) and omit \(pending.context.omittedFileCount) unavailable, sensitive or oversized files. Follow-up questions include previous conversation for the same review scope. Responses remain in your private review session.")
+        .sheet(item: $pending) { proposed in
+            AgentTransferConsent(input: proposed.input, modelName: proposed.reviewModel.displayName,
+                                 reasoning: proposed.reviewModel.defaultReasoningEffort, confirmTitle: "Send to ChatGPT") {
+                pending = nil
+                send(proposed)
             }
         }
         .confirmationDialog("Publish selected review comments?", isPresented: $confirmPublication, titleVisibility: .visible) {
@@ -211,7 +204,7 @@ struct AgentReviewPanel: View {
                 try await model.validateAIReview(expectedKey: pending.key)
                 guard canReview, pending.key == contextKey, pending.reviewModel == reviewModel,
                       selectionMatches(scope: pending.scope, fileID: pending.fileID, lineIDs: pending.lineIDs, anchor: pending.anchor) else { return }
-                agent.run(context: pending.context, purpose: pending.purpose, question: pending.question, model: pending.reviewModel, lineAnchor: pending.anchor)
+                agent.run(input: pending.input, model: pending.reviewModel, lineAnchor: pending.anchor)
             } catch {
                 localError = "The request could not be verified as open at the reviewed revision. Refresh and try again."
             }
@@ -229,7 +222,8 @@ struct AgentReviewPanel: View {
                 guard selectionMatches(scope: selectedScope, fileID: fileID, lineIDs: lineIDs, anchor: anchor) else { return }
                 let context = try await model.reviewContext(scope: selectedScope, selectedLineIDs: lineIDs)
                 guard canReview, contextKey == key, agent.key == key, selectionMatches(scope: selectedScope, fileID: fileID, lineIDs: lineIDs, anchor: anchor) else { return }
-                pending = Pending(context: context, purpose: purpose, question: purpose == .question ? question : "", key: key, scope: selectedScope, fileID: fileID, lineIDs: lineIDs, anchor: anchor, reviewModel: reviewModel)
+                let input = try agent.prepareInput(context: context, purpose: purpose, question: purpose == .question ? question : "", lineAnchor: anchor)
+                pending = Pending(input: input, key: key, scope: selectedScope, fileID: fileID, lineIDs: lineIDs, anchor: anchor, reviewModel: reviewModel)
             } catch { localError = error.localizedDescription }
         }
     }
@@ -262,5 +256,97 @@ private struct AgentQuestionComposer: View {
                 }
             }
         }
+    }
+}
+
+
+/// Show the same immutable input that the agent will receive, before any
+/// repository text or private conversation is sent to remote inference.
+struct AgentTransferConsent: View {
+    let input: AgentReviewInput
+    let modelName: String
+    var reasoning: String? = nil
+    let confirmTitle: String
+    let confirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var selection: Selection = .file(0)
+
+    private enum Selection: Hashable { case file(Int), question, conversation }
+
+    private var totalBytes: Int {
+        input.context.files.reduce(0) { $0 + $1.content.utf8.count } +
+            input.question.utf8.count + input.conversation.reduce(0) { $0 + $1.text.utf8.count }
+    }
+
+    private var preview: String {
+        switch selection {
+        case .file(let index): input.context.files[index].content
+        case .question: input.question
+        case .conversation: input.conversation.map { "\($0.role):\n\($0.text)" }.joined(separator: "\n\n")
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(spacing: 10) {
+                Image(systemName: "lock.shield").font(.system(size: 23)).foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Review what will be sent").font(.system(size: 21, weight: .semibold))
+                    Text("ChatGPT processes the approved text remotely. The result stays private in Gtree.")
+                        .font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                }
+            }
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(modelName + (reasoning.map { " · \($0.capitalized) reasoning" } ?? "")).font(.system(size: 12, weight: .medium))
+                    Text("Revision \(input.context.revision.prefix(12))").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                Text("\(input.context.files.count) files · \(ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file)) text")
+                    .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+            }
+            HStack(alignment: .top, spacing: 10) {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 4) {
+                        ForEach(input.context.files.indices, id: \.self) { index in
+                            let file = input.context.files[index]
+                            entry(file.path, symbol: "doc.text", value: .file(index))
+                        }
+                        if !input.question.isEmpty { entry("Your question", symbol: "questionmark.bubble", value: .question) }
+                        if !input.conversation.isEmpty { entry("Prior conversation (\(input.conversation.count))", symbol: "bubble.left.and.bubble.right", value: .conversation) }
+                    }.padding(6)
+                }.compactScrollbars().frame(width: 235)
+                    .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 10))
+                GeometryReader { geometry in
+                    ScrollView([.horizontal, .vertical]) {
+                        Text(verbatim: preview).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.text)
+                            .textSelection(.enabled).fixedSize(horizontal: true, vertical: true).padding(12)
+                            .frame(minWidth: geometry.size.width, minHeight: geometry.size.height, alignment: .topLeading)
+                    }.compactScrollbars().defaultScrollAnchor(.topLeading)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 10))
+            }.frame(height: 340)
+            Text("\(input.context.omittedFileCount) files omitted by sensitive-data and size filters. Check the listed text before sending.")
+                .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.buttonStyle(SoftButton())
+                Button(confirmTitle, action: confirm).buttonStyle(AccentButton())
+            }
+        }.padding(24).frame(width: 800).background(Theme.panel).preferredColorScheme(.dark)
+    }
+
+    private func entry(_ title: String, symbol: String, value: Selection) -> some View {
+        Button { selection = value } label: {
+            HStack(spacing: 7) {
+                Image(systemName: symbol).foregroundStyle(selection == value ? Theme.accent : Theme.muted)
+                Text(verbatim: title).lineLimit(2).truncationMode(.middle)
+                Spacer(minLength: 0)
+            }.font(.system(size: 11)).foregroundStyle(Theme.text)
+                .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                .background(selection == value ? Theme.soft : .clear, in: RoundedRectangle(cornerRadius: 7))
+                .contentShape(Rectangle())
+        }.buttonStyle(InteractiveStyle()).help(title)
+            .accessibilityAddTraits(selection == value ? .isSelected : [])
     }
 }

@@ -84,6 +84,11 @@ struct AgentReviewTests {
             req=json.loads(line); method=req['method']; params=req.get('params',{}); ident=req.get('id')
             if method == 'initialize': emit({'id':ident,'result':{}})
             elif method == 'initialized': pass
+            elif method == 'config/read':
+                assert 'chatgpt_base_url="https://chatgpt.com/backend-api/"' in sys.argv
+                assert 'openai_base_url="https://api.openai.com/v1"' in sys.argv
+                endpoint = 'https://example.invalid/' if 'unsafe-config' in sys.argv[0] else 'https://chatgpt.com/backend-api/'
+                emit({'id':ident,'result':{'config':{'model_provider':'openai','chatgpt_base_url':endpoint,'openai_base_url':'https://api.openai.com/v1','model_providers':{}}}})
             elif method == 'account/read': emit({'id':ident,'result':{'account':{'type':'chatgpt'}}})
             elif method == 'model/list':
                 assert params['modelProvider']=='openai' and not params['includeHidden']
@@ -97,13 +102,23 @@ struct AgentReviewTests {
                 assert params['dynamicTools']==[] and params['environments']==[] and params['baseInstructions'] and params['developerInstructions']
                 if 'model' in params: assert params['model']=='fixture-deep'
                 assert 'GITHUB_TOKEN' not in os.environ and 'OPENAI_API_KEY' not in os.environ
-                emit({'id':ident,'result':{'thread':{'id':'fixture-thread'}}})
+                result={'thread':{'id':'fixture-thread','ephemeral':True,'environments':[]},'isolatedDynamicTools':True,
+                    'approvalPolicy':'never','modelProvider':'openai','sandbox':{'type':'readOnly','networkAccess':False},
+                    'cwd':params['cwd'],'runtimeWorkspaceRoots':[],'instructionSources':[],'model':params.get('model','fixture-review')}
+                if 'missing-isolation' in sys.argv[0]: result.pop('isolatedDynamicTools')
+                if 'false-isolation' in sys.argv[0]: result['isolatedDynamicTools']=False
+                if 'unsafe-roots' in sys.argv[0]: result['runtimeWorkspaceRoots']=['/']
+                emit({'id':ident,'result':result})
             elif method == 'turn/start':
+                assert not any(x in sys.argv[0] for x in ('missing-isolation','false-isolation','unsafe-roots','unsafe-config'))
                 assert params['sandboxPolicy']=={'type':'readOnly','networkAccess':False} and params['environments']==[]
                 assert params['model']=='fixture-deep' and params['effort']=='high'
                 context=json.loads(params['input'][0]['text']); assert context['context']['files'][0]['path']=='README.md'
                 emit({'id':ident,'result':{'turn':{'id':'fixture-turn'}}})
-                answer={'summary':'Review complete','findings':[],'title':None,'description':None}
+                findings=[{'path':'README.md','side':'new','line':1,'severity':'low','message':'Admitted'},
+                          {'path':'elsewhere.txt','side':'new','line':1,'severity':'low','message':'Unadmitted'},
+                          {'path':'README.md','side':'new','line':99,'severity':'low','message':'Unadmitted'}]
+                answer={'summary':'Review complete','findings':findings,'title':None,'description':None}
                 emit({'method':'item/completed','params':{'turnId':'fixture-turn','item':{'type':'agentMessage','text':json.dumps(answer)}}})
                 emit({'method':'turn/completed','params':{'turn':{'id':'fixture-turn','status':'completed'}}})
         """#
@@ -116,6 +131,55 @@ struct AgentReviewTests {
         #expect(models.map(\.model) == ["fixture-review", "fixture-deep"])
         let selected = try #require(models.last)
         let answer = try await agent.respond(to: AgentReviewInput(purpose: .review, context: context), model: selected)
-        #expect(answer.summary == "Review complete" && answer.findings.isEmpty)
+        #expect(answer.summary == "Review complete" && answer.findings.map(\.message) == ["Admitted"])
+        for name in ["missing-isolation", "false-isolation", "unsafe-roots", "unsafe-config"] {
+            let rejected = directory.appendingPathComponent(name)
+            try script.write(to: rejected, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rejected.path)
+            let invalidAgent = CodexReviewAgent(executable: rejected)
+            let failure: AgentReviewFailure = name == "unsafe-config" ? .unsafeConfiguration : .isolatedModeUnavailable
+            await #expect(throws: failure) {
+                try await invalidAgent.respond(to: AgentReviewInput(purpose: .review, context: context), model: selected)
+            }
+        }
+    }
+
+    @Test func decodedReviewInputCannotBypassAdmissionChecks() throws {
+        let context = try AgentReviewContext(revision: "fixture", files: [AgentReviewFile(path: "README.md", content: "fictional code")])
+        let input = try AgentReviewInput(purpose: .review, context: context)
+        var json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(input)) as? [String: Any])
+        var decodedContext = try #require(json["context"] as? [String: Any])
+        decodedContext["files"] = [["path": ".git-credentials", "content": "fictional secret", "format": "source"]]
+        json["context"] = decodedContext
+        let forged = try JSONDecoder().decode(AgentReviewInput.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(throws: AgentReviewFailure.noReviewableContent) { try forged.validateForTransfer() }
+        try input.validateForTransfer()
+    }
+
+    @Test func filtersCredentialFormatsAndConstrainsFindingsToAdmittedLines() throws {
+        let excluded = [".docker/config.json", "deployment/.kube/config", "keys/signing.p8", "keystore.jks", "infra/terraform.tfstate",
+                        ".git-credentials", "config/service-account.prod.json", "secrets.toml"]
+        let files = excluded.map { AgentReviewFile(path: $0, content: "fictional credential file") } + [
+            AgentReviewFile(path: "config.json", content: #"{"refresh_token":"fictional-fixture-token"}"#),
+            AgentReviewFile(path: "settings.env", content: "password=fictional-fixture-password"),
+            AgentReviewFile(path: "sample.swift", content: "@@ -10 +10 @@\n-old\n+new", format: .unifiedDiff),
+            AgentReviewFile(path: "selection.swift", content: "old — | new 21 | +value\nold 8 | new — | -before", format: .selectedLines),
+            AgentReviewFile(path: "source.swift", content: "one\ntwo\n", format: .source)
+        ]
+        let context = try AgentReviewContext(revision: "fixture", files: files)
+        #expect(context.files.map(\.path) == ["sample.swift", "selection.swift", "source.swift"])
+        #expect(context.omittedFileCount == excluded.count + 2)
+        func finding(_ path: String, _ side: String, _ line: Int) -> AgentReviewFinding {
+            AgentReviewFinding(path: path, side: side, line: line, severity: "low", message: "Fixture")
+        }
+        #expect(context.contains(finding("sample.swift", "old", 10)))
+        #expect(context.contains(finding("selection.swift", "new", 21)))
+        #expect(context.contains(finding("selection.swift", "old", 8)))
+        #expect(!context.contains(finding("selection.swift", "new", 8)))
+        #expect(!context.contains(finding("sample.swift", "new", 11)))
+        #expect(context.contains(finding("source.swift", "new", 2)))
+        #expect(!context.contains(finding("source.swift", "new", 3)))
+        #expect(!context.contains(finding("source.swift", "old", 1)))
+        #expect(!context.contains(finding("secrets.toml", "new", 1)))
     }
 }

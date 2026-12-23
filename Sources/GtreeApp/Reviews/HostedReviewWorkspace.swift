@@ -641,7 +641,12 @@ private struct HostedRequestComposer: View {
     @State private var branchError: String?
     @State private var branchRefresh = UUID()
     @State private var preparingDraft = false
-    @State private var draftContext: AgentReviewContext?
+    @State private var draftTransfer: DraftTransfer?
+    private struct DraftTransfer: Identifiable {
+        let id = UUID()
+        let input: AgentReviewInput
+        let revision: HostedRevision
+    }
     @State private var draftError: String?
     @State private var generatingDraft = false
 
@@ -701,20 +706,22 @@ private struct HostedRequestComposer: View {
             .task(id: "\(model.draftConnectionKey)|\(branchRefresh)") { await loadBranches() }
             .onChange(of: source) { _, _ in model.invalidateDraft() }
             .onChange(of: target) { _, _ in model.invalidateDraft() }
-            .confirmationDialog("Send branch changes to ChatGPT?", isPresented: Binding(get: { draftContext != nil }, set: { if !$0 { draftContext = nil } }), titleVisibility: .visible) {
-                if let context = draftContext, let revision = model.draftRevision {
-                    Button("Generate private draft") {
-                        generatingDraft = true
-                        agent.generateDraft(context: context) { result in
-                            generatingDraft = false
-                            guard model.draftRevision == revision else { return }
-                            model.draftTitle = result.title ?? model.draftTitle
-                            model.draftDescription = result.description ?? model.draftDescription
-                        }
-                        draftContext = nil
+            .sheet(item: $draftTransfer) { proposed in
+                AgentTransferConsent(input: proposed.input, modelName: "ChatGPT default model", confirmTitle: "Generate private draft") {
+                    draftTransfer = nil
+                    guard model.draftRevision == proposed.revision else {
+                        draftError = "The verified branch changed. Prepare the draft again."
+                        return
+                    }
+                    generatingDraft = true
+                    agent.generateDraft(input: proposed.input) { result in
+                        generatingDraft = false
+                        guard model.draftRevision == proposed.revision else { return }
+                        model.draftTitle = result.title ?? model.draftTitle
+                        model.draftDescription = result.description ?? model.draftDescription
                     }
                 }
-            } message: { if let context = draftContext { Text("Send \(context.files.count) changed text files and omit \(context.omittedFileCount) files. The generated title and description stay editable before creation.") } }
+            }
     }
 
     private var validSelection: Bool {
@@ -756,12 +763,16 @@ private struct HostedRequestComposer: View {
     }
 
     private func prepareAI() {
-        guard !preparingDraft else { return }
+        guard !preparingDraft, let revision = model.draftRevision else { return }
         preparingDraft = true; draftError = nil
-        let revision = model.draftRevision
         Task {
             defer { preparingDraft = false }
-            do { let context = try await model.draftContext(); if revision == model.draftRevision { draftContext = context } }
+            do {
+                let context = try await model.draftContext()
+                if revision == model.draftRevision {
+                    draftTransfer = DraftTransfer(input: try AgentReviewInput(purpose: .draft, context: context), revision: revision)
+                }
+            }
             catch { draftError = error.localizedDescription }
         }
     }

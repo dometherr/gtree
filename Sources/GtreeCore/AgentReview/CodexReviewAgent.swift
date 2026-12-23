@@ -1,19 +1,23 @@
 import Foundation
 import Darwin
+import Security
 
 public struct CodexReviewAgent: ReviewAgent {
     private let executable: URL?
+    private let requiresPublisherSignature: Bool
 
     public init() {
         let candidates = [
             "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
             "/opt/homebrew/bin/codex", "/usr/local/bin/codex"
         ]
+        requiresPublisherSignature = true
         executable = candidates.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath() }
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
     }
 
-    init(executable: URL) { self.executable = executable }
+    // Internal injection permits an isolated fixture process in protocol tests.
+    init(executable: URL) { self.executable = executable; requiresPublisherSignature = false }
 
     public func verifyConnection() async throws {
         _ = try await run(timeout: 25) { connection in
@@ -32,6 +36,7 @@ public struct CodexReviewAgent: ReviewAgent {
 
     public func respond(to input: AgentReviewInput, model: AgentReviewModel?) async throws -> AgentReviewOutput {
         try await run(timeout: 180) { connection in
+            try input.validateForTransfer()
             try connection.initialize()
             let thread = try connection.startIsolatedThread(model: model)
             let encoded = try JSONEncoder().encode(input)
@@ -40,7 +45,7 @@ public struct CodexReviewAgent: ReviewAgent {
             guard let data = result.data(using: .utf8), data.count <= 240_000,
                   let output = try? JSONDecoder().decode(AgentReviewOutput.self, from: data), !output.summary.isEmpty,
                   output.findings.count <= 100 else { throw AgentReviewFailure.malformedResponse }
-            return output
+            return output.constrained(to: input.context)
         }
     }
 
@@ -48,6 +53,7 @@ public struct CodexReviewAgent: ReviewAgent {
         guard let executable else { throw AgentReviewFailure.runtimeMissing }
         let control = CodexProcessControl()
         let task = Task.detached(priority: .userInitiated) {
+            if requiresPublisherSignature { try Self.verifyPublisher(of: executable) }
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("gtree-agent-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             defer { try? FileManager.default.removeItem(at: directory) }
@@ -68,6 +74,20 @@ public struct CodexReviewAgent: ReviewAgent {
         }
         return try await withTaskCancellationHandler { try await task.value } onCancel: { control.stop(timedOut: false); task.cancel() }
     }
+
+    private static func verifyPublisher(of executable: URL) throws {
+        var code: SecStaticCode?
+        var requirement: SecRequirement?
+        let publisher = #"anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2" and identifier "codex""#
+        guard SecStaticCodeCreateWithPath(executable as CFURL, [], &code) == errSecSuccess,
+              let code,
+              SecRequirementCreateWithString(publisher as CFString, [], &requirement) == errSecSuccess,
+              let requirement,
+              SecStaticCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess else {
+            throw AgentReviewFailure.untrustedRuntime
+        }
+    }
+
 }
 
 private final class CodexProcessControl: @unchecked Sendable {
@@ -115,11 +135,16 @@ private final class CodexConnection {
     private let control: CodexProcessControl
     private var buffer = Data()
     private var nextID = 0
+    private static let chatGPTEndpoint = "https://chatgpt.com/backend-api/"
+    private static let openAIEndpoint = "https://api.openai.com/v1"
 
     init(executable: URL, directory: URL, control: CodexProcessControl) throws {
         self.directory = directory; self.control = control
         process.executableURL = executable
-        process.arguments = ["app-server", "--forced-login-method", "chatgpt", "--stdio", "--log-dir", directory.path]
+        process.arguments = ["app-server", "--forced-login-method", "chatgpt", "--stdio", "--log-dir", directory.path,
+                             "--config", "model_provider=\"openai\"",
+                             "--config", "chatgpt_base_url=\"\(Self.chatGPTEndpoint)\"",
+                             "--config", "openai_base_url=\"\(Self.openAIEndpoint)\""]
         process.currentDirectoryURL = directory
         process.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path,
                                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8", "TMPDIR": directory.path]
@@ -134,6 +159,13 @@ private final class CodexConnection {
     func initialize() throws {
         _ = try request("initialize", params: ["clientInfo": ["name": "gtree", "title": "Gtree", "version": "0.7.0"], "capabilities": ["experimentalApi": true]])
         try send(["method": "initialized"])
+        let configuration = try request("config/read", params: ["cwd": directory.path, "includeLayers": false, "excludeOrigins": true])
+        guard let config = configuration["config"] as? [String: Any],
+              config["model_provider"] as? String == "openai",
+              config["chatgpt_base_url"] as? String == Self.chatGPTEndpoint,
+              config["openai_base_url"] as? String == Self.openAIEndpoint,
+              let providers = config["model_providers"] as? [String: Any],
+              providers["openai"] == nil else { throw AgentReviewFailure.unsafeConfiguration }
         let result = try request("account/read", params: ["refreshToken": false])
         guard let account = result["account"] as? [String: Any], account["type"] as? String == "chatgpt" else { throw AgentReviewFailure.signInRequired }
     }
@@ -177,8 +209,27 @@ private final class CodexConnection {
             if let model { parameters["model"] = model.model }
             result = try request("thread/start", params: parameters)
         } catch { throw AgentReviewFailure.isolatedModeUnavailable }
-        guard let thread = result["thread"] as? [String: Any], let id = thread["id"] as? String, !id.isEmpty else { throw AgentReviewFailure.isolatedModeUnavailable }
+        // Older servers may silently ignore experimental parameters. Do not
+        // send any context unless this server confirms the effective policy.
+        guard result["isolatedDynamicTools"] as? Bool == true,
+              result["approvalPolicy"] as? String == "never",
+              result["modelProvider"] as? String == "openai",
+              let sandbox = result["sandbox"] as? [String: Any],
+              sandbox["type"] as? String == "readOnly", sandbox["networkAccess"] as? Bool == false,
+              let cwd = result["cwd"] as? String, isPrivateDirectory(cwd),
+              let roots = result["runtimeWorkspaceRoots"] as? [String], roots.allSatisfy(isPrivateDirectory),
+              let instructions = result["instructionSources"] as? [String], instructions.isEmpty,
+              let thread = result["thread"] as? [String: Any],
+              thread["ephemeral"] as? Bool == true,
+              let environments = thread["environments"] as? [Any], environments.isEmpty,
+              let id = thread["id"] as? String, !id.isEmpty,
+              model == nil || result["model"] as? String == model?.model else { throw AgentReviewFailure.isolatedModeUnavailable }
         return id
+    }
+
+    private func isPrivateDirectory(_ path: String) -> Bool {
+        URL(fileURLWithPath: path, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL.path ==
+            directory.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
     func turn(thread: String, prompt: String, model: AgentReviewModel?) throws -> String {

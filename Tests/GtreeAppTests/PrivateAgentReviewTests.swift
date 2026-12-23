@@ -142,6 +142,21 @@ struct PrivateAgentReviewTests {
         #expect(await agent.lastInput?.conversation.first?.text == "Narrow question")
     }
 
+    @Test func confirmedTransferKeepsTheExactPreparedConversation() async throws {
+        let agent = RecordingAgent()
+        let review = PrivateAgentReview(agent: agent)
+        let context = try AgentReviewContext(revision: "head", files: [AgentReviewFile(path: "README.md", content: "first line")])
+        review.use("sample|request|head")
+        review.run(context: context, purpose: .question, question: "Initial question")
+        for _ in 0..<100 where review.running { try await Task.sleep(for: .milliseconds(10)) }
+        let approved = try review.prepareInput(context: context, purpose: .question, question: "Approved question")
+        #expect(approved.conversation.map(\.text) == ["Initial question", "Example response"])
+        review.messages.append(AgentReviewMessage(role: "user", text: "Later local note"))
+        review.run(input: approved)
+        for _ in 0..<100 where review.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await agent.lastInput == approved)
+    }
+
     @Test func changedLineSelectionDoesNotReusePreviousConversation() async throws {
         let agent = RecordingAgent()
         let review = PrivateAgentReview(agent: agent)

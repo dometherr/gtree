@@ -15,7 +15,7 @@ extension GitService {
         let files = eligible.prefix(100).map { path in
             let patch = try? git(directory, ["diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", base, source, "--", path],
                                  literalPaths: true, environment: environment, outputLimit: 60_000)
-            return AgentReviewFile(path: path, content: patch ?? "")
+            return AgentReviewFile(path: path, content: patch ?? "", format: .unifiedDiff)
         }
         return try AgentReviewContext(revision: source, files: files, additionalOmitted: names.count - files.count)
     }
