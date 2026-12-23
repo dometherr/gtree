@@ -92,6 +92,7 @@ struct NativeDiffEditor: NSViewRepresentable {
             editor.setAccessibilityLabel(source ? "File contents" : "Diff text")
             editor.resetSelectionState()
             editor.textStorage?.setAttributedString(rendered.text)
+            editor.updateDiscussionWidth(viewportWidth: scroll.contentSize.width)
             view.gutter.needsDisplay = true
             editor.needsDisplay = true
             editor.setSelectedRange(NSRange(location: 0, length: 0))
@@ -188,6 +189,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         let discussionParagraph = NSMutableParagraphStyle()
         discussionParagraph.headIndent = diffParagraph.headIndent + 14
         discussionParagraph.firstLineHeadIndent = discussionParagraph.headIndent
+        discussionParagraph.tailIndent = discussionParagraph.headIndent + InlineReviewDiscussion.maximumWidth - 22
         discussionParagraph.lineBreakMode = .byWordWrapping
         discussionParagraph.paragraphSpacing = 4
         let discussionHeading = NSMutableParagraphStyle()
@@ -265,8 +267,7 @@ struct NativeDiffEditor: NSViewRepresentable {
                     ]
                     result.append(NSAttributedString(string: (thread.isPrivate ? "" : "Discussion · ") + thread.title + "\n", attributes: heading))
                     for comment in thread.comments {
-                        let preview = String(comment.body.prefix(400)) + (comment.body.count > 400 ? "…" : "")
-                        result.append(NSAttributedString(string: "\(comment.author): \(preview)\n", attributes: body))
+                        result.append(NSAttributedString(string: "\(comment.author): \(comment.body)\n", attributes: body))
                     }
                     let footer: [NSAttributedString.Key: Any] = [
                         .font: NSFont.systemFont(ofSize: 11),
@@ -285,7 +286,8 @@ struct NativeDiffEditor: NSViewRepresentable {
 
 final class DiffTextView: NSTextView {
     var lineRanges: [NativeDiffEditor.RenderedLine] = []
-    var discussionRanges: [NSRange] = []
+    var discussionRanges: [NSRange] = [] { didSet { discussionViewportWidth = nil } }
+    private var discussionViewportWidth: CGFloat?
     var translucentDiscussions = true
     var gutterWidth: CGFloat = 80
     var source = false
@@ -295,6 +297,28 @@ final class DiffTextView: NSTextView {
     var reviewMarkers: [Int: Int] = [:]
     var hasReviewGutter = false
     var onReviewMarker: ((Int) -> Void)?
+
+    /// Discussion paragraphs wrap to the visible panel even when code lines use
+    /// an unbounded text container for horizontal scrolling.
+    func updateDiscussionWidth(viewportWidth: CGFloat) {
+        guard viewportWidth > 0, !discussionRanges.isEmpty, let storage = textStorage,
+              discussionViewportWidth != viewportWidth else { return }
+        discussionViewportWidth = viewportWidth
+        let available = viewportWidth - 2 * textContainerInset.width - 22
+        storage.beginEditing()
+        for range in discussionRanges where NSMaxRange(range) <= storage.length {
+            var updates: [(NSRange, NSParagraphStyle)] = []
+            storage.enumerateAttribute(.paragraphStyle, in: range) { value, range, _ in
+                guard let style = value as? NSParagraphStyle,
+                      let paragraph = style.mutableCopy() as? NSMutableParagraphStyle else { return }
+                paragraph.tailIndent = max(style.headIndent + 32, min(available, style.headIndent + InlineReviewDiscussion.maximumWidth - 22))
+                updates.append((range, paragraph))
+            }
+            for (range, style) in updates { storage.addAttribute(.paragraphStyle, value: style, range: range) }
+        }
+        storage.endEditing()
+        needsDisplay = true
+    }
 
     func resetSelectionState() {
         anchor = nil
@@ -365,7 +389,7 @@ final class DiffTextView: NSTextView {
             }
             guard !bounds.isNull, !bounds.isEmpty else { continue }
             var bubble = bounds.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -11, dy: -3)
-            bubble.size.width = max(125, bubble.width)
+            bubble.size.width = min(InlineReviewDiscussion.maximumWidth, max(125, bubble.width))
             guard dirtyRect.intersects(bubble.insetBy(dx: -8, dy: -8)) else { continue }
             let shape = NSBezierPath(roundedRect: bubble, xRadius: 13, yRadius: 13)
             NSGraphicsContext.saveGraphicsState()

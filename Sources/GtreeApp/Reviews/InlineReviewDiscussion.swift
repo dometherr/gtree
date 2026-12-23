@@ -1,3 +1,4 @@
+import AppKit
 import GtreeCore
 import SwiftUI
 
@@ -29,17 +30,16 @@ enum InlineReviewItem: Identifiable, Equatable {
         if case .discussion = self { return false }
         return true
     }
-    var footer: String { isPrivate ? "Private · Full details in AI Review" : "Full thread in Discussion" }
+    var footer: String { "Click line badge to collapse" }
 
     var comments: [Comment] {
         switch self {
         case .discussion(let thread):
-            let comments = thread.comments.count > 2 ? Array(thread.comments.prefix(1)) + Array(thread.comments.suffix(1)) : thread.comments
-            return comments.map { Comment(id: $0.id, author: "@\($0.author)", body: $0.body) }
+            return thread.comments.map { Comment(id: $0.id, author: "@\($0.author)", body: $0.body) }
         case .finding(let finding, _):
             return [Comment(id: finding.id.uuidString, author: "ChatGPT · \(finding.finding.severity.capitalized)", body: finding.message)]
         case .conversation(_, let messages):
-            return messages.suffix(2).enumerated().map { index, message in
+            return messages.enumerated().map { index, message in
                 Comment(id: String(index), author: message.role == "user" ? "You" : "ChatGPT", body: message.text)
             }
         }
@@ -57,17 +57,39 @@ enum InlineReviewItem: Identifiable, Equatable {
     struct Comment: Identifiable, Equatable { let id: String; let author: String; let body: String }
 }
 
-/// Compact context directly beside the affected code. The inspector retains every
-/// comment and all reply and resolution controls.
+/// A bounded, expandable thread beside its code. The inspector provides reply
+/// and resolution controls while the diff displays the complete conversation.
 struct InlineReviewDiscussion: View {
     let threads: [InlineReviewItem]
+    let width: CGFloat
     @Environment(\.translucentWorkspace) private var translucent
 
-    static func height(for threads: [InlineReviewItem]) -> CGFloat {
-        threads.reduce(0) { $0 + 57 + CGFloat($1.comments.count) * 65 }
+    static let maximumWidth: CGFloat = 440
+
+    static func cardWidth(availableWidth: CGFloat) -> CGFloat {
+        max(1, min(maximumWidth, availableWidth - min(20, availableWidth / 8) - 6))
+    }
+
+    private static func bodyHeight(_ body: String, width: CGFloat) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: 13)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        let bounds = ((body.isEmpty ? " " : body) as NSString).boundingRect(
+            with: NSSize(width: max(1, width - 24), height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font, .paragraphStyle: paragraph])
+        return max(17, ceil(bounds.height) + 4)
+    }
+
+    static func height(for threads: [InlineReviewItem], availableWidth: CGFloat) -> CGFloat {
+        let width = cardWidth(availableWidth: availableWidth)
+        return threads.reduce(CGFloat.zero) { total, thread in
+            total + 60 + thread.comments.reduce(CGFloat.zero) { $0 + 23 + bodyHeight($1.body, width: width) }
+        }
     }
 
     var body: some View {
+        let cardWidth = Self.cardWidth(availableWidth: width)
         VStack(alignment: .leading, spacing: 5) {
             ForEach(threads) { thread in
                 let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -76,20 +98,23 @@ struct InlineReviewDiscussion: View {
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Theme.accent)
                         .lineLimit(1)
+                        .frame(height: 14, alignment: .leading)
                     ForEach(thread.comments) { comment in
                         VStack(alignment: .leading, spacing: 4) {
                             Text(comment.author).font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(Theme.secondary).lineLimit(1)
+                                .frame(height: 14, alignment: .leading)
                             Text(comment.body).font(.system(size: 13)).foregroundStyle(Theme.text)
-                                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .topLeading)
-                        }.frame(height: 60, alignment: .topLeading)
+                                .frame(height: Self.bodyHeight(comment.body, width: cardWidth), alignment: .topLeading)
+                        }
                     }
                     Text(thread.footer).font(.system(size: 10)).foregroundStyle(Theme.muted)
+                        .lineLimit(1).frame(height: 13, alignment: .leading)
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .frame(maxWidth: 440, alignment: .leading)
-                .frame(height: Self.height(for: [thread]) - 12, alignment: .topLeading)
+                .frame(width: cardWidth, alignment: .leading)
                 .background {
                     if translucent { shape.fill(.ultraThinMaterial) }
                     shape.fill(Theme.canvas.opacity(translucent ? 0.64 : 1))
@@ -104,7 +129,6 @@ struct InlineReviewDiscussion: View {
                 }
                 .shadow(color: .black.opacity(0.18), radius: 5, y: 3)
                 .padding(.top, 7)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(.bottom, 5)

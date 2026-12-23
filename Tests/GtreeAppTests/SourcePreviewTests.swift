@@ -49,6 +49,51 @@ struct SourcePreviewTests {
         #expect(editor.rows(intersecting: NSRange(location: 0, length: text.length)).map(\.line.id) == [1, 2])
     }
 
+    @Test func expandedDiscussionShowsEveryCommentAndWrapsIndependentlyOfCode() throws {
+        let lines = [DiffLine(id: 1, text: String(repeating: "longCode ", count: 150), oldNumber: nil, newNumber: 3, kind: .addition)]
+        let body = String(repeating: "A long discussion with all its details. ", count: 30) + "Final sentence."
+        let thread = HostedDiscussion(
+            id: "thread", anchor: HostedLineAnchor(path: "sample.swift", side: .new, line: 3),
+            outdated: false, resolved: false, canReply: true,
+            comments: [HostedReviewComment(id: "first", author: "one", body: body, kind: nil),
+                       HostedReviewComment(id: "middle", author: "two", body: "Middle reply", kind: nil),
+                       HostedReviewComment(id: "last", author: "three", body: "Last reply", kind: nil)])
+        let item = InlineReviewItem.discussion(thread)
+        let rendered = NativeDiffEditor.render(lines, source: false, syntax: nil, reviewThreads: [1: [item]])
+        #expect(rendered.text.string.contains("Final sentence."))
+        #expect(rendered.text.string.contains("Middle reply"))
+        #expect(rendered.text.string.contains("Last reply"))
+        #expect(!NativeDiffEditor.render(lines, source: false, syntax: nil).text.string.contains("Middle reply"))
+        let editor = DiffTextView(frame: NSRect(x: 0, y: 0, width: 1200, height: 600))
+        let container = try #require(editor.textContainer)
+        let manager = try #require(editor.layoutManager)
+        let storage = try #require(editor.textStorage)
+        container.widthTracksTextView = false
+        container.containerSize = NSSize(width: 10000, height: 10000)
+        editor.textContainerInset = NSSize(width: 12, height: 10)
+        editor.discussionRanges = rendered.discussionRanges
+        storage.setAttributedString(rendered.text)
+        let range = try #require(rendered.discussionRanges.first)
+        editor.updateDiscussionWidth(viewportWidth: 1000)
+        manager.ensureLayout(for: container)
+        let glyphRange = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        func usedBounds() -> NSRect {
+            var bounds = NSRect.null
+            manager.enumerateLineFragments(forGlyphRange: glyphRange) { _, used, _, _, _ in
+                bounds = bounds.union(used)
+            }
+            return bounds
+        }
+        let wide = usedBounds()
+        #expect(wide.width <= InlineReviewDiscussion.maximumWidth)
+        editor.updateDiscussionWidth(viewportWidth: 340)
+        manager.ensureLayout(for: container)
+        let narrow = usedBounds()
+        #expect(narrow.maxX < 340)
+        #expect(narrow.height > wide.height)
+        #expect(InlineReviewDiscussion.height(for: [item], availableWidth: 280) > InlineReviewDiscussion.height(for: [item], availableWidth: 900))
+    }
+
     @Test func privateAIAnnotationsAreRenderedBelowCodeAndIdentifiedAsPrivate() {
         let anchor = HostedLineAnchor(path: "sample.swift", side: .new, line: 3)
         let finding = PrivateFinding(finding: AgentReviewFinding(path: anchor.path, side: "new", line: 3, severity: "high", message: "Example finding"), message: "Example finding")
