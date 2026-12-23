@@ -65,10 +65,11 @@ struct HostingAccountTests {
         let first = try await service.beginGitHub(clientID: "fixture-client")
         await service.cancelAuthorization(provider: .github)
         await #expect(throws: HostingFailure.expired) { try await service.completeGitHub(first) }
-        let second = try await service.beginGitHub(clientID: "fixture-client")
+        let second = try await service.beginGitHub()
         let account = try await service.completeGitHub(second)
         #expect(account.provider == .github && account.username == "canopy-reviewer")
         #expect(try vault.load(account)?.refreshToken == "fixture-refresh")
+        #expect(try vault.load(account)?.clientID == GitHubAppRegistration.clientID)
         #expect(try await service.disconnect(account) == false)
         #expect(try await service.accounts().isEmpty)
     }
