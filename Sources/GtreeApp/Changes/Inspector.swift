@@ -19,7 +19,15 @@ struct Inspector: View {
             if let commit = model.commit {
                 details(commit)
             } else {
-                workingTree
+                GeometryReader { geometry in
+                    if geometry.size.height < 530 {
+                        ScrollView {
+                            workingTree.frame(height: 530, alignment: .top)
+                        }
+                    } else {
+                        workingTree
+                    }
+                }
             }
         }.frame(maxHeight: .infinity).onChange(of: model.commit?.id) { commitFileQuery = ""; commitCollapsedFolders.removeAll() }
     }

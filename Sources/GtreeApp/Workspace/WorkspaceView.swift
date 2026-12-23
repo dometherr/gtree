@@ -9,74 +9,15 @@ struct WorkspaceView: View {
     @StateObject private var terminals = TerminalSessions()
     @AppStorage("sidebarWidth") private var sidebarWidth = 224.0
     @AppStorage("inspectorWidth") private var inspectorWidth = 354.0
+    @AppStorage("terminalHeight") private var terminalHeight = TerminalPanelSizing.defaultHeight
     @AppStorage("translucentWindow") private var translucentWindow = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var translucent: Bool { translucentWindow && !reduceTransparency }
     private var motion: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.20) }
     var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            VStack(spacing: 0) {
-                workspaceHeader
-                if let repo = model.repo {
-                    GeometryReader { geometry in
-                        let width = geometry.size.width
-                        let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
-                        let right = model.inspectorVisible && model.tab != .files ? min(max(250, inspectorWidth), max(250, width - left - 340)) : 0
-                        HStack(alignment: .top, spacing: 0) {
-                            if model.sidebarVisible {
-                                Sidebar(model: model, repo: repo).frame(width: left).transition(.move(edge: .leading).combined(with: .opacity))
-                                PaneDivider(width: $sidebarWidth, renderedWidth: left, direction: 1, minimum: 180, maximum: min(380, width * 0.31), defaultWidth: 224)
-                            } else {
-                                SidebarRail(model: model, repo: repo).frame(width: left).transition(.opacity)
-                            }
-                            VStack(spacing: 9) {
-                                if model.overviewVisible { RepositoryHeader(repo: repo).transition(.opacity.combined(with: .move(edge: .top))) }
-                                HStack(alignment: .top, spacing: 0) {
-                                    center(repo).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
-                                        .transition(.opacity)
-                                    if model.inspectorVisible && model.tab != .files {
-                                        PaneDivider(width: $inspectorWidth, renderedWidth: right, direction: -1, minimum: 250, maximum: max(250, min(600, width - left - 340)), defaultWidth: 354)
-                                        Inspector(model: model, repo: repo).frame(width: right).transition(.move(edge: .trailing).combined(with: .opacity))
-                                    }
-                                }
-                            }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                    }
-                    .padding(.horizontal, 10).padding(.top, 7).padding(.bottom, 7)
-                } else {
-                    VStack(spacing: 14) {
-                        ProgressView().controlSize(.large).opacity(model.busy ? 1 : 0)
-                        Text("Open a repository").font(.system(size: 25, weight: .semibold)).foregroundStyle(Theme.text)
-                        Button("Choose repository…", action: model.chooseRepository).buttonStyle(AccentButton())
-                        RecentRepositoryMenu(model: model)
-                        Button("Explore sample repository", action: model.openDemo).buttonStyle(SoftButton())
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                if terminals.visible, let repo = model.repo {
-                    TerminalPanel(sessions: terminals, repository: repo) {
-                        terminals.restart(repository: repo, reference: model.ref, git: model.git)
-                    }
-                    .frame(height: 238)
-                    .padding(.horizontal, 10).padding(.bottom, 7)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                workspaceFooter
-            }
-            if let notice = model.notice {
-                HStack(spacing: 10) {
-                    Image(systemName: model.noticeError ? "exclamationmark.circle" : "checkmark.circle.fill")
-                        .foregroundStyle(model.noticeError ? Theme.red : Theme.accent)
-                    Text(notice).font(.system(size: 12)).foregroundStyle(Theme.text).lineLimit(4)
-                    GlyphButton(symbol: "xmark", label: "Dismiss") { model.notice = nil }
-                }
-                .padding(11).frame(maxWidth: 440, alignment: .leading)
-                .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border))
-                .shadow(color: .black.opacity(0.35), radius: 20, y: 8)
-                .padding(.trailing, 24).padding(.bottom, 55)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+        GeometryReader { geometry in
+            workspaceContent(availableHeight: geometry.size.height)
         }
         .background { WorkspaceBackdrop(translucent: translucent) }
         .environment(\.translucentWorkspace, translucent)
@@ -99,6 +40,83 @@ struct WorkspaceView: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(6)) } catch { break }
                 await model.refreshIfIdle()
+            }
+        }
+    }
+
+    private func workspaceContent(availableHeight: CGFloat) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            VStack(spacing: 0) {
+                workspaceHeader
+                if let repo = model.repo {
+                    GeometryReader { geometry in
+                        let width = geometry.size.width
+                        let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
+                        let right = model.inspectorVisible && model.tab != .files ? min(max(250, inspectorWidth), max(250, width - left - 340)) : 0
+                        HStack(alignment: .top, spacing: 0) {
+                            if model.sidebarVisible {
+                                Sidebar(model: model, repo: repo).frame(width: left).transition(.move(edge: .leading).combined(with: .opacity))
+                                PaneDivider(width: $sidebarWidth, renderedWidth: left, direction: 1, minimum: 180, maximum: min(380, width * 0.31), defaultWidth: 224)
+                            } else {
+                                SidebarRail(model: model, repo: repo).frame(width: left).transition(.opacity)
+                            }
+                            VStack(spacing: 9) {
+                                if model.overviewVisible { RepositoryHeader(repo: repo).transition(.opacity.combined(with: .move(edge: .top))) }
+                                GeometryReader { content in
+                                    HStack(alignment: .top, spacing: 0) {
+                                        center(repo).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
+                                            .transition(.opacity)
+                                        if model.inspectorVisible && model.tab != .files {
+                                            PaneDivider(width: $inspectorWidth, renderedWidth: right, direction: -1, minimum: 250, maximum: max(250, min(600, width - left - 340)), defaultWidth: 354)
+                                            Inspector(model: model, repo: repo).frame(width: right, height: content.size.height)
+                                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                                        }
+                                    }
+                                    .frame(height: content.size.height, alignment: .top)
+                                    .clipped()
+                                }
+                            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .frame(height: geometry.size.height, alignment: .top)
+                        .clipped()
+                    }
+                    .padding(.horizontal, 10).padding(.top, 7).padding(.bottom, terminals.visible ? 0 : 7)
+                } else {
+                    VStack(spacing: 14) {
+                        ProgressView().controlSize(.large).opacity(model.busy ? 1 : 0)
+                        Text("Open a repository").font(.system(size: 25, weight: .semibold)).foregroundStyle(Theme.text)
+                        Button("Choose repository…", action: model.chooseRepository).buttonStyle(AccentButton())
+                        RecentRepositoryMenu(model: model)
+                        Button("Explore sample repository", action: model.openDemo).buttonStyle(SoftButton())
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if terminals.visible, let repo = model.repo {
+                    let height = TerminalPanelSizing.height(terminalHeight, in: availableHeight)
+                    VStack(spacing: 0) {
+                        TerminalDivider(height: $terminalHeight, renderedHeight: height, availableHeight: availableHeight)
+                        TerminalPanel(sessions: terminals, repository: repo) {
+                            terminals.restart(repository: repo, reference: model.ref, git: model.git)
+                        }
+                        .frame(height: height)
+                    }
+                    .padding(.horizontal, 10).padding(.bottom, 7)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                workspaceFooter
+            }
+            if let notice = model.notice {
+                HStack(spacing: 10) {
+                    Image(systemName: model.noticeError ? "exclamationmark.circle" : "checkmark.circle.fill")
+                        .foregroundStyle(model.noticeError ? Theme.red : Theme.accent)
+                    Text(notice).font(.system(size: 12)).foregroundStyle(Theme.text).lineLimit(4)
+                    GlyphButton(symbol: "xmark", label: "Dismiss") { model.notice = nil }
+                }
+                .padding(11).frame(maxWidth: 440, alignment: .leading)
+                .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border))
+                .shadow(color: .black.opacity(0.35), radius: 20, y: 8)
+                .padding(.trailing, 24).padding(.bottom, 55)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
     }
