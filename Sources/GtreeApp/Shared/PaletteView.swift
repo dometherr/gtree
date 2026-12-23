@@ -54,7 +54,7 @@ struct PaletteView: View {
                                 .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 7))
                         }.buttonStyle(InteractiveStyle())
                     }
-                }
+                }.compactScrollbars()
             }.frame(height: 350)
         }.padding(16).frame(width: 480).background(Theme.panel)
             .preferredColorScheme(.dark).onAppear { focused = true }

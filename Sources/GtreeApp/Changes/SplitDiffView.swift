@@ -88,7 +88,7 @@ struct SplitDiffView: View {
                                 }
                             }
                             .frame(minWidth: 2 * width, minHeight: contentHeight, alignment: .topLeading)
-                            .background(CompactDiffScrollers().frame(width: 0, height: 0))
+                            .compactScrollbars()
                         }
                     } else {
                         unwrappedColumns(rows: rows, width: width, viewport: geometry.size.width, height: contentHeight)
@@ -129,7 +129,7 @@ struct SplitDiffView: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnViewportWidth = $0 }
                 }
                 .frame(height: columnHeight)
-                .background(CompactDiffScrollers().frame(width: 0, height: 0))
+                .compactScrollbars()
             }
             .frame(height: visibleHeight)
             HStack(spacing: 0) {
@@ -251,31 +251,6 @@ struct SplitDiffView: View {
         } else {
             selection = [line.id]
             anchor = line.id
-        }
-    }
-}
-
-/// Apply the compact native scroller size to the containing SwiftUI scroll view.
-private struct CompactDiffScrollers: NSViewRepresentable {
-    func makeNSView(context: Context) -> ScrollerView { ScrollerView() }
-
-    func updateNSView(_ view: ScrollerView, context: Context) { view.configureScrollers() }
-
-    final class ScrollerView: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            configureScrollers()
-        }
-
-        func configureScrollers() {
-            DispatchQueue.main.async { [weak self] in
-                guard let scroll = self?.enclosingScrollView else { return }
-                let scrollers = [scroll.horizontalScroller, scroll.verticalScroller].compactMap { $0 }
-                let regular = scrollers.filter { $0.controlSize != .mini }
-                guard !regular.isEmpty else { return }
-                for scroller in regular { scroller.controlSize = .mini }
-                scroll.tile()
-            }
         }
     }
 }

@@ -11,7 +11,7 @@ struct Sidebar: View {
             GeometryReader { geometry in
                 if geometry.size.height < 450 {
                     ScrollView {
-                        sidebarContent(compact: true)
+                        sidebarContent(compact: true).compactScrollbars()
                     }
                 } else {
                     sidebarContent(compact: false)
