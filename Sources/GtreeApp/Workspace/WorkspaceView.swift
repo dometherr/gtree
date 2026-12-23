@@ -50,7 +50,8 @@ struct WorkspaceView: View {
                     GeometryReader { geometry in
                         let width = geometry.size.width
                         let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
-                        let right = model.inspectorVisible && model.tab != .files ? min(max(250, inspectorWidth), max(250, width - left - 340)) : 0
+                        let showGitInspector = model.inspectorVisible && model.tab != .files && model.tab != .reviews
+                        let right = showGitInspector ? min(max(250, inspectorWidth), max(250, width - left - 340)) : 0
                         HStack(alignment: .top, spacing: 0) {
                             if model.sidebarVisible {
                                 Sidebar(model: model, repo: repo).frame(width: left).transition(.move(edge: .leading).combined(with: .opacity))
@@ -64,7 +65,7 @@ struct WorkspaceView: View {
                                     HStack(alignment: .top, spacing: 0) {
                                         center(repo).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
                                             .transition(.identity)
-                                        if model.inspectorVisible && model.tab != .files {
+                                        if showGitInspector {
                                             PaneDivider(width: $inspectorWidth, renderedWidth: right, direction: -1, minimum: 250, maximum: max(250, min(600, width - left - 340)), defaultWidth: 354)
                                             Inspector(model: model, repo: repo).frame(width: right, height: content.size.height)
                                                 .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -130,6 +131,10 @@ struct WorkspaceView: View {
         case .changes: DiffWorkspace(model: model, mode: $previewMode, scrollCache: diffScrollCache)
         case .activity: ActivityView(model: model)
         case .files: BranchFilesView(model: model, repo: repo).id(repo.path)
+        case .reviews:
+            HostedReviewWorkspace(model: model.reviewSession(for: repo.path), repository: repo, inspectorVisible: $model.inspectorVisible) { remote in
+                model.run(.fetchRemote(remote), in: repo.path)
+            }.id(repo.path)
         }
     }
 

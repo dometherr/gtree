@@ -201,6 +201,12 @@ public actor GitService {
         case .merge(let name): try validateBranch(directory, name); args = ["merge", "--no-edit", "--", name]
         case .deleteBranch(let plan): return try deleteBranch(directory, plan: plan)
         case .fetch: args = ["fetch", "--all"]
+        case .fetchRemote(let remote):
+            let remotes = try git(directory, ["remote"]).split(separator: "\n").map(String.init)
+            guard !remote.hasPrefix("-"), remotes.contains(remote) else { throw GitFailure(message: "The selected remote no longer exists.") }
+            do { _ = try git(directory, ["fetch", "--", remote]) }
+            catch { throw GitFailure(message: "The remote fetch could not be confirmed. Check your Git connection and retry.") }
+            return GitResult(command: "Fetch remote \(remote)", output: "Remote references fetched.")
         case .pull: args = ["pull", "--ff-only"]
         case .push: args = ["push"]
         case .stash(let message): args = ["stash", "push", "-u", "-m", message]

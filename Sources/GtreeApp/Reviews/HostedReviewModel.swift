@@ -1,0 +1,310 @@
+import Foundation
+import GtreeCore
+import SwiftUI
+
+@MainActor
+final class HostedReviewModel: ObservableObject {
+    @Published private(set) var remotes: [HostedRepository] = []
+    @Published private(set) var accounts: [HostingAccount] = []
+    @Published private(set) var remote: HostedRepository?
+    @Published private(set) var account: HostingAccount?
+    @Published private(set) var sample = false
+    @Published private(set) var requests: [HostedReviewRequest] = []
+    @Published private(set) var request: HostedReviewRequest?
+    @Published private(set) var files: [HostedReviewFile] = []
+    @Published private(set) var discussions: [HostedDiscussion] = []
+    @Published private(set) var capabilities: HostedReviewCapabilities?
+    @Published private(set) var state = HostedRequestState.open
+    @Published private(set) var loading = false
+    @Published private(set) var writing = false
+    @Published private(set) var hasMore = false
+    @Published var selectedFile: HostedReviewFile?
+    @Published var comment = ""
+    @Published var anchor: HostedLineAnchor?
+    @Published var replyingTo: HostedDiscussion?
+    @Published var notice: String?
+    @Published var failed = false
+    @Published var draftTitle = ""
+    @Published var draftDescription = ""
+    @Published private(set) var draftRevision: HostedRevision?
+    @Published private(set) var draftSource = ""
+    @Published private(set) var draftTarget = ""
+
+    let directory: URL
+    private let git: GitService
+    private let service: HostingAccountService
+    private var provider: (any HostedReviewProvider)?
+    private var readTask: Task<Void, Never>?
+    private var generation = UUID()
+    private var page = 1
+    private var initialized = false
+
+    init(directory: URL, git: GitService, service: HostingAccountService) {
+        self.directory = directory
+        self.git = git
+        self.service = service
+    }
+
+    var connected: Bool { provider != nil }
+    var providerTitle: String { remote?.provider.title ?? "Hosting" }
+    var requestName: String { remote?.provider.requestName ?? "Review request" }
+
+    func start() {
+        if !initialized { refreshConnections() }
+        else if connected && (requests.isEmpty || request == nil) { refresh() }
+    }
+
+    func refreshConnections() {
+        guard !writing else { return }
+        if sample { refresh(); return }
+        performRead { token in
+            let remotes = try await self.git.hostedRepositories(self.directory)
+            let accounts = try await self.service.accounts()
+            guard self.isCurrent(token) else { return }
+            self.initialized = true
+            self.remotes = remotes
+            self.accounts = accounts
+            let selectedRemote = self.remote.flatMap { remotes.contains($0) ? $0 : nil } ?? remotes.first
+            let available = accounts.filter { $0.provider == selectedRemote?.provider }
+            let selectedAccount = self.account.flatMap { available.contains($0) ? $0 : nil } ?? available.first
+            if self.remote != selectedRemote || self.account != selectedAccount { self.clearContext(cancelPendingRead: false) }
+            self.remote = selectedRemote
+            self.account = selectedAccount
+            try self.configureProvider()
+            if self.provider != nil { try await self.loadList(token: token, preserveSelection: true) }
+        }
+    }
+
+    func chooseRemote(_ value: HostedRepository) {
+        guard !writing, !sample, remotes.contains(value), remote != value else { return }
+        clearContext()
+        remote = value
+        account = accounts.first { $0.provider == value.provider }
+        connectSelection()
+    }
+
+    func chooseAccount(_ value: HostingAccount) {
+        guard !writing, !sample, accounts.contains(value), account != value, remote?.provider == value.provider else { return }
+        clearContext()
+        account = value
+        connectSelection()
+    }
+
+    func startSample() {
+        guard !writing else { return }
+        clearContext()
+        let demo = SampleReviewProvider()
+        provider = demo
+        remote = demo.repository
+        account = demo.account
+        sample = true
+        initialized = true
+        state = .open
+        refresh()
+    }
+
+    func exitSample() {
+        guard !writing else { return }
+        sample = false
+        clearContext()
+        remote = nil
+        account = nil
+        refreshConnections()
+    }
+
+    func chooseState(_ value: HostedRequestState) {
+        guard !writing, state != value else { return }
+        state = value
+        clearSelection()
+        refresh()
+    }
+
+    func refresh() {
+        guard !writing, provider != nil else { return }
+        performRead { token in try await self.loadList(token: token, preserveSelection: true) }
+    }
+
+    func more() {
+        guard !writing, !loading, let provider, hasMore else { return }
+        performRead { token in
+            let next = try await provider.list(state: self.state, page: self.page + 1)
+            guard self.isCurrent(token) else { return }
+            self.page += 1
+            self.requests += next.requests.filter { candidate in !self.requests.contains { $0.id == candidate.id } }
+            self.hasMore = next.hasMore
+        }
+    }
+
+    func select(_ item: HostedReviewRequest) {
+        guard !writing else { return }
+        clearSelection()
+        performRead { token in try await self.loadDetails(item.id, token: token) }
+    }
+
+    func prepareDraft(source: String, target: String) {
+        guard !writing, let provider else { return }
+        draftRevision = nil
+        draftSource = source
+        draftTarget = target
+        performRead { token in
+            let revision = try await provider.branchRevision(source: source, target: target)
+            guard self.isCurrent(token) else { return }
+            self.draftRevision = revision
+        }
+    }
+
+    func invalidateDraft() { draftRevision = nil; if loading { cancelRead() } }
+
+    func createDraft() {
+        guard let provider, let revision = draftRevision else { return }
+        let draft = HostedRequestDraft(source: draftSource, target: draftTarget, title: draftTitle, description: draftDescription, expectedRevision: revision)
+        performWrite {
+            let created = try await provider.create(draft)
+            self.draftTitle = ""; self.draftDescription = ""; self.draftRevision = nil
+            self.state = .open
+            self.report("\(self.requestName) created.")
+            await self.reloadAfterWrite(created.id)
+        }
+    }
+
+    func publishComment() {
+        guard let provider, let request, !comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let body = comment, line = anchor, thread = replyingTo
+        performWrite {
+            if let thread { try await provider.reply(request, discussion: thread, body: body) }
+            else { try await provider.comment(request, body: body, anchor: line) }
+            self.comment = ""; self.anchor = nil; self.replyingTo = nil
+            self.report("Comment published.")
+            await self.reloadAfterWrite(request.id)
+        }
+    }
+
+    func resolve(_ thread: HostedDiscussion, resolved: Bool) {
+        guard let provider, let request else { return }
+        performWrite {
+            try await provider.resolve(request, discussion: thread, resolved: resolved)
+            self.report(resolved ? "Discussion resolved." : "Discussion reopened.")
+            await self.reloadAfterWrite(request.id)
+        }
+    }
+
+    func submitReview(_ decision: HostedReviewDecision, body: String) {
+        guard let provider, let request else { return }
+        performWrite {
+            try await provider.review(request, decision: decision, body: body)
+            self.report("Review submitted.")
+            await self.reloadAfterWrite(request.id)
+        }
+    }
+
+    func merge(_ method: HostedMergeMethod, refreshLocal: @escaping (String) -> Void) {
+        guard let provider, let request else { return }
+        performWrite {
+            try await provider.merge(request, method: method)
+            self.state = .merged
+            self.report("\(self.requestName) merged.")
+            if !self.sample { refreshLocal(provider.repository.remote) }
+            await self.reloadAfterWrite(request.id)
+        }
+    }
+
+    func cancelRead() {
+        guard !writing else { return }
+        readTask?.cancel()
+        generation = UUID()
+        loading = false
+    }
+
+    private func connectSelection() {
+        do { try configureProvider(); refresh() } catch { report(error.localizedDescription, failed: true) }
+    }
+
+    private func configureProvider() throws {
+        guard let remote, let account else { provider = nil; return }
+        switch remote.provider {
+        case .github: provider = try GitHubReviewProvider(repository: remote, account: account, service: service)
+        case .gitlab: provider = try GitLabReviewProvider(repository: remote, account: account, service: service)
+        }
+    }
+
+    private func performRead(_ operation: @escaping (UUID) async throws -> Void) {
+        readTask?.cancel()
+        let token = UUID()
+        generation = token
+        loading = true
+        notice = nil
+        readTask = Task {
+            defer { if generation == token { loading = false; readTask = nil } }
+            do { try await operation(token) }
+            catch { if isCurrent(token) { report(error.localizedDescription, failed: true) } }
+        }
+    }
+
+    private func performWrite(_ operation: @escaping () async throws -> Void) {
+        guard !writing, !loading else { return }
+        writing = true
+        notice = nil
+        Task {
+            defer { writing = false }
+            do { try await operation() }
+            catch { report(error.localizedDescription, failed: true) }
+        }
+    }
+
+    private func loadList(token: UUID, preserveSelection: Bool) async throws {
+        guard let provider else { return }
+        let oldID = preserveSelection ? request?.id : nil
+        async let first = provider.list(state: state, page: 1)
+        async let options = provider.capabilities()
+        let (result, available) = try await (first, options)
+        guard isCurrent(token) else { return }
+        requests = result.requests; hasMore = result.hasMore; page = 1; capabilities = available
+        if let id = oldID, requests.contains(where: { $0.id == id }) { try await loadDetails(id, token: token) }
+        else if let first = requests.first { try await loadDetails(first.id, token: token) }
+        else { clearSelection() }
+    }
+
+    private func loadDetails(_ id: Int, token: UUID) async throws {
+        guard let provider else { return }
+        let selectedPath = selectedFile?.path
+        let detail = try await provider.detail(id)
+        guard isCurrent(token) else { return }
+        if request?.id != detail.id || request?.revision != detail.revision {
+            anchor = nil; replyingTo = nil; files = []; discussions = []; selectedFile = nil
+        }
+        request = detail
+        guard detail.revision != nil else { files = []; discussions = []; selectedFile = nil; return }
+        async let files = provider.files(detail)
+        async let discussions = provider.discussions(detail)
+        let (loadedFiles, loadedDiscussions) = try await (files, discussions)
+        guard isCurrent(token) else { return }
+        self.files = loadedFiles
+        self.discussions = loadedDiscussions
+        selectedFile = loadedFiles.first(where: { $0.path == selectedPath }) ?? loadedFiles.first
+    }
+
+    private func reloadAfterWrite(_ id: Int) async {
+        let token = UUID()
+        generation = token
+        do {
+            try await loadList(token: token, preserveSelection: false)
+            if request?.id != id { try await loadDetails(id, token: token) }
+        } catch {
+            report("\(notice ?? "Action completed.") Refresh failed. \(error.localizedDescription)", failed: true)
+        }
+    }
+
+    private func clearContext(cancelPendingRead: Bool = true) {
+        if cancelPendingRead { cancelRead() }
+        provider = nil; requests = []; capabilities = nil; hasMore = false; page = 1
+        draftTitle = ""; draftDescription = ""; draftRevision = nil
+        clearSelection()
+    }
+
+    private func clearSelection() {
+        request = nil; files = []; discussions = []; selectedFile = nil; comment = ""; anchor = nil; replyingTo = nil
+    }
+
+    private func isCurrent(_ token: UUID) -> Bool { generation == token && !Task.isCancelled }
+    private func report(_ message: String, failed: Bool = false) { notice = message; self.failed = failed }
+}
