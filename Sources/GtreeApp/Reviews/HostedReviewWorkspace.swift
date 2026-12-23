@@ -21,6 +21,7 @@ struct HostedReviewWorkspace: View {
     @State private var inlineThreadIDs: Set<InlineReviewItem.ID> = []
     @State private var selectedLineReview: UUID?
     @State private var lines: [DiffLine] = []
+    @State private var parsedFile: HostedReviewFile?
     @State private var lineItems: [InlineReviewItem] = []
     @State private var cachedLineMarkers: LineMarkers = ([:], [:])
     @State private var oldMarkerStyles: [Int: ReviewLineMarker] = [:]
@@ -78,7 +79,7 @@ struct HostedReviewWorkspace: View {
                                     if !wide && compactDiscussion && inspectorVisible { reviewInspector }
                                     else { filePanel(inlineFileChooser: !showNavigation || !filesExpanded) }
                                 } else if model.loading {
-                                    empty("Loading review", "Fetching the request and its discussions…", "clock")
+                                    ReviewLoadingSkeleton(kind: .preview).padding(14)
                                 } else if model.failed && !model.sample && model.remote?.provider == .github {
                                     VStack(spacing: 8) {
                                         empty("GitHub reviews unavailable", "Check whether Gtree Desktop has access to this repository, then refresh.", "lock.shield")
@@ -143,11 +144,18 @@ struct HostedReviewWorkspace: View {
         .onReceive(model.$discussions) { discussions in
             updateLineItems(discussions: discussions)
         }
-        .onChange(of: model.selectedFile, initial: true) { _, file in
-            lines = file?.lines ?? []; selectedLines = []; reveal = nil
+        .task(id: model.selectedFile) {
+            let file = model.selectedFile
+            lines = []; parsedFile = nil; selectedLines = []; reveal = nil
             selectedSide = nil; inlineThreadIDs = []; selectedLineReview = nil; focusedDiscussionID = nil
+            guard let file else { updateLineItems(forceMarkers: true); return }
+            let parser = Task.detached(priority: .userInitiated) { file.lines }
+            let parsed = await withTaskCancellationHandler { await parser.value } onCancel: { parser.cancel() }
+            guard !Task.isCancelled, model.selectedFile == file else { return }
+            lines = parsed
+            parsedFile = file
             updateLineItems(forceMarkers: true)
-            if let pending = pendingLineNavigation, file?.path == pending.anchor.path {
+            if let pending = pendingLineNavigation, file.path == pending.anchor.path {
                 openLineItem(pending.id, anchor: pending.anchor)
                 pendingLineNavigation = nil
             }
@@ -244,13 +252,17 @@ struct HostedReviewWorkspace: View {
             if filesExpanded {
                 ChangedFileFilter(query: $fileSearch, groupByFolder: $groupFilesByFolder).padding(.horizontal, 9)
                 ScrollView {
-                    let discussedPaths = Set(model.discussions.filter { !$0.outdated }.compactMap { $0.anchor?.path })
-                    ChangedFileRows(files: filteredFiles, path: \.path,
+                    if model.loading && !model.filesReady {
+                        ReviewLoadingSkeleton(kind: .files).padding(.horizontal, 9)
+                    } else {
+                        let discussedPaths = Set(model.discussions.filter { !$0.outdated }.compactMap { $0.anchor?.path })
+                        ChangedFileRows(files: filteredFiles, path: \.path,
                                     status: { ChangedFileNavigation.hostedStatus($0.status) },
                                     selectedID: model.selectedFile?.id, groupByFolder: groupFilesByFolder,
                                     query: fileSearch, collapsedFolders: $collapsedFileFolders,
                                     hasDiscussion: { discussedPaths.contains($0.path) }) { model.selectedFile = $0 }
-                        .padding(.horizontal, 9)
+                            .padding(.horizontal, 9)
+                    }
                 }.compactScrollbars()
             }
             Spacer(minLength: 0)
@@ -287,7 +299,10 @@ struct HostedReviewWorkspace: View {
                     }.buttonStyle(InteractiveStyle()).disabled(model.writing)
                 }
                 if model.hasMore { Button("Load more", action: model.more).buttonStyle(SoftButton(compact: true)).disabled(model.loading) }
-                if model.requests.isEmpty { Text(model.loading ? "Loading…" : "No \(model.state.rawValue) requests").font(.system(size: 11)).foregroundStyle(Theme.muted).padding(10) }
+                if model.requests.isEmpty {
+                    if model.loading && !model.catalogReady { ReviewLoadingSkeleton(kind: .requests) }
+                    else { Text("No \(model.state.rawValue) requests").font(.system(size: 11)).foregroundStyle(Theme.muted).padding(10) }
+                }
             }.padding(.horizontal, 7)
         }.compactScrollbars()
     }
@@ -314,16 +329,9 @@ struct HostedReviewWorkspace: View {
         }
         return VStack(alignment: .leading, spacing: 8) {
             if request.state == .open {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top) {
-                        title.frame(minWidth: 150, alignment: .leading)
-                        Spacer(minLength: 4)
-                        requestActions(request).fixedSize(horizontal: true, vertical: false)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        title
-                        requestActions(request)
-                    }
+                ReviewRequestHeaderLayout {
+                    title
+                    requestActions(request)
                 }
             } else { title }
             if !request.description.isEmpty { Text(request.description).font(.system(size: 12)).foregroundStyle(Theme.secondary).lineLimit(3).textSelection(.enabled) }
@@ -344,12 +352,8 @@ struct HostedReviewWorkspace: View {
         let merge = ReviewChooser(label: "Merge", symbol: "arrow.triangle.merge", options: HostedMergeMethod.allCases.filter { model.capabilities?.mergeMethods.contains($0) == true }, selection: nil, action: { pendingMerge = $0 }, compact: false) { method in
             Text(method == .merge ? "Merge commit" : method == .squash ? "Squash and merge" : "Rebase and merge").font(.system(size: 12)).foregroundStyle(Theme.text)
         }.disabled(!model.reviewReady || model.loading || model.writing || !request.mergeable || request.draft || request.revision == nil)
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 6) { ai; approve; review; merge }.fixedSize(horizontal: true, vertical: false)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) { ai; approve }
-                HStack(spacing: 6) { review; merge }
-            }
+        return ReviewActionLayout {
+            ai; approve; review; merge
         }
     }
 
@@ -388,7 +392,7 @@ struct HostedReviewWorkspace: View {
                     if let patch = model.selectedFile?.patch { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(patch, forType: .string) }
                 }.frame(width: 25).disabled(model.selectedFile?.patch == nil)
             }.padding(9).background(Theme.canvas.opacity(0.5))
-            if let file = model.selectedFile, !lines.isEmpty, file.patch != nil {
+            if let file = model.selectedFile, parsedFile == file, !lines.isEmpty, file.patch != nil {
                 let items = lineItems
                 HStack {
                     Text(selectedLines.isEmpty ? "Select line numbers to review" : "\(selectedLines.count) selected").font(.system(size: 11)).foregroundStyle(Theme.secondary)
@@ -435,7 +439,9 @@ struct HostedReviewWorkspace: View {
                                      reviewThreads: oldThreads.merging(newThreads, uniquingKeysWith: +),
                                      onReviewMarker: { id in showLineDiscussion(id, side: nil, markers: markers, items: items) }, selection: $selectedLines)
                 }
-            } else if model.loading && model.selectedFile == nil { empty("Loading changed files", "Fetching the reviewed diff…", "clock") }
+            } else if (model.loading && !model.filesReady) || (model.selectedFile?.patch != nil && parsedFile != model.selectedFile) {
+                ReviewLoadingSkeleton(kind: .preview).padding(9)
+            }
             else { empty("Diff preview unavailable", "Select a changed file with an available text patch.", "doc.text.magnifyingglass") }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(7)
     }
@@ -540,7 +546,10 @@ struct HostedReviewWorkspace: View {
                                                  resolve: { model.resolve(thread, resolved: $0) })
                                 .id(thread.id)
                         }
-                        if visibleDiscussions.isEmpty { Text(model.loading ? "Loading discussions…" : "No discussions yet").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(8) }
+                        if visibleDiscussions.isEmpty {
+                            if model.loading && !model.discussionsReady { ReviewLoadingSkeleton(kind: .discussions) }
+                            else { Text("No discussions yet").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(8) }
+                        }
                     }
                 }.compactScrollbars()
                     .onChange(of: focusedDiscussionID, initial: true) { _, id in

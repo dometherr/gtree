@@ -13,6 +13,8 @@ final class HostedReviewModel: ObservableObject {
     @Published private(set) var request: HostedReviewRequest?
     @Published private(set) var files: [HostedReviewFile] = []
     @Published private(set) var discussions: [HostedDiscussion] = []
+    @Published private(set) var filesReady = false
+    @Published private(set) var discussionsReady = false
     @Published private(set) var capabilities: HostedReviewCapabilities?
     @Published private(set) var state = HostedRequestState.open
     @Published private(set) var loading = false
@@ -88,7 +90,8 @@ final class HostedReviewModel: ObservableObject {
     var connected: Bool { provider != nil }
     var providerTitle: String { remote?.provider.title ?? "Hosting" }
     var requestName: String { remote?.provider.requestName ?? "Review request" }
-    var reviewReady: Bool { request?.revision != nil && activeSnapshot?.request.id == request?.id && activeSnapshot?.request.revision == request?.revision && activeSnapshot?.request.state == request?.state }
+    var catalogReady: Bool { cachedLists[state] != nil }
+    var reviewReady: Bool { filesReady && discussionsReady && request?.revision != nil && activeSnapshot?.request.id == request?.id && activeSnapshot?.request.revision == request?.revision && activeSnapshot?.request.state == request?.state }
     var canRunAIReview: Bool { reviewReady && request?.state == .open && request?.revision != nil && !loading && !writing }
     var canApprove: Bool {
         guard reviewReady, let request, let account, request.state == .open, request.revision != nil, !loading, !writing else { return false }
@@ -542,7 +545,7 @@ final class HostedReviewModel: ObservableObject {
         let loadedFiles: [HostedReviewFile]
         let loadedDiscussions: [HostedDiscussion]
         let anchorIndex: HostedReviewAnchorIndex
-        async let remoteDiscussions = provider.discussions(afterDetail: detail)
+        async let remoteDiscussions = loadDiscussions(provider, detail: detail, token: token)
         if let previous, previous.request.revision == detail.revision, previous.matches(detail),
            previous.request.changedFileCount == detail.changedFileCount {
             loadedFiles = previous.files
@@ -566,10 +569,19 @@ final class HostedReviewModel: ObservableObject {
                              fetchedAt: .now, byteCount: byteCount, selectedPath: currentPath))
     }
 
+    private func loadDiscussions(_ provider: any HostedReviewProvider, detail: HostedReviewRequest, token: UUID) async throws -> [HostedDiscussion] {
+        let loaded = try await provider.discussions(afterDetail: detail)
+        guard isCurrent(token) else { throw CancellationError() }
+        if discussions != loaded { discussions = loaded }
+        if !discussionsReady { discussionsReady = true }
+        return loaded
+    }
+
     private func showFiles(_ loaded: [HostedReviewFile], selectedPath: String?) {
         if files != loaded { files = loaded }
         let next = loaded.first { $0.path == (selectedFile?.path ?? selectedPath) } ?? loaded.first
         if selectedFile != next { selectedFile = next }
+        if !filesReady { filesReady = true }
     }
 
     private func apply(_ snapshot: ReviewSnapshot) {
@@ -582,6 +594,8 @@ final class HostedReviewModel: ObservableObject {
         if discussions != snapshot.discussions { discussions = snapshot.discussions }
         let selected = snapshot.files.first(where: { $0.path == snapshot.selectedPath }) ?? snapshot.files.first
         if selectedFile != selected { selectedFile = selected }
+        if !filesReady { filesReady = true }
+        if !discussionsReady { discussionsReady = true }
         if var list = cachedLists[state] { list.selectedID = snapshot.request.id; cachedLists[state] = list }
     }
 
@@ -625,6 +639,8 @@ final class HostedReviewModel: ObservableObject {
     private func clearSelection() {
         agentReview.use("")
         activeSnapshot = nil
+        if filesReady { filesReady = false }
+        if discussionsReady { discussionsReady = false }
         request = nil; files = []; discussions = []; selectedFile = nil; comment = ""; anchor = nil; replyingTo = nil
     }
 
