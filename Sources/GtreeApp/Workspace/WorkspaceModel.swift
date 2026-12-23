@@ -65,6 +65,7 @@ struct SelectedFile: Equatable {
 @MainActor
 final class WorkspaceModel: ObservableObject {
     let git = GitService()
+    let hosting = HostingAccountService()
     @Published var repo: Repository?
     @Published private(set) var repositoryTabs: [RepositoryTab] = []
     @Published private(set) var recentRepositories = RecentRepositoryHistory(data: UserDefaults.standard.data(forKey: "recentRepositoriesV1"))

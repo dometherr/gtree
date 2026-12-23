@@ -234,6 +234,7 @@ struct WorkspaceView: View {
                 Button("Open repositories…", action: model.chooseRepository)
                 Button("Open sample", action: model.openDemo)
                 Button("Refresh", action: model.refresh)
+                SettingsLink { Text("Hosting accounts…") }
                 Divider()
                 Menu("Panel widths") {
                     Button("Compact") { sidebarWidth = 190; inspectorWidth = 275 }
