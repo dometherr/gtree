@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show review discussions directly beneath their code lines in unified and split views, enlarge the discussion inspector, tighten review selectors, and provide consistent pointing-hand feedback on interactive controls.
+
 - Apply a thinner, darker native scrollbar thumb throughout workspace lists and previews, including pinned split-diff horizontal scrollbars, and match the Markdown scrollbar styling.
 
 - Guide GitHub sign-in through verified account and repository-access stages, opening repository selection automatically when needed and rechecking access when Gtree regains focus.

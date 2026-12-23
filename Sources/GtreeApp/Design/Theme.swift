@@ -182,11 +182,8 @@ private struct HoverTarget<Content: View>: View {
                     radius: 7, y: 2)
             .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.72), value: hovering)
             .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.70), value: pressed)
-            .onHover { inside in
-                hovering = inside
-                if enabled { (inside ? NSCursor.pointingHand : NSCursor.arrow).set() }
-            }
-            .onDisappear { if hovering { NSCursor.arrow.set() } }
+            .onHover { hovering = $0 }
+            .pointerTarget()
     }
 
     private var controlScale: CGFloat {
@@ -200,10 +197,20 @@ struct PointerTarget: ViewModifier {
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
     func body(content: Content) -> some View {
-        content.onHover { inside in
-            hovering = inside
-            if enabled { (inside ? NSCursor.pointingHand : NSCursor.arrow).set() }
-        }.onDisappear { if hovering { NSCursor.arrow.set() } }
+        content.onContinuousHover { phase in
+            switch phase {
+            case .active:
+                hovering = true
+                (enabled ? NSCursor.pointingHand : NSCursor.arrow).set()
+            case .ended:
+                if hovering { NSCursor.arrow.set() }
+                hovering = false
+            }
+        }
+        .onChange(of: enabled) { _, isEnabled in
+            if hovering { (isEnabled ? NSCursor.pointingHand : NSCursor.arrow).set() }
+        }
+        .onDisappear { if hovering { NSCursor.arrow.set() } }
     }
 }
 
@@ -227,11 +234,8 @@ private struct HoverLift: ViewModifier {
             }
             .shadow(color: enabled && hovered && strong ? Theme.accent.opacity(0.20) : .clear, radius: 7)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hovered)
-            .onHover { inside in
-                hovered = inside
-                if enabled { (inside ? NSCursor.pointingHand : NSCursor.arrow).set() }
-            }
-            .onDisappear { if hovered { NSCursor.arrow.set() } }
+            .onHover { hovered = $0 }
+            .pointerTarget()
     }
 }
 

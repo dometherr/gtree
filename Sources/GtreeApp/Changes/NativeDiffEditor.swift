@@ -23,6 +23,7 @@ struct NativeDiffEditor: NSViewRepresentable {
     var syntax: SourceSyntax? = nil
     var reveal: DiffRevealRequest? = nil
     var reviewMarkers: [Int: Int] = [:]
+    var reviewThreads: [Int: [HostedDiscussion]] = [:]
     var onReviewMarker: ((Int) -> Void)? = nil
     @Binding var selection: Set<Int>
     @Environment(\.translucentWorkspace) private var translucent
@@ -64,17 +65,21 @@ struct NativeDiffEditor: NSViewRepresentable {
         editor.onReviewMarker = onReviewMarker
         let markersChanged = editor.reviewMarkers != reviewMarkers || editor.hasReviewGutter != (onReviewMarker != nil)
         editor.reviewMarkers = reviewMarkers
+        let threadsChanged = coordinator.previousThreads != reviewThreads
+        coordinator.previousThreads = reviewThreads
         editor.hasReviewGutter = onReviewMarker != nil
         view.gutter.translucent = translucent
         let sourceChanged = coordinator.previousSource != source
-        if coordinator.previousLines != lines || coordinator.previousSource != source || coordinator.previousKey != scrollKey || coordinator.previousSyntax != syntax || markersChanged {
+        if coordinator.previousLines != lines || coordinator.previousSource != source || coordinator.previousKey != scrollKey || coordinator.previousSyntax != syntax || markersChanged || threadsChanged {
+            let offset = coordinator.previousKey == scrollKey
+                ? scroll.contentView.bounds.origin
+                : scrollCache.positions[scrollKey] ?? .zero
             coordinator.previousKey = scrollKey
-            let offset = scrollCache.positions[scrollKey] ?? .zero
             coordinator.previousLines = lines
             coordinator.previousSource = source
             coordinator.previousSyntax = syntax
             coordinator.isUpdating = true
-            let rendered = Self.render(lines, source: source, syntax: syntax, reviewMarkers: reviewMarkers, showReviewGutter: editor.hasReviewGutter)
+            let rendered = Self.render(lines, source: source, syntax: syntax, reviewMarkers: reviewMarkers, showReviewGutter: editor.hasReviewGutter, reviewThreads: reviewThreads)
             editor.lineRanges = rendered.ranges
             editor.gutterWidth = rendered.gutterWidth
             editor.source = source
@@ -138,6 +143,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         var previousKey: String?
         var previousSyntax: SourceSyntax?
         var previousReveal: DiffRevealRequest?
+        var previousThreads: [Int: [HostedDiscussion]] = [:]
         var isUpdating = false
         init(_ parent: NativeDiffEditor) { self.parent = parent }
 
@@ -158,7 +164,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         let range: NSRange
     }
 
-    static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?, reviewMarkers: [Int: Int] = [:], showReviewGutter: Bool = false) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat) {
+    static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?, reviewMarkers: [Int: Int] = [:], showReviewGutter: Bool = false, reviewThreads: [Int: [HostedDiscussion]] = [:]) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat) {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 5
@@ -173,6 +179,11 @@ struct NativeDiffEditor: NSViewRepresentable {
         let diffParagraph = NSMutableParagraphStyle()
         diffParagraph.setParagraphStyle(paragraph)
         diffParagraph.headIndent = CGFloat(2 * digits + 5 + markerWidth) * ("0" as NSString).size(withAttributes: [.font: font]).width
+        let discussionParagraph = NSMutableParagraphStyle()
+        discussionParagraph.headIndent = diffParagraph.headIndent
+        discussionParagraph.firstLineHeadIndent = diffParagraph.headIndent
+        discussionParagraph.lineBreakMode = .byWordWrapping
+        discussionParagraph.paragraphSpacing = 4
         var diffAttributes = base
         diffAttributes[.paragraphStyle] = diffParagraph
         func number(_ value: Int?) -> String {
@@ -229,6 +240,24 @@ struct NativeDiffEditor: NSViewRepresentable {
             sourceOffset = NSMaxRange(contentRange) + 1
             result.append(row)
             ranges.append(RenderedLine(line: line, range: NSRange(location: start, length: row.length)))
+            if !source, let threads = reviewThreads[line.id] {
+                for thread in threads {
+                    let heading: [NSAttributedString.Key: Any] = [
+                        .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                        .foregroundColor: green, .paragraphStyle: discussionParagraph
+                    ]
+                    let body: [NSAttributedString.Key: Any] = [
+                        .font: NSFont.systemFont(ofSize: 12),
+                        .foregroundColor: NSColor(Theme.text), .paragraphStyle: discussionParagraph
+                    ]
+                    result.append(NSAttributedString(string: "Discussion · " + InlineReviewDiscussion.title(for: thread) + "\n", attributes: heading))
+                    for comment in InlineReviewDiscussion.comments(for: thread) {
+                        let preview = String(comment.body.prefix(400)) + (comment.body.count > 400 ? "…" : "")
+                        result.append(NSAttributedString(string: "@\(comment.author): \(preview)\n", attributes: body))
+                    }
+                    result.append(NSAttributedString(string: "Full thread in Discussion\n", attributes: heading))
+                }
+            }
         }
         let gutterCharacters = source ? digits + 2 : 2 * digits + 5 + markerWidth
         let gutterWidth = CGFloat(gutterCharacters) * font.maximumAdvancement.width + 12
@@ -404,7 +433,14 @@ final class DiffTextView: NSTextView {
                 return overlap.length > 0 ? display.substring(with: overlap) : nil
             }.joined()
         }.joined(separator: "\n")
-        guard !copied.isEmpty else { return }
+        if copied.isEmpty {
+            // A selection confined to an inline discussion contains no source rows.
+            let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+            if !reviewMarkers.isEmpty, !selected.isEmpty, selected.allSatisfy({ rows(intersecting: $0).isEmpty }) {
+                super.copy(sender)
+            }
+            return
+        }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(copied, forType: .string)
     }

@@ -24,7 +24,8 @@ struct HostedReviewWorkspace: View {
     @State private var reveal: DiffRevealRequest?
     @State private var scrollCache = DiffScrollCache()
     @AppStorage("reviewNavigationWidth") private var navigationWidth = 228.0
-    @AppStorage("reviewDiscussionWidth") private var discussionWidth = 310.0
+    @AppStorage("reviewDiscussionWidthV2") private var discussionWidth = 370.0
+    @State private var focusedDiscussionID: String?
     @AppStorage("reviewNavigationVisible") private var navigationVisible = true
     @State private var requestsExpanded = true
     @State private var filesExpanded = true
@@ -38,7 +39,7 @@ struct HostedReviewWorkspace: View {
             let showNavigation = wide && navigationVisible
             let showInspector = wide && inspectorVisible
             let left = showNavigation ? min(max(180, navigationWidth), width * 0.29) : 0
-            let right = showInspector ? min(max(246, discussionWidth), max(246, width - left - 310)) : 0
+            let right = showInspector ? min(max(300, discussionWidth), max(300, width - left - 310)) : 0
             VStack(spacing: 9) {
                 Panel {
                     VStack(spacing: 0) {
@@ -74,7 +75,7 @@ struct HostedReviewWorkspace: View {
                             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                         if showInspector {
-                            PaneDivider(width: $discussionWidth, renderedWidth: right, direction: -1, minimum: 246, maximum: max(246, min(540, width - left - 310)), defaultWidth: 310)
+                            PaneDivider(width: $discussionWidth, renderedWidth: right, direction: -1, minimum: 300, maximum: max(300, min(540, width - left - 310)), defaultWidth: 370)
                             Panel { reviewInspector }.frame(width: right)
                         }
                     }
@@ -88,8 +89,12 @@ struct HostedReviewWorkspace: View {
         .onDisappear(perform: model.cancelRead)
         .onChange(of: model.selectedFile, initial: true) { _, file in
             lines = file?.lines ?? []; selectedLines = []; reveal = nil
-            selectedSide = nil; inlineThreadIDs = []; selectedLineReview = nil
-            if let anchor = pendingAnchor, file?.path == anchor.path { revealAnchor(anchor); pendingAnchor = nil }
+            selectedSide = nil; inlineThreadIDs = []; selectedLineReview = nil; focusedDiscussionID = nil
+            if let anchor = pendingAnchor, file?.path == anchor.path {
+                inlineThreadIDs = Set(lineDiscussions.filter { $0.anchor == anchor }.map(\.id))
+                revealAnchor(anchor)
+                pendingAnchor = nil
+            }
         }
         .sheet(isPresented: $composer) { HostedRequestComposer(model: model, agent: model.agentReview, branch: repository.branch) }
         .sheet(isPresented: $decisionSheet) { HostedDecisionComposer(model: model) }
@@ -316,8 +321,12 @@ struct HostedReviewWorkspace: View {
                     Spacer(minLength: 3)
                     if !lineDiscussions.isEmpty {
                         ReviewChooser(label: "\(lineDiscussions.count) \(lineDiscussions.count == 1 ? "discussion" : "discussions")", symbol: "bubble.left", options: lineDiscussions.map(\.id), selection: nil, action: { id in
-                            inlineThreadIDs = [id]
-                            if let anchor = lineDiscussions.first(where: { $0.id == id })?.anchor { revealAnchor(anchor) }
+                            if let thread = lineDiscussions.first(where: { $0.id == id }), let anchor = thread.anchor {
+                                split = false
+                                inlineThreadIDs = [id]
+                                focusedDiscussionID = id
+                                revealAnchor(anchor)
+                            }
                         }) { id in
                             if let thread = lineDiscussions.first(where: { $0.id == id }), let anchor = thread.anchor {
                                 VStack(alignment: .leading, spacing: 4) {
@@ -335,17 +344,20 @@ struct HostedReviewWorkspace: View {
                         if let anchor = selectionAnchor(file) { model.anchor = anchor; model.replyingTo = nil; inspectorVisible = true; compactDiscussion = true; showAI = false }
                     }.buttonStyle(SoftButton(compact: true)).disabled(selectionAnchor(file) == nil || model.request?.state != .open || model.writing)
                 }.padding(.horizontal, 10).padding(.vertical, 5)
-                if !inlineThreadIDs.isEmpty { inlineDiscussion }
                 let markers = lineMarkers
+                let oldThreads = openedThreads(markers.old)
+                let newThreads = openedThreads(markers.new)
                 if split {
                     SplitDiffView(lines: lines, wrap: wrap, selection: $selectedLines,
                                   oldReviewMarkers: markers.old.mapValues(\.count), newReviewMarkers: markers.new.mapValues(\.count),
+                                  oldReviewThreads: oldThreads, newReviewThreads: newThreads,
                                   onReviewMarker: { id, old in showLineDiscussion(id, side: old ? .old : .new, markers: markers) },
                                   onSelectSide: { selectedSide = $0 ? .old : .new })
                 } else {
                     NativeDiffEditor(lines: lines, source: false, wrap: wrap, scrollKey: "review|\(model.request?.revision?.head ?? "")|\(file.path)",
                                      scrollCache: scrollCache, reveal: reveal,
                                      reviewMarkers: markers.old.merging(markers.new, uniquingKeysWith: +).mapValues(\.count),
+                                     reviewThreads: oldThreads.merging(newThreads, uniquingKeysWith: +),
                                      onReviewMarker: { id in showLineDiscussion(id, side: nil, markers: markers) }, selection: $selectedLines)
                 }
             } else { empty("Diff preview unavailable", "Select a changed file with an available text patch.", "doc.text.magnifyingglass") }
@@ -381,68 +393,63 @@ struct HostedReviewWorkspace: View {
     private func showLineDiscussion(_ id: Int, side: HostedLineAnchor.Side?, markers: LineMarkers) {
         selectedLines = [id]
         selectedSide = side
-        inlineThreadIDs = Set((side == .new ? [] : markers.old[id] ?? []) + (side == .old ? [] : markers.new[id] ?? []))
+        let ids = Set((side == .new ? [] : markers.old[id] ?? []) + (side == .old ? [] : markers.new[id] ?? []))
+        if ids.isSubset(of: inlineThreadIDs) {
+            inlineThreadIDs.subtract(ids)
+        } else {
+            inlineThreadIDs.formUnion(ids)
+            focusedDiscussionID = ids.sorted().first
+            showAI = false
+            inspectorVisible = true
+        }
     }
 
-    private var inlineDiscussion: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Label("Line discussions", systemImage: "bubble.left.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
-                Spacer()
-                GlyphButton(symbol: "xmark", label: "Close line discussions") { inlineThreadIDs = [] }
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(lineDiscussions.filter { inlineThreadIDs.contains($0.id) }) { thread in
-                        if let anchor = thread.anchor {
-                            Text("\(anchor.side == .old ? "Before" : "After") · Line \(anchor.line)\(thread.resolved == true ? " · Resolved" : "")")
-                                .font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.secondary)
-                        }
-                        ForEach(thread.comments) { comment in
-                            Text("@\(comment.author)").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.accent)
-                            Text(comment.body).font(.system(size: 12)).foregroundStyle(Theme.text).textSelection(.enabled)
-                        }
-                        if thread.canReply && model.request?.state == .open {
-                            Button("Reply") {
-                                model.replyingTo = thread; model.anchor = nil; showAI = false; inspectorVisible = true; compactDiscussion = true
-                            }.buttonStyle(SoftButton(compact: true)).disabled(model.loading || model.writing)
-                        }
-                    }
-                }.frame(maxWidth: .infinity, alignment: .leading)
-            }.compactScrollbars().frame(height: min(135, CGFloat(lineDiscussions.filter { inlineThreadIDs.contains($0.id) }.reduce(0) { $0 + $1.comments.count }) * 65 + 20))
-        }.padding(10).background(Theme.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 9)).padding(.horizontal, 8)
+    private func openedThreads(_ markers: [Int: [String]]) -> [Int: [HostedDiscussion]] {
+        let threads = Dictionary(uniqueKeysWithValues: lineDiscussions.filter { inlineThreadIDs.contains($0.id) }.map { ($0.id, $0) })
+        return markers.compactMapValues { ids in
+            let opened = ids.compactMap { threads[$0] }
+            return opened.isEmpty ? nil : opened
+        }
     }
 
     private var discussionPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack { SectionTitle(text: "Discussion"); Spacer(); CountBadge(value: model.discussions.count) }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(model.discussions) { thread in
-                        VStack(alignment: .leading, spacing: 8) {
-                            if let anchor = thread.anchor {
-                                Button { if !thread.outdated { navigateToAnchor(anchor) } } label: {
-                                    Text("\(anchor.path):\(anchor.line)").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.accent).lineLimit(2)
-                                }.buttonStyle(.plain).disabled(thread.outdated)
-                            }
-                            if thread.outdated { Text("Outdated revision").font(.system(size: 10)).foregroundStyle(Theme.amber) }
-                            ForEach(thread.comments) { comment in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("@\(comment.author)\(comment.kind.map { " · \($0)" } ?? "")").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.secondary)
-                                    if !comment.body.isEmpty { Text(comment.body).font(.system(size: 12)).foregroundStyle(Theme.text).textSelection(.enabled) }
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(model.discussions) { thread in
+                            VStack(alignment: .leading, spacing: 8) {
+                                if let anchor = thread.anchor {
+                                    Button { if !thread.outdated { navigateToAnchor(anchor, discussionID: thread.id) } } label: {
+                                        Text("\(anchor.path):\(anchor.line)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.accent).lineLimit(2)
+                                    }.buttonStyle(InteractiveStyle()).disabled(thread.outdated)
                                 }
-                            }
-                            HStack {
-                                if thread.canReply { Button("Reply") { model.replyingTo = thread; model.anchor = nil }.buttonStyle(SoftButton(compact: true)) }
-                                if let resolved = thread.resolved {
-                                    Button(resolved ? "Reopen" : "Resolve") { model.resolve(thread, resolved: !resolved) }.buttonStyle(SoftButton(compact: true))
+                                if thread.outdated { Text("Outdated revision").font(.system(size: 10)).foregroundStyle(Theme.amber) }
+                                ForEach(thread.comments) { comment in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text("@\(comment.author)\(comment.kind.map { " · \($0)" } ?? "")").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
+                                        if !comment.body.isEmpty { Text(comment.body).font(.system(size: 13)).foregroundStyle(Theme.text).textSelection(.enabled) }
+                                    }
                                 }
-                            }.disabled(model.request?.state != .open || model.writing || model.loading)
-                        }.padding(10).frame(maxWidth: .infinity, alignment: .leading).background(Theme.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 9))
+                                HStack {
+                                    if thread.canReply { Button("Reply") { model.replyingTo = thread; model.anchor = nil }.buttonStyle(SoftButton(compact: true)) }
+                                    if let resolved = thread.resolved {
+                                        Button(resolved ? "Reopen" : "Resolve") { model.resolve(thread, resolved: !resolved) }.buttonStyle(SoftButton(compact: true))
+                                    }
+                                }.disabled(model.request?.state != .open || model.writing || model.loading)
+                            }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Theme.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(focusedDiscussionID == thread.id ? Theme.accent.opacity(0.5) : .clear, lineWidth: 1))
+                                .id(thread.id)
+                        }
+                        if model.discussions.isEmpty { Text("No discussions yet").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(8) }
                     }
-                    if model.discussions.isEmpty { Text("No discussions yet").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(8) }
-                }
-            }.compactScrollbars()
+                }.compactScrollbars()
+                    .onChange(of: focusedDiscussionID, initial: true) { _, id in
+                        if let id { reader.scrollTo(id, anchor: .center) }
+                    }
+            }
             if model.request?.state == .open {
                 if model.anchor != nil || model.replyingTo != nil {
                     HStack {
@@ -450,8 +457,8 @@ struct HostedReviewWorkspace: View {
                         Spacer(); GlyphButton(symbol: "xmark", label: "Clear comment target") { model.anchor = nil; model.replyingTo = nil }
                     }
                 }
-                TextEditor(text: $model.comment).font(.system(size: 12)).scrollContentBackground(.hidden).compactScrollbars()
-                    .frame(minHeight: 60, maxHeight: 100).padding(7).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9))
+                TextEditor(text: $model.comment).font(.system(size: 13)).scrollContentBackground(.hidden).compactScrollbars()
+                    .frame(minHeight: 85, maxHeight: 135).padding(7).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9))
                     .accessibilityLabel("Review comment")
                 HStack {
                     Text(model.sample ? "Local sample" : "@\(model.account?.username ?? "")").font(.system(size: 10)).foregroundStyle(Theme.muted)
@@ -471,11 +478,17 @@ struct HostedReviewWorkspace: View {
         return nil
     }
 
-    private func navigateToAnchor(_ anchor: HostedLineAnchor) {
+    private func navigateToAnchor(_ anchor: HostedLineAnchor, discussionID: String) {
         guard let file = model.files.first(where: { $0.path == anchor.path }) else { return }
         split = false; compactDiscussion = false
-        if model.selectedFile?.id == file.id { revealAnchor(anchor) }
-        else { pendingAnchor = anchor; model.selectedFile = file }
+        if model.selectedFile?.id == file.id {
+            inlineThreadIDs.insert(discussionID)
+            focusedDiscussionID = discussionID
+            revealAnchor(anchor)
+        } else {
+            pendingAnchor = anchor
+            model.selectedFile = file
+        }
     }
 
     private func revealAnchor(_ anchor: HostedLineAnchor) {

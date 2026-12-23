@@ -49,24 +49,34 @@ struct ReviewChooser<Option: Hashable, Row: View>: View {
         }
         .buttonStyle(SoftButton(active: presented, compact: true))
         .popover(isPresented: $presented, arrowEdge: .bottom) {
-            ScrollView {
-                VStack(spacing: 3) {
-                    ForEach(options, id: \.self) { option in
-                        Button { presented = false; action(option) } label: {
-                            HStack(spacing: 8) {
-                                row(option).frame(maxWidth: .infinity, alignment: .leading)
-                                if selection == option {
-                                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
-                                }
-                            }.padding(8).contentShape(Rectangle())
-                        }.buttonStyle(InteractiveStyle(radius: 7))
-                    }
-                    if options.isEmpty { Text("No available choices").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(10) }
-                }.padding(7)
-            }.compactScrollbars()
-                .frame(width: 248, height: min(320, max(48, CGFloat(options.count) * 39 + 14)))
-                .background(Theme.panel)
+            ViewThatFits(in: .vertical) {
+                choices.fixedSize(horizontal: false, vertical: true)
+                ScrollView { choices }.compactScrollbars()
+            }
+            .frame(width: 248)
+            .frame(maxHeight: 320)
+            .background(Theme.panel)
         }
         .tint(Theme.accent)
+    }
+
+    private var choices: some View {
+        VStack(spacing: 3) {
+            ForEach(options, id: \.self) { option in
+                Button { presented = false; action(option) } label: {
+                    HStack(spacing: 8) {
+                        row(option).frame(maxWidth: .infinity, alignment: .leading)
+                        if selection != nil {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Theme.accent)
+                                .opacity(selection == option ? 1 : 0)
+                                .frame(width: 13)
+                        }
+                    }.padding(8).contentShape(Rectangle())
+                }.buttonStyle(InteractiveStyle(radius: 7))
+            }
+            if options.isEmpty { Text("No available choices").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(10) }
+        }.padding(7)
     }
 }
