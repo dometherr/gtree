@@ -121,11 +121,16 @@ final class PrivateAgentReview: ObservableObject {
         }
     }
 
-    func run(context: AgentReviewContext, purpose: AgentReviewPurpose, question: String = "", model: AgentReviewModel? = nil, lineAnchor: HostedLineAnchor? = nil) {
-        let contextKey = key
-        let scope = [context.revision] + context.files.map { file in
-            "\(file.path)|\(SHA256.hash(data: Data(file.content.utf8)))"
+    private func contextScope(_ context: AgentReviewContext) -> [String] {
+        [context.revision] + context.files.map { file in
+            "\(file.path)|\(file.format.rawValue)|\(SHA256.hash(data: Data(file.content.utf8)))"
         }
+    }
+
+    /// Freeze the precise transfer before presenting consent, including the
+    /// history from the exact same admitted file and line scope.
+    func prepareInput(context: AgentReviewContext, purpose: AgentReviewPurpose, question: String = "", lineAnchor: HostedLineAnchor? = nil) throws -> AgentReviewInput {
+        let scope = contextScope(context)
         let anchor = purpose == .question ? lineAnchor : nil
         var history: [AgentReviewMessage] = []
         if purpose == .question {
@@ -144,9 +149,23 @@ final class PrivateAgentReview: ObservableObject {
         if purpose == .question, reviewScope == scope, !summary.isEmpty {
             history.insert(AgentReviewMessage(role: "assistant", text: String(summary.prefix(10_000))), at: 0)
         }
-        let scopedHistory = history
+        return try AgentReviewInput(purpose: purpose, context: context, question: question, conversation: history)
+    }
+
+    func run(context: AgentReviewContext, purpose: AgentReviewPurpose, question: String = "", model: AgentReviewModel? = nil, lineAnchor: HostedLineAnchor? = nil) {
+        do {
+            let input = try prepareInput(context: context, purpose: purpose, question: question, lineAnchor: lineAnchor)
+            run(input: input, model: model, lineAnchor: lineAnchor)
+        } catch { report(error.localizedDescription, failed: true) }
+    }
+
+    func run(input: AgentReviewInput, model: AgentReviewModel? = nil, lineAnchor: HostedLineAnchor? = nil) {
+        let contextKey = key
+        let scope = contextScope(input.context)
+        let purpose = input.purpose
+        let question = input.question
+        let anchor = purpose == .question ? lineAnchor : nil
         perform {
-            let input = try AgentReviewInput(purpose: purpose, context: context, question: question, conversation: scopedHistory)
             let response = try await self.agent.respond(to: input, model: model)
             try Task.checkCancellation()
             guard self.key == contextKey else { return }
@@ -183,9 +202,9 @@ final class PrivateAgentReview: ObservableObject {
         }
     }
 
-    func generateDraft(context: AgentReviewContext, completed: @escaping (AgentReviewOutput) -> Void) {
+    func generateDraft(input: AgentReviewInput, completed: @escaping (AgentReviewOutput) -> Void) {
+        guard input.purpose == .draft else { return }
         perform {
-            let input = try AgentReviewInput(purpose: .draft, context: context)
             let output = try await self.agent.respond(to: input)
             try Task.checkCancellation()
             self.markConnected(true)

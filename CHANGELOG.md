@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.7.0
+
+- Harden ChatGPT review transfers by verifying the signed Codex runtime, pinned provider endpoints and acknowledged tool-free sessions. Inspect the exact approved files and follow-up conversation before sending; filter additional credential formats and reject findings outside the admitted text.
+
 - Remove the open-request-only resize bottleneck by laying out one set of review buttons. Show animated loading placeholders for cold review data, deliver files and discussions as each becomes available, and parse the selected diff off the UI thread.
 
 - Keep the Discussion and AI Review panels ready for instant local switching, virtualize grouped changed-file rows, and defer wrapped review diff reflow until resizing settles. Show open, resolved and private AI line markers with distinct icons.
@@ -19,8 +23,6 @@
 - Prevent private AI line follow-ups from reusing findings or conversation history generated from a different approved code scope.
 
 - Limit inline discussion cards to a readable width and expand the complete thread beneath the affected diff line.
-
-## 0.7.0
 
 - Restrict automated AI review and follow-up questions to open pull and merge requests, recheck the reviewed revision before sending, and show expandable private findings and line conversations directly in the diff.
 

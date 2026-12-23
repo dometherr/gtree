@@ -392,7 +392,7 @@ final class HostedReviewModel: ObservableObject {
                     let new = line.newNumber.map(String.init) ?? "—"
                     return "old \(old) | new \(new) | \(line.clipboardText)"
                 }.joined(separator: "\n")
-                return try AgentReviewContext(revision: revision.head, files: [AgentReviewFile(path: file.path, content: text)])
+                return try AgentReviewContext(revision: revision.head, files: [AgentReviewFile(path: file.path, content: text, format: .selectedLines)])
             }
         }
         let context = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
