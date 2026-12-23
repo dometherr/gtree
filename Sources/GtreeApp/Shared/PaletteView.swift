@@ -28,6 +28,7 @@ struct PaletteView: View {
             PaletteItem(title: "Create branch", subtitle: "git switch -c", symbol: "arrow.branch", action: model.newBranch),
             PaletteItem(title: "Merge branch", subtitle: "git merge", symbol: "arrow.triangle.merge", action: model.mergeBranch),
             PaletteItem(title: "Stash changes", subtitle: "git stash push -u", symbol: "archivebox", action: model.newStash),
+            PaletteItem(title: "Compare branches", subtitle: "Inspect committed differences", symbol: "arrow.left.arrow.right", action: { model.navigate(.compare) }),
             PaletteItem(title: "Git activity", subtitle: "Review command output", symbol: "terminal", action: { model.navigate(.activity) })
         ].filter { query.isEmpty || ($0.title + " " + $0.subtitle).localizedCaseInsensitiveContains(query) }
     }

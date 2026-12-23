@@ -3,9 +3,9 @@ import GtreeCore
 import AppKit
 
 enum WorkspaceTab: String, CaseIterable {
-    case history = "History", changes = "Changes", files = "Files", reviews = "Reviews", activity = "Activity"
+    case history = "History", changes = "Changes", files = "Files", compare = "Compare", reviews = "Reviews", activity = "Activity"
     var icon: String {
-        switch self { case .history: "point.3.connected.trianglepath.dotted"; case .changes: "square.stack"; case .files: "folder"; case .reviews: "arrow.triangle.branch"; case .activity: "terminal" }
+        switch self { case .history: "point.3.connected.trianglepath.dotted"; case .changes: "square.stack"; case .files: "folder"; case .compare: "arrow.left.arrow.right"; case .reviews: "arrow.triangle.branch"; case .activity: "terminal" }
     }
 }
 
@@ -57,6 +57,12 @@ struct RepositorySession {
     let activity: [ActivityEntry]
 }
 
+struct BranchComparisonRequest: Equatable {
+    let repository: URL
+    let sourceID: String
+    let id = UUID()
+}
+
 struct SelectedFile: Equatable {
     let change: Change
     let staged: Bool
@@ -92,6 +98,7 @@ final class WorkspaceModel: ObservableObject {
     private var repositoryGeneration = UUID()
     private var drafts: [String: String] = UserDefaults.standard.dictionary(forKey: "commitDrafts") as? [String: String] ?? [:]
     @Published var tab: WorkspaceTab = .history
+    @Published private(set) var comparisonRequest: BranchComparisonRequest?
     @Published var commit: Commit?
     @Published var commitDetail: CommitDetail?
     @Published var selectedFile: SelectedFile?
@@ -394,7 +401,7 @@ final class WorkspaceModel: ObservableObject {
             switch destination {
             case .history where ref == nil && query.isEmpty: return
             case .changes where selectedFile != nil: return
-            case .files, .reviews, .activity: return
+            case .files, .reviews, .compare, .activity: return
             default: break
             }
         }
@@ -404,7 +411,13 @@ final class WorkspaceModel: ObservableObject {
             invalidatePreview()
         }
         if destination == .changes { selectWorktree(); restoreWorkingFile() }
-        if destination == .files || destination == .activity || destination == .reviews { clearChangePreview() }
+        if destination == .files || destination == .activity || destination == .reviews || destination == .compare { clearChangePreview() }
+    }
+
+    func compareBranch(_ reference: Ref) {
+        guard let repository = repo, reference.kind == "local" || reference.kind == "remote" else { return }
+        comparisonRequest = BranchComparisonRequest(repository: repository.path, sourceID: reference.id)
+        navigate(.compare)
     }
 
     func reviewSession(for path: URL) -> HostedReviewModel {

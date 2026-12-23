@@ -37,6 +37,7 @@ struct ReviewChooser<Option: Hashable, Row: View>: View {
     let selection: Option?
     let action: (Option) -> Void
     var searchText: ((Option) -> String)? = nil
+    var searchPlaceholder = "Search branches"
     var expanded = false
     @ViewBuilder let row: (Option) -> Row
     @State private var presented = false
@@ -57,7 +58,7 @@ struct ReviewChooser<Option: Hashable, Row: View>: View {
                 if searchText != nil {
                     HStack(spacing: 7) {
                         Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
-                        TextField("Search branches", text: $query).textFieldStyle(.plain)
+                        TextField(searchPlaceholder, text: $query).textFieldStyle(.plain)
                     }.padding(9).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8)).padding(7)
                 }
                 ViewThatFits(in: .vertical) {
@@ -93,7 +94,7 @@ struct ReviewChooser<Option: Hashable, Row: View>: View {
                     }.padding(8).contentShape(Rectangle())
                 }.buttonStyle(InteractiveStyle(radius: 7))
             }
-            if filteredOptions.isEmpty { Text(query.isEmpty ? "No available choices" : "No matching branches").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(10) }
+            if filteredOptions.isEmpty { Text(query.isEmpty ? "No available choices" : "No matching choices").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(10) }
         }.padding(7)
     }
 }
