@@ -7,7 +7,11 @@ struct SplitDiffView: View {
     let wrap: Bool
     @Binding var selection: Set<Int>
     @State private var anchor: Int?
+    @State private var beforeScroll = PinnedHorizontalScroll()
+    @State private var afterScroll = PinnedHorizontalScroll()
+    @State private var columnViewportWidth: CGFloat = 0
     @FocusState private var focused: Bool
+    private let gutterWidth: CGFloat = 68
 
     private struct Pair: Identifiable {
         let id: Int
@@ -107,25 +111,47 @@ struct SplitDiffView: View {
     }
 
     private func unwrappedColumns(rows: [Pair], width: CGFloat, viewport: CGFloat, height: CGFloat) -> some View {
-        let scrollbarHeight = NSScroller.preferredScrollerStyle == .legacy
-            ? NSScroller.scrollerWidth(for: .mini, scrollerStyle: .legacy) : 0
+        let scrollbarHeight = PinnedHorizontalScroll.height
+        let visibleHeight = max(0, height - scrollbarHeight)
         let rowsHeight = rows.reduce(CGFloat.zero) { $0 + ($1.metadata == nil ? 25 : 29) }
-        let columnHeight = max(rowsHeight, height - scrollbarHeight)
-        return ScrollView(.vertical) {
-            HStack(alignment: .top, spacing: 0) {
-                unwrappedColumn(rows: rows, old: true, width: width, viewportWidth: viewport / 2,
-                                height: columnHeight, scrollbarHeight: scrollbarHeight)
-                unwrappedColumn(rows: rows, old: false, width: width, viewportWidth: viewport / 2,
-                                height: columnHeight, scrollbarHeight: scrollbarHeight)
+        let columnHeight = max(rowsHeight, visibleHeight)
+        let footerWidth = columnViewportWidth > 0 ? min(viewport, columnViewportWidth) : viewport
+        return VStack(spacing: 0) {
+            ScrollView(.vertical) {
+                GeometryReader { geometry in
+                    let paneWidth = geometry.size.width / 2
+                    HStack(alignment: .top, spacing: 0) {
+                        unwrappedColumn(rows: rows, old: true, width: width, viewportWidth: paneWidth,
+                                        height: columnHeight, scroll: beforeScroll)
+                        unwrappedColumn(rows: rows, old: false, width: width, viewportWidth: paneWidth,
+                                        height: columnHeight, scroll: afterScroll)
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnViewportWidth = $0 }
+                }
+                .frame(height: columnHeight)
+                .background(CompactDiffScrollers().frame(width: 0, height: 0))
             }
-            .background(CompactDiffScrollers().frame(width: 0, height: 0))
+            .frame(height: visibleHeight)
+            HStack(spacing: 0) {
+                horizontalBar(beforeScroll, label: "Scroll before horizontally", width: footerWidth / 2)
+                horizontalBar(afterScroll, label: "Scroll after horizontally", width: footerWidth / 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: scrollbarHeight)
         }
+    }
+
+    private func horizontalBar(_ scroll: PinnedHorizontalScroll, label: String, width: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: min(gutterWidth, width))
+            PinnedHorizontalScroller(controller: scroll, label: label)
+                .frame(width: max(0, width - gutterWidth), height: PinnedHorizontalScroll.height)
+        }.frame(width: width)
     }
 
     // Both stacks use matching row heights so the gutter stays aligned while content scrolls.
     private func unwrappedColumn(rows: [Pair], old: Bool, width: CGFloat, viewportWidth: CGFloat,
-                                 height: CGFloat, scrollbarHeight: CGFloat) -> some View {
-        let gutterWidth: CGFloat = 68
+                                 height: CGFloat, scroll: PinnedHorizontalScroll) -> some View {
         let contentWidth = max(1, width - gutterWidth)
         return HStack(alignment: .top, spacing: 0) {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -139,7 +165,7 @@ struct SplitDiffView: View {
                 }
             }
             .frame(width: gutterWidth, height: height, alignment: .topLeading)
-            ScrollView(.horizontal) {
+            ScrollView(.horizontal, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(rows) { pair in
                         if let metadata = pair.metadata {
@@ -155,11 +181,11 @@ struct SplitDiffView: View {
                     }
                 }
                 .frame(width: contentWidth, height: height, alignment: .topLeading)
-                .background(CompactDiffScrollers().frame(width: 0, height: 0))
+                .background(PinnedScrollAttachment(controller: scroll).frame(width: 0, height: 0))
             }
-            .frame(width: max(1, viewportWidth - gutterWidth), height: height + scrollbarHeight, alignment: .topLeading)
+            .frame(width: max(1, viewportWidth - gutterWidth), height: height, alignment: .topLeading)
         }
-        .frame(width: viewportWidth, height: height + scrollbarHeight, alignment: .topLeading)
+        .frame(width: viewportWidth, height: height, alignment: .topLeading)
     }
 
     private func cell(_ line: DiffLine?, old: Bool, width: CGFloat, showGutter: Bool = true, showContent: Bool = true) -> some View {
