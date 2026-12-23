@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Sign in to GitHub using Gtree Desktop’s publisher registration and choose repository access through GitHub, without manually registering an application.
+
 - Choose a ChatGPT review model from the connected Codex model catalog and confirm the selected model before sending a private review or question.
 
 - Add a welcome workspace and global account and AI settings, with a shared ChatGPT connection status and provider-specific setup entry points.

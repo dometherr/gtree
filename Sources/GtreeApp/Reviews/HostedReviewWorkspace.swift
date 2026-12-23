@@ -64,6 +64,12 @@ struct HostedReviewWorkspace: View {
                                     if !wide && inspectorVisible { compactViewToggle }
                                     if !wide && compactDiscussion && inspectorVisible { reviewInspector }
                                     else { filePanel(inlineFileChooser: !showNavigation || !filesExpanded) }
+                                } else if model.failed && !model.sample && model.remote?.provider == .github {
+                                    VStack(spacing: 8) {
+                                        empty("GitHub reviews unavailable", "Check whether Gtree Desktop has access to this repository, then refresh.", "lock.shield")
+                                        Link("Manage GitHub repository access", destination: GitHubAppRegistration.installationURL)
+                                            .buttonStyle(SoftButton()).padding(.bottom, 16)
+                                    }
                                 } else { empty("No review request selected", "Choose a request or create one to get started.", "arrow.triangle.branch") }
                             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                         }

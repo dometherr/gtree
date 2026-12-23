@@ -48,7 +48,7 @@ private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthe
                 let account: HostingAccount
                 switch provider {
                 case .github:
-                    let authorization = try await service.beginGitHub(clientID: clientID)
+                    let authorization = try await service.beginGitHub()
                     try Task.checkCancellation()
                     guard generation == id else { return }
                     device = authorization
@@ -169,32 +169,40 @@ struct HostingAccountsView: View {
                     ReviewTabs(options: HostingProvider.allCases, selection: $provider) { $0.title }
                         .disabled(model.busy)
                         .onChange(of: provider) { _, _ in clientID = "" }
-                    TextField("Registered application client ID", text: $clientID).textFieldStyle(.plain).padding(10)
-                        .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border)).disabled(model.busy)
-                    Text(provider == .github ? "Use the client ID of a GitHub App with device authorization enabled. Select only the repositories and review permissions needed." : "Register a public GitLab OAuth application with the API scope and the callback below.")
-                        .font(.system(size: 12)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
-                    if provider == .gitlab {
+                    if provider == .github {
+                        Text("Sign in with your existing GitHub account to manage pull requests and reviews. Then choose the repositories you want Gtree Desktop to access.")
+                            .font(.system(size: 12)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Link(destination: GitHubAppRegistration.installationURL) {
+                                Label("Choose repositories", systemImage: "arrow.up.right")
+                            }.buttonStyle(SoftButton(compact: true)).font(.system(size: 12))
+                            Spacer()
+                            connectionButton(title: "Sign in with GitHub", available: model.storageAvailable)
+                        }
+                    } else {
+                        TextField("Registered application client ID", text: $clientID).textFieldStyle(.plain).padding(10)
+                            .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border)).disabled(model.busy)
+                        Text("Register a public GitLab OAuth application with the API scope and the callback below.")
+                            .font(.system(size: 12)).foregroundStyle(Theme.secondary).fixedSize(horizontal: false, vertical: true)
                         Text(GitLabAuthorization.callback).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.text).textSelection(.enabled)
-                    }
-                    HStack {
-                        Link("Application setup guide", destination: setupURL).font(.system(size: 12)).foregroundStyle(Theme.accent)
-                        Spacer()
-                        if model.busy {
-                            ProgressView().controlSize(.small)
-                            if model.authorizing { Button("Cancel") { model.cancel(provider: provider) }.buttonStyle(SoftButton()) }
-                        } else {
-                            Button("Connect \(provider.title)") { model.connect(provider: provider, clientID: clientID.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                                .buttonStyle(AccentButton()).disabled(clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.storageAvailable)
+                        HStack {
+                            Link("Application setup guide", destination: gitLabSetupURL).font(.system(size: 12)).foregroundStyle(Theme.accent)
+                            Spacer()
+                            connectionButton(title: "Connect GitLab", available: !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.storageAvailable)
                         }
                     }
                     if let device = model.device {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Enter this one-time code on GitHub").font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                            Text("Copy this one-time code and continue in GitHub to authorize Gtree Desktop.").font(.system(size: 12)).foregroundStyle(Theme.secondary)
                             HStack {
                                 Text(device.userCode).font(.system(size: 19, weight: .semibold, design: .monospaced)).textSelection(.enabled)
                                 Spacer()
-                                Button("Open GitHub") { openURL(device.verificationURL) }.buttonStyle(AccentButton())
+                                Button("Copy code & continue") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(device.userCode, forType: .string)
+                                    openURL(device.verificationURL)
+                                }.buttonStyle(AccentButton())
                             }
                         }.padding(12).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9))
                     }
@@ -216,7 +224,17 @@ struct HostingAccountsView: View {
         } message: { Text("Remove the saved connection from Gtree.") }
     }
 
-    private var setupURL: URL {
-        URL(string: provider == .github ? "https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app" : "https://docs.gitlab.com/integration/oauth_provider/#create-a-user-owned-application")!
+    @ViewBuilder private func connectionButton(title: String, available: Bool) -> some View {
+        if model.busy {
+            ProgressView().controlSize(.small)
+            if model.authorizing { Button("Cancel") { model.cancel(provider: provider) }.buttonStyle(SoftButton()) }
+        } else {
+            Button(title) { model.connect(provider: provider, clientID: clientID.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                .buttonStyle(AccentButton()).disabled(!available)
+        }
+    }
+
+    private var gitLabSetupURL: URL {
+        URL(string: "https://docs.gitlab.com/integration/oauth_provider/#create-a-user-owned-application")!
     }
 }

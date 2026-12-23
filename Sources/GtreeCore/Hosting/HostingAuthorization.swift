@@ -2,6 +2,12 @@ import Foundation
 import CryptoKit
 import Security
 
+/// Publisher registration identifiers are public. User authorization tokens remain in Keychain.
+public enum GitHubAppRegistration {
+    public static let clientID = "Iv23liDsInKK0bqNH8pQ"
+    public static let installationURL = URL(string: "https://github.com/apps/gtree-desktop/installations/new")!
+}
+
 public struct GitHubDeviceAuthorization: Sendable {
     public let userCode: String
     public let verificationURL: URL
@@ -67,7 +73,7 @@ public actor HostingAccountService {
     public func accounts() throws -> [HostingAccount] { try store.accounts() }
     public func verifyCredentialStorage() throws { try store.checkAvailability() }
 
-    public func beginGitHub(clientID: String) async throws -> GitHubDeviceAuthorization {
+    public func beginGitHub(clientID: String = GitHubAppRegistration.clientID) async throws -> GitHubDeviceAuthorization {
         try validateClientID(clientID)
         try store.checkAvailability()
         let generation = UUID()
