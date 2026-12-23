@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Present line discussions as rounded, softly translucent bubbles with emerald highlights, and refresh GitHub access on return from repository selection.
+
 - Reduce unnecessary Keychain access while loading eligible hosting accounts and refreshing repository permissions; allow development builds to use a consistent trusted signing identity.
 
 - Keep pane resizing responsive by coalescing relayouts, saving size preferences after dragging, and reusing split-diff layouts while panels move.

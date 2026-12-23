@@ -40,6 +40,8 @@ struct SourcePreviewTests {
         let comment = text.range(of: "Check this line.")
         #expect(comment.location > NSMaxRange(rendered.ranges[0].range))
         #expect(NSMaxRange(comment) < rendered.ranges[1].range.location)
+        #expect(rendered.discussionRanges.count == 1)
+        #expect(NSIntersectionRange(rendered.discussionRanges[0], comment) == comment)
         let editor = DiffTextView()
         editor.string = rendered.text.string
         editor.lineRanges = rendered.ranges

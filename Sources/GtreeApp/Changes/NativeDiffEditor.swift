@@ -69,6 +69,10 @@ struct NativeDiffEditor: NSViewRepresentable {
         coordinator.previousThreads = reviewThreads
         editor.hasReviewGutter = onReviewMarker != nil
         view.gutter.translucent = translucent
+        if editor.translucentDiscussions != translucent {
+            editor.translucentDiscussions = translucent
+            editor.needsDisplay = true
+        }
         let sourceChanged = coordinator.previousSource != source
         if coordinator.previousLines != lines || coordinator.previousSource != source || coordinator.previousKey != scrollKey || coordinator.previousSyntax != syntax || markersChanged || threadsChanged {
             let offset = coordinator.previousKey == scrollKey
@@ -81,6 +85,7 @@ struct NativeDiffEditor: NSViewRepresentable {
             coordinator.isUpdating = true
             let rendered = Self.render(lines, source: source, syntax: syntax, reviewMarkers: reviewMarkers, showReviewGutter: editor.hasReviewGutter, reviewThreads: reviewThreads)
             editor.lineRanges = rendered.ranges
+            editor.discussionRanges = rendered.discussionRanges
             editor.gutterWidth = rendered.gutterWidth
             editor.source = source
             view.setGutterWidth(source ? rendered.gutterWidth : 0)
@@ -164,7 +169,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         let range: NSRange
     }
 
-    static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?, reviewMarkers: [Int: Int] = [:], showReviewGutter: Bool = false, reviewThreads: [Int: [HostedDiscussion]] = [:]) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat) {
+    static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?, reviewMarkers: [Int: Int] = [:], showReviewGutter: Bool = false, reviewThreads: [Int: [HostedDiscussion]] = [:]) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat, discussionRanges: [NSRange]) {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 5
@@ -174,16 +179,23 @@ struct NativeDiffEditor: NSViewRepresentable {
         let base: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor(srgbRed: 0.88, green: 0.90, blue: 0.93, alpha: 1)]
         let result = NSMutableAttributedString(string: "")
         var ranges: [RenderedLine] = []
+        var discussionRanges: [NSRange] = []
         let digits = max(3, String(lines.reduce(0) { max($0, max($1.oldNumber ?? 0, $1.newNumber ?? 0)) }).count)
         let markerWidth = showReviewGutter ? 2 : 0
         let diffParagraph = NSMutableParagraphStyle()
         diffParagraph.setParagraphStyle(paragraph)
         diffParagraph.headIndent = CGFloat(2 * digits + 5 + markerWidth) * ("0" as NSString).size(withAttributes: [.font: font]).width
         let discussionParagraph = NSMutableParagraphStyle()
-        discussionParagraph.headIndent = diffParagraph.headIndent
-        discussionParagraph.firstLineHeadIndent = diffParagraph.headIndent
+        discussionParagraph.headIndent = diffParagraph.headIndent + 14
+        discussionParagraph.firstLineHeadIndent = discussionParagraph.headIndent
         discussionParagraph.lineBreakMode = .byWordWrapping
         discussionParagraph.paragraphSpacing = 4
+        let discussionHeading = NSMutableParagraphStyle()
+        discussionHeading.setParagraphStyle(discussionParagraph)
+        discussionHeading.paragraphSpacingBefore = 9
+        let discussionFooter = NSMutableParagraphStyle()
+        discussionFooter.setParagraphStyle(discussionParagraph)
+        discussionFooter.paragraphSpacing = 12
         var diffAttributes = base
         diffAttributes[.paragraphStyle] = diffParagraph
         func number(_ value: Int?) -> String {
@@ -242,9 +254,10 @@ struct NativeDiffEditor: NSViewRepresentable {
             ranges.append(RenderedLine(line: line, range: NSRange(location: start, length: row.length)))
             if !source, let threads = reviewThreads[line.id] {
                 for thread in threads {
+                    let discussionStart = result.length
                     let heading: [NSAttributedString.Key: Any] = [
                         .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-                        .foregroundColor: green, .paragraphStyle: discussionParagraph
+                        .foregroundColor: green, .paragraphStyle: discussionHeading
                     ]
                     let body: [NSAttributedString.Key: Any] = [
                         .font: NSFont.systemFont(ofSize: 12),
@@ -255,18 +268,25 @@ struct NativeDiffEditor: NSViewRepresentable {
                         let preview = String(comment.body.prefix(400)) + (comment.body.count > 400 ? "…" : "")
                         result.append(NSAttributedString(string: "@\(comment.author): \(preview)\n", attributes: body))
                     }
-                    result.append(NSAttributedString(string: "Full thread in Discussion\n", attributes: heading))
+                    let footer: [NSAttributedString.Key: Any] = [
+                        .font: NSFont.systemFont(ofSize: 11),
+                        .foregroundColor: muted, .paragraphStyle: discussionFooter
+                    ]
+                    result.append(NSAttributedString(string: "Full thread in Discussion\n", attributes: footer))
+                    discussionRanges.append(NSRange(location: discussionStart, length: result.length - discussionStart))
                 }
             }
         }
         let gutterCharacters = source ? digits + 2 : 2 * digits + 5 + markerWidth
         let gutterWidth = CGFloat(gutterCharacters) * font.maximumAdvancement.width + 12
-        return (result, ranges, gutterWidth)
+        return (result, ranges, gutterWidth, discussionRanges)
     }
 }
 
 final class DiffTextView: NSTextView {
     var lineRanges: [NativeDiffEditor.RenderedLine] = []
+    var discussionRanges: [NSRange] = []
+    var translucentDiscussions = true
     var gutterWidth: CGFloat = 80
     var source = false
     private var anchor: Int?
@@ -295,6 +315,7 @@ final class DiffTextView: NSTextView {
 
 
     override func draw(_ dirtyRect: NSRect) {
+        drawDiscussionBubbles(in: dirtyRect)
         super.draw(dirtyRect)
         if source { return }
         let visible = visibleRect
@@ -330,6 +351,38 @@ final class DiffTextView: NSTextView {
 
         }
     }
+    private func drawDiscussionBubbles(in dirtyRect: NSRect) {
+        guard !discussionRanges.isEmpty, let layout = layoutManager, let container = textContainer else { return }
+        let origin = textContainerOrigin
+        let visible = dirtyRect.insetBy(dx: -15, dy: -15).offsetBy(dx: -origin.x, dy: -origin.y)
+        let visibleGlyphs = layout.glyphRange(forBoundingRect: visible, in: container)
+        let visibleCharacters = layout.characterRange(forGlyphRange: visibleGlyphs, actualGlyphRange: nil)
+        for range in discussionRanges where NSIntersectionRange(range, visibleCharacters).length > 0 {
+            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var bounds = NSRect.null
+            layout.enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, _, _ in
+                bounds = bounds.union(used)
+            }
+            guard !bounds.isNull, !bounds.isEmpty else { continue }
+            var bubble = bounds.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -11, dy: -3)
+            bubble.size.width = max(125, bubble.width)
+            guard dirtyRect.intersects(bubble.insetBy(dx: -8, dy: -8)) else { continue }
+            let shape = NSBezierPath(roundedRect: bubble, xRadius: 13, yRadius: 13)
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = NSColor.black.withAlphaComponent(0.18)
+            shadow.shadowBlurRadius = 5
+            shadow.shadowOffset = NSSize(width: 0, height: -2)
+            shadow.set()
+            NSColor(Theme.canvas).withAlphaComponent(translucentDiscussions ? 0.68 : 1).setFill()
+            shape.fill()
+            NSGraphicsContext.restoreGraphicsState()
+            NSColor(Theme.accent).withAlphaComponent(0.22).setStroke()
+            shape.lineWidth = 1
+            shape.stroke()
+        }
+    }
+
     func selectedLineIDs() -> Set<Int> {
         let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
         return Set(ranges.flatMap { rows(intersecting: $0).map(\.line.id) })

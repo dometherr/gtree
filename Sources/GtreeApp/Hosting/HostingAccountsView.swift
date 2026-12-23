@@ -171,6 +171,7 @@ struct HostingAccountsView: View {
     @State private var provider = HostingProvider.github
     @State private var clientID = ""
     @State private var pendingDisconnect: HostingAccount?
+    @State private var awaitingRepositorySelection = false
     @Environment(\.openURL) private var openURL
 
     init(service: HostingAccountService) { _model = StateObject(wrappedValue: HostingAccountsModel(service: service)) }
@@ -255,10 +256,13 @@ struct HostingAccountsView: View {
         .background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent)
         .task { provider = requestedProvider; await model.reload() }
         .onChange(of: model.openRepositorySetup) { _, request in
-            if request != nil { openURL(GitHubAppRegistration.installationURL) }
+            if request != nil { openRepositorySelection() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if !model.busy { Task { await model.refreshGitHubAccess() } }
+            if awaitingRepositorySelection, !model.busy {
+                awaitingRepositorySelection = false
+                Task { await model.refreshGitHubAccess() }
+            }
         }
         .onChange(of: requestedProvider) { _, value in if !model.busy { provider = value } }
         .onDisappear { model.cancel(provider: provider) }
@@ -307,7 +311,7 @@ struct HostingAccountsView: View {
                             Text("Choose the repositories Gtree can review, then return here.").font(.system(size: 12)).foregroundStyle(Theme.secondary)
                         }
                         HStack(spacing: 8) {
-                            Link(destination: GitHubAppRegistration.installationURL) {
+                            Button(action: openRepositorySelection) {
                                 Label(count > 0 ? "Manage repositories" : "Choose repositories", systemImage: "arrow.up.right")
                             }.buttonStyle(SoftButton(compact: true))
                             Button { Task { await model.refreshGitHubAccess() } } label: { Image(systemName: "arrow.clockwise").font(.system(size: 12)) }
@@ -344,6 +348,11 @@ struct HostingAccountsView: View {
             Button(title) { model.connect(provider: provider, clientID: clientID.trimmingCharacters(in: .whitespacesAndNewlines)) }
                 .buttonStyle(AccentButton()).disabled(!available || model.checkingAccounts || model.checkingAccess)
         }
+    }
+
+    private func openRepositorySelection() {
+        awaitingRepositorySelection = true
+        openURL(GitHubAppRegistration.installationURL)
     }
 
     private var gitLabSetupURL: URL {
