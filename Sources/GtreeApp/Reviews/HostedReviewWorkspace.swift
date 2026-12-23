@@ -20,40 +20,61 @@ struct HostedReviewWorkspace: View {
     @State private var pendingAnchor: HostedLineAnchor?
     @State private var reveal: DiffRevealRequest?
     @State private var scrollCache = DiffScrollCache()
+    @AppStorage("reviewNavigationWidth") private var navigationWidth = 228.0
+    @AppStorage("reviewDiscussionWidth") private var discussionWidth = 310.0
+    @AppStorage("reviewNavigationVisible") private var navigationVisible = true
+    @State private var requestsExpanded = true
+    @State private var filesExpanded = true
+    @State private var fileSearch = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Panel {
-            GeometryReader { geometry in
-                let wide = geometry.size.width >= 1000
-                VStack(spacing: 0) {
-                    header
-                    if let notice = model.notice {
-                        Label(notice, systemImage: model.failed ? "exclamationmark.circle" : "checkmark.circle")
-                            .font(.system(size: 11)).foregroundStyle(model.failed ? Theme.red : Theme.accent)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 8)
+        GeometryReader { geometry in
+            let width = geometry.size.width
+            let wide = width >= 870
+            let showNavigation = wide && navigationVisible
+            let showInspector = wide && inspectorVisible
+            let left = showNavigation ? min(max(180, navigationWidth), width * 0.29) : 0
+            let right = showInspector ? min(max(246, discussionWidth), max(246, width - left - 310)) : 0
+            VStack(spacing: 9) {
+                Panel {
+                    VStack(spacing: 0) {
+                        header(wide: wide)
+                        if let notice = model.notice {
+                            Label(notice, systemImage: model.failed ? "exclamationmark.circle" : "checkmark.circle")
+                                .font(.system(size: 11)).foregroundStyle(model.failed ? Theme.red : Theme.accent)
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 8)
+                        }
                     }
-                    Divider().overlay(Theme.border)
-                    if model.connected {
-                        HStack(alignment: .top, spacing: 0) {
-                            if wide { requestList.frame(width: 210); Divider().overlay(Theme.border.opacity(0.65)) }
+                }
+                if model.connected {
+                    HStack(alignment: .top, spacing: 0) {
+                        if showNavigation {
+                            Panel { navigationPanel }.frame(width: left)
+                            PaneDivider(width: $navigationWidth, renderedWidth: left, direction: 1, minimum: 180, maximum: max(180, min(390, width * 0.29)), defaultWidth: 228)
+                        }
+                        Panel {
                             VStack(spacing: 0) {
-                                if !wide { compactRequests }
+                                if !showNavigation { compactRequests }
                                 if let request = model.request {
                                     requestHeader(request)
                                     if !wide && inspectorVisible { compactViewToggle }
                                     if !wide && compactDiscussion && inspectorVisible { reviewInspector }
-                                    else { filePanel }
+                                    else { filePanel(inlineFileChooser: !showNavigation || !filesExpanded) }
                                 } else { empty("No review request selected", "Choose a request or create one to get started.", "arrow.triangle.branch") }
                             }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                            if wide && inspectorVisible {
-                                Divider().overlay(Theme.border.opacity(0.65))
-                                reviewInspector.frame(width: 294)
-                            }
                         }
-                    } else { connectionEmpty }
-                }
+                        if showInspector {
+                            PaneDivider(width: $discussionWidth, renderedWidth: right, direction: -1, minimum: 246, maximum: max(246, min(540, width - left - 310)), defaultWidth: 310)
+                            Panel { reviewInspector }.frame(width: right)
+                        }
+                    }
+                } else { Panel { connectionEmpty } }
             }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: navigationVisible)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: inspectorVisible)
         }
+        .tint(Theme.accent)
         .onAppear(perform: model.start)
         .onDisappear(perform: model.cancelRead)
         .onChange(of: model.selectedFile, initial: true) { _, file in
@@ -64,7 +85,7 @@ struct HostedReviewWorkspace: View {
         .sheet(isPresented: $decisionSheet) { HostedDecisionComposer(model: model) }
         .sheet(isPresented: $localAgent) {
             AgentReviewPanel(model: model, agent: model.agentReview, localRevision: repository.headCommit)
-                .frame(width: 510, height: 620).background(Theme.panel).preferredColorScheme(.dark)
+                .frame(width: 510, height: 620).background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent)
         }
         .confirmationDialog("Merge \(model.requestName.lowercased())?", isPresented: Binding(get: { pendingMerge != nil }, set: { if !$0 { pendingMerge = nil } }), titleVisibility: .visible) {
             if let method = pendingMerge {
@@ -75,7 +96,7 @@ struct HostedReviewWorkspace: View {
         }
     }
 
-    private var header: some View {
+    private func header(wide: Bool) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "arrow.triangle.branch").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.accent)
             VStack(alignment: .leading, spacing: 4) {
@@ -83,22 +104,30 @@ struct HostedReviewWorkspace: View {
                 Text(model.sample ? "Canopy · Local simulation" : model.remote?.path ?? "GitHub and GitLab").font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
+            if model.connected {
+                if wide { GlyphButton(symbol: "sidebar.left", label: navigationVisible ? "Collapse request and file panel" : "Expand request and file panel") { navigationVisible.toggle() } }
+                GlyphButton(symbol: "sidebar.right", label: inspectorVisible ? "Collapse review inspector" : "Expand review inspector") { inspectorVisible.toggle() }
+            }
             if model.sample {
                 Button("Exit sample", action: model.exitSample).buttonStyle(SoftButton(compact: true))
             } else if !model.remotes.isEmpty {
-                Menu {
-                    ForEach(model.remotes, id: \.self) { remote in Button("\(remote.provider.title) · \(remote.remote)") { model.chooseRemote(remote) } }
-                } label: { Text(model.remote?.remote ?? "Remote").lineLimit(1) }.fixedSize().disabled(model.writing)
-                Menu {
-                    ForEach(model.accounts.filter { $0.provider == model.remote?.provider }) { account in Button("@\(account.username)") { model.chooseAccount(account) } }
-                    Divider()
-                    SettingsLink { Text("Manage accounts…") }
-                } label: { Text(model.account.map { "@\($0.username)" } ?? "Connect").lineLimit(1) }.fixedSize().disabled(model.writing)
+                ReviewChooser(label: model.remote?.remote ?? "Remote", symbol: "network", options: model.remotes, selection: model.remote, action: model.chooseRemote) { remote in
+                    Text("\(remote.provider.title) · \(remote.remote)").font(.system(size: 12)).foregroundStyle(Theme.text)
+                }.disabled(model.writing)
+                let available = model.accounts.filter { $0.provider == model.remote?.provider }
+                if available.isEmpty {
+                    SettingsLink { Label("Connect", systemImage: "person.crop.circle") }.buttonStyle(SoftButton(compact: true))
+                } else {
+                    ReviewChooser(label: model.account.map { "@\($0.username)" } ?? "Account", symbol: "person.crop.circle", options: available, selection: model.account, action: model.chooseAccount) { account in
+                        Text("@\(account.username)").font(.system(size: 12)).foregroundStyle(Theme.text)
+                    }.disabled(model.writing)
+                    SettingsLink { Image(systemName: "gearshape").font(.system(size: 12)) }.buttonStyle(SoftButton(compact: true)).help("Manage hosting accounts")
+                }
             }
             if model.loading || model.writing { ProgressView().controlSize(.small) }
             GlyphButton(symbol: "arrow.clockwise", label: "Refresh reviews", action: model.refreshConnections).disabled(model.writing)
             if model.connected {
-                Button { composer = true } label: { Label("New", systemImage: "plus") }.buttonStyle(AccentButton()).disabled(model.writing || model.loading)
+                Button { composer = true } label: { Label("New", systemImage: "plus") }.buttonStyle(SoftButton(active: true, compact: true)).disabled(model.writing || model.loading)
             }
         }.padding(13)
     }
@@ -119,41 +148,100 @@ struct HostedReviewWorkspace: View {
     }
 
     private var statePicker: some View {
-        Picker("Request state", selection: Binding<HostedRequestState>(get: { model.state }, set: { model.chooseState($0) })) {
-            ForEach(HostedRequestState.allCases, id: \.self) { Text($0.title).tag($0) }
-        }.pickerStyle(.segmented).labelsHidden().disabled(model.writing)
+        ReviewTabs(options: HostedRequestState.allCases, selection: Binding(get: { model.state }, set: { model.chooseState($0) })) { $0.title }
+            .disabled(model.writing)
+    }
+
+    private var navigationPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Requests", count: model.requests.count, expanded: $requestsExpanded)
+            if requestsExpanded {
+                statePicker.padding(.horizontal, 9)
+                requestList.frame(maxHeight: filesExpanded ? min(220, CGFloat(max(1, model.requests.count)) * 92 + (model.hasMore ? 32 : 0)) : .infinity)
+            }
+            Rectangle().fill(Theme.border.opacity(0.65)).frame(height: 1).padding(.horizontal, 10)
+            sectionHeader("Changed files", count: model.files.count, expanded: $filesExpanded)
+            if filesExpanded {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
+                    TextField("Filter files", text: $fileSearch).textFieldStyle(.plain).font(.system(size: 11))
+                }.padding(8).background(Theme.canvas.opacity(0.55), in: RoundedRectangle(cornerRadius: 8)).padding(.horizontal, 9)
+                ScrollView {
+                    LazyVStack(spacing: 3) {
+                        ForEach(filteredFiles) { file in
+                            Button { model.selectedFile = file } label: { fileRow(file, active: model.selectedFile?.id == file.id) }
+                                .buttonStyle(InteractiveStyle(radius: 8))
+                        }
+                    }.padding(.horizontal, 7)
+                }.compactScrollbars()
+            }
+            Spacer(minLength: 0)
+        }.padding(.vertical, 10).frame(maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var filteredFiles: [HostedReviewFile] {
+        let query = fileSearch.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty ? model.files : model.files.filter { $0.path.localizedCaseInsensitiveContains(query) }
+    }
+
+    private func sectionHeader(_ title: String, count: Int, expanded: Binding<Bool>) -> some View {
+        Button { expanded.wrappedValue.toggle() } label: {
+            HStack(spacing: 7) {
+                Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.muted)
+                SectionTitle(text: title)
+                Spacer()
+                CountBadge(value: count)
+            }.padding(.horizontal, 10).padding(.vertical, 4).contentShape(Rectangle())
+        }.buttonStyle(InteractiveStyle()).accessibilityLabel("\(expanded.wrappedValue ? "Collapse" : "Expand") \(title)")
     }
 
     private var requestList: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            statePicker.padding(.horizontal, 9).padding(.top, 12)
-            ScrollView {
-                LazyVStack(spacing: 3) {
-                    ForEach(model.requests) { item in
-                        Button { model.select(item) } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack { Text("#\(item.id)").font(.system(size: 10, design: .monospaced)); Spacer(); Text(item.state.title).font(.system(size: 10)) }
-                                    .foregroundStyle(item.state == .open ? Theme.accent : Theme.muted)
-                                Text(item.title).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).lineLimit(3)
-                                Text(item.author).font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
-                            }.padding(9).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(model.request?.id == item.id ? Theme.accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                        }.buttonStyle(InteractiveStyle()).disabled(model.writing)
-                    }
-                    if model.hasMore { Button("Load more", action: model.more).buttonStyle(SoftButton(compact: true)).disabled(model.loading) }
-                }.padding(.horizontal, 7)
-            }.compactScrollbars()
-        }
+        ScrollView {
+            LazyVStack(spacing: 3) {
+                ForEach(model.requests) { item in
+                    Button { model.select(item) } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack { Text("#\(item.id)").font(.system(size: 10, design: .monospaced)); Spacer(); Text(item.state.title).font(.system(size: 10)) }
+                                .foregroundStyle(item.state == .open ? Theme.accent : Theme.muted)
+                            Text(item.title).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).lineLimit(3)
+                            Text(item.author).font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
+                        }.padding(9).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(model.request?.id == item.id ? Theme.accent.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                    }.buttonStyle(InteractiveStyle()).disabled(model.writing)
+                }
+                if model.hasMore { Button("Load more", action: model.more).buttonStyle(SoftButton(compact: true)).disabled(model.loading) }
+                if model.requests.isEmpty { Text(model.loading ? "Loading…" : "No \(model.state.rawValue) requests").font(.system(size: 11)).foregroundStyle(Theme.muted).padding(10) }
+            }.padding(.horizontal, 7)
+        }.compactScrollbars()
+    }
+
+    private func fileRow(_ file: HostedReviewFile, active: Bool = false) -> some View {
+        let color = file.status == "added" ? Theme.accent : file.status == "removed" || file.status == "deleted" ? Theme.red : Theme.amber
+        let name = (file.path as NSString).lastPathComponent
+        let folder = (file.path as NSString).deletingLastPathComponent
+        return HStack(spacing: 8) {
+            Image(systemName: "doc.text").font(.system(size: 13)).foregroundStyle(active ? Theme.accent : Theme.muted)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.system(size: 12, weight: active ? .semibold : .medium)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                if !folder.isEmpty { Text(folder).font(.system(size: 10)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle) }
+            }
+            Spacer(minLength: 3)
+            if model.discussions.contains(where: { !$0.outdated && $0.anchor?.path == file.path }) { Image(systemName: "bubble.left").font(.system(size: 10)).foregroundStyle(Theme.accent) }
+            Text(String(file.status.prefix(1)).uppercased()).font(.system(size: 10, weight: .semibold, design: .monospaced)).foregroundStyle(color)
+        }.padding(8).frame(maxWidth: .infinity, alignment: .leading)
+            .background(active ? Theme.accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle()).help(file.path)
     }
 
     private var compactRequests: some View {
-        HStack(spacing: 10) {
-            statePicker.frame(maxWidth: 240)
-            Menu {
-                ForEach(model.requests) { item in Button("#\(item.id) \(item.title)") { model.select(item) } }
-                if model.hasMore { Button("Load more", action: model.more) }
-            } label: { Text(model.request.map { "#\($0.id) \($0.title)" } ?? "Choose request").lineLimit(1) }
-                .disabled(model.writing)
+        HStack(spacing: 8) {
+            statePicker.frame(maxWidth: 220)
+            ReviewChooser(label: model.request.map { "#\($0.id) \($0.title)" } ?? "Choose request", symbol: "arrow.triangle.branch", options: model.requests.map(\.id), selection: model.request?.id, action: { id in
+                if let request = model.requests.first(where: { $0.id == id }) { model.select(request) }
+            }) { id in
+                Text(model.requests.first(where: { $0.id == id }).map { "#\($0.id) \($0.title)" } ?? "").font(.system(size: 12)).foregroundStyle(Theme.text).lineLimit(2)
+            }.disabled(model.writing)
+            if model.hasMore { GlyphButton(symbol: "ellipsis", label: "Load more requests", action: model.more).disabled(model.loading) }
             Spacer(minLength: 0)
         }.padding(.horizontal, 12).padding(.vertical, 8)
     }
@@ -170,13 +258,10 @@ struct HostedReviewWorkspace: View {
                 Spacer(minLength: 4)
                 if request.state == .open {
                 Button { showAI = true; inspectorVisible = true; compactDiscussion = true } label: { Label("AI review", systemImage: "sparkles") }.buttonStyle(SoftButton(active: showAI)).disabled(request.revision == nil)
-                Button("Review") { decisionSheet = true }.buttonStyle(SoftButton()).disabled(model.loading || model.writing || request.revision == nil)
-                    Menu {
-                        ForEach(HostedMergeMethod.allCases.filter { model.capabilities?.mergeMethods.contains($0) == true }, id: \.self) { method in
-                            Button(method.rawValue.capitalized) { pendingMerge = method }
-                        }
-                    } label: { Text("Merge").foregroundStyle(request.mergeable ? Theme.accent : Theme.muted) }.fixedSize()
-                        .disabled(model.loading || model.writing || !request.mergeable || request.draft || request.revision == nil)
+                Button("Submit review") { decisionSheet = true }.buttonStyle(SoftButton(compact: true)).help("Submit an approval, change request, or review summary for the entire request").disabled(model.loading || model.writing || request.revision == nil)
+                    ReviewChooser(label: "Merge", symbol: "arrow.triangle.merge", options: HostedMergeMethod.allCases.filter { model.capabilities?.mergeMethods.contains($0) == true }, selection: nil, action: { pendingMerge = $0 }) { method in
+                        Text(method == .merge ? "Merge commit" : method == .squash ? "Squash and merge" : "Rebase and merge").font(.system(size: 12)).foregroundStyle(Theme.text)
+                    }.disabled(model.loading || model.writing || !request.mergeable || request.draft || request.revision == nil)
                 }
             }
             if !request.description.isEmpty { Text(request.description).font(.system(size: 12)).foregroundStyle(Theme.secondary).lineLimit(3).textSelection(.enabled) }
@@ -184,25 +269,29 @@ struct HostedReviewWorkspace: View {
     }
 
     private var compactViewToggle: some View {
-        Picker("Review panel", selection: $compactDiscussion) { Text("Changed files").tag(false); Text("Review inspector").tag(true) }
-            .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 12).padding(.bottom, 9)
+        ReviewTabs(options: [false, true], selection: $compactDiscussion) { $0 ? "Review inspector" : "Changed files" }
+            .padding(.horizontal, 12).padding(.bottom, 9)
     }
 
     private var reviewInspector: some View {
         VStack(spacing: 0) {
-            Picker("Review inspector", selection: $showAI) { Text("Discussion").tag(false); Text("AI Review").tag(true) }
-                .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 12).padding(.top, 11)
+            ReviewTabs(options: [false, true], selection: $showAI) { $0 ? "AI Review" : "Discussion" }
+                .padding(.horizontal, 12).padding(.top, 11)
             if showAI { AgentReviewPanel(model: model, agent: model.agentReview, localRevision: nil) }
             else { discussionPanel }
         }
     }
 
-    private var filePanel: some View {
+    private func filePanel(inlineFileChooser: Bool) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Menu {
-                    ForEach(model.files) { file in Button("\(file.status.capitalized) · \(file.path)") { model.selectedFile = file } }
-                } label: { Label(model.selectedFile?.path ?? "Choose changed file", systemImage: "doc.text").lineLimit(1) }
+                if inlineFileChooser {
+                    ReviewChooser(label: model.selectedFile?.path ?? "Choose changed file", symbol: "doc.text", options: model.files.map(\.id), selection: model.selectedFile?.id, action: { id in model.selectedFile = model.files.first { $0.id == id } }) { id in
+                        if let file = model.files.first(where: { $0.id == id }) { fileRow(file) }
+                    }
+                } else {
+                    Label(model.selectedFile?.path ?? "Choose changed file", systemImage: "doc.text").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                }
                 Text("\(model.files.count) files").font(.system(size: 10)).foregroundStyle(Theme.muted)
                 Spacer(minLength: 0)
                 Button(split ? "Split" : "Unified") { split.toggle() }.buttonStyle(SoftButton(compact: true)).help("Toggle diff layout")
@@ -343,7 +432,7 @@ private struct HostedRequestComposer: View {
                 Button("Create") { model.createDraft(); dismiss() }.buttonStyle(AccentButton())
                     .disabled(model.draftRevision == nil || model.draftSource != source || model.draftTarget != target || model.loading || model.writing || agent.running || model.draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        }.padding(24).frame(width: 530).background(Theme.panel).preferredColorScheme(.dark)
+        }.padding(24).frame(width: 530).background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent)
             .onAppear { source = model.sample ? "feature/navigation" : branch; model.invalidateDraft() }
             .onChange(of: source) { _, _ in model.invalidateDraft() }
             .onChange(of: target) { _, _ in model.invalidateDraft() }
@@ -385,11 +474,10 @@ private struct HostedDecisionComposer: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Submit review").font(.system(size: 21, weight: .semibold))
             Text("\(model.request?.title ?? "") · @\(model.account?.username ?? "")").font(.system(size: 12)).foregroundStyle(Theme.secondary)
-            Picker("Decision", selection: $decision) {
-                Text("Approve").tag(HostedReviewDecision.approve)
-                if model.capabilities?.requestChanges == true { Text("Request changes").tag(HostedReviewDecision.requestChanges) }
-                Text("Comment").tag(HostedReviewDecision.comment)
-            }.pickerStyle(.segmented)
+            Text("Review the entire request. Use the diff to leave line-specific comments.").font(.system(size: 12)).foregroundStyle(Theme.secondary)
+            ReviewTabs(options: model.capabilities?.requestChanges == true ? [.approve, .requestChanges, .comment] : [.approve, .comment], selection: $decision) { option in
+                switch option { case .approve: "Approve"; case .requestChanges: "Request changes"; case .comment: "Comment" }
+            }
             TextEditor(text: $bodyText).font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: 110)
                 .padding(8).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Review summary")
             HStack {
@@ -397,6 +485,6 @@ private struct HostedDecisionComposer: View {
                 Button("Submit review") { model.submitReview(decision, body: bodyText); dismiss() }.buttonStyle(AccentButton())
                     .disabled(decision != .approve && bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        }.padding(24).frame(width: 470).background(Theme.panel).preferredColorScheme(.dark)
+        }.padding(24).frame(width: 470).background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent)
     }
 }

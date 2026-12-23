@@ -36,9 +36,13 @@ struct AgentReviewPanel: View {
                     .foregroundStyle(Theme.secondary)
             }
             if localRevision == nil {
-                Picker("Review scope", selection: $scope) {
-                    ForEach(AgentScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.disabled(agent.running || preparing)
+                HStack(spacing: 8) {
+                    SectionTitle(text: "Scope")
+                    Spacer()
+                    ReviewChooser(label: scope.rawValue, symbol: "scope", options: AgentScope.allCases, selection: scope, action: { scope = $0 }) { option in
+                        Text(option.rawValue).font(.system(size: 12)).foregroundStyle(Theme.text)
+                    }.accessibilityLabel("Review scope").disabled(agent.running || preparing)
+                }
             }
             Button { prepare(.review) } label: { Label("Run automated review", systemImage: "sparkles").frame(maxWidth: .infinity) }
                 .buttonStyle(AccentButton()).disabled(!agent.connected || contextKey.isEmpty || agent.running || preparing || model.loading)
@@ -84,7 +88,7 @@ struct AgentReviewPanel: View {
                     .buttonStyle(AccentButton()).accessibilityLabel("Ask ChatGPT").disabled(!agent.connected || agent.running || preparing || agent.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity).tint(Theme.accent)
         .onChange(of: contextKey, initial: true) { _, key in agent.use(key); if localRevision != nil { scope = .repository } }
         .confirmationDialog("Send review context to ChatGPT?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
             if let pending {
@@ -109,7 +113,12 @@ struct AgentReviewPanel: View {
                 Text(item.finding.severity.uppercased()).font(.system(size: 9, weight: .semibold, design: .monospaced))
                     .foregroundStyle(["high", "critical"].contains(item.finding.severity) ? Theme.red : Theme.amber)
                 Spacer()
-                if valid && item.publication == .privateDraft { Toggle("Select finding", isOn: binding.selected).labelsHidden().toggleStyle(.checkbox) }
+                if valid && item.publication == .privateDraft {
+                    Button { binding.selected.wrappedValue.toggle() } label: {
+                        Image(systemName: item.selected ? "checkmark.square.fill" : "square")
+                            .font(.system(size: 15)).foregroundStyle(item.selected ? Theme.accent : Theme.muted).frame(width: 26, height: 24)
+                    }.buttonStyle(InteractiveStyle()).accessibilityLabel("Select finding").accessibilityAddTraits(item.selected ? .isSelected : [])
+                }
                 else if item.publication == .published { Label(model.sample ? "Added" : "Published", systemImage: "checkmark").font(.system(size: 10)).foregroundStyle(Theme.accent) }
                 else if item.publication == .uncertain { Text("Check discussion").font(.system(size: 9)).foregroundStyle(Theme.amber) }
             }
