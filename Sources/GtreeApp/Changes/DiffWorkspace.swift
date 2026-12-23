@@ -30,6 +30,9 @@ struct DiffWorkspace: View {
     @ObservedObject var model: WorkspaceModel
     @Binding var mode: PreviewMode
     let scrollCache: DiffScrollCache
+    let dockFrame: CGRect
+    @State private var panelFrame = CGRect.zero
+    @State private var headerHeight: CGFloat = 0
     @State private var wrap = true
     @State private var renderedMarkdown = true
     @State private var selection: Set<Int> = []
@@ -50,29 +53,37 @@ struct DiffWorkspace: View {
         return document.supportsLineActions && file.change.supportsLineActions
     }
 
+    private var headerClearance: CGFloat {
+        let header = CGRect(x: panelFrame.minX, y: panelFrame.minY, width: panelFrame.width,
+                            height: min(panelFrame.height, headerHeight))
+        return DockPlacement.headerClearance(header: header, dock: dockFrame)
+    }
+
     var body: some View {
         Panel {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(model.commitFile != nil ? "History  ›  Commit \(model.commit?.short ?? "")  ›  \(model.commitFile?.path ?? "")" : "Working changes")
-                            .font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
-                        Text(model.commitFile != nil ? "Historical commit diff" : "Review changes before committing")
-                            .font(.system(size: 11)).foregroundStyle(Theme.muted)
+                VStack(alignment: .leading, spacing: 0) {
+                    if let path {
+                        header(path)
+                        if mode != .file { selectionBar }
+                    } else {
+                        HStack(spacing: 8) {
+                            historyButton
+                            Text("Working changes").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                            Spacer(minLength: 0)
+                        }.padding(12)
                     }
-                    Spacer()
-                    Button { model.navigate(.history) } label: { Label("History", systemImage: "clock.arrow.circlepath") }
-                        .buttonStyle(SoftButton())
-                }.padding(14)
-                if let path {
-                    header(path)
-                    if mode != .file { selectionBar }
-                    preview
-                } else {
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+                if path != nil { preview }
+                else {
                     placeholder("Choose a changed file", "Select a file in the changes panel to inspect its patch.", symbol: "doc.text.magnifyingglass")
                 }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .padding(.top, headerClearance)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("workspaceDockLayout")) } action: { panelFrame = $0 }
         .onChange(of: previewKey) { _, _ in
             selection = []; sourceSelection = []
             if mode == .file && path != nil { model.loadFileContents() }
@@ -96,18 +107,38 @@ struct DiffWorkspace: View {
         }
     }
 
+    private var historyButton: some View {
+        GlyphButton(symbol: "chevron.left", label: "Back to History") { model.navigate(.history) }
+    }
+
+    private var revisionBadge: some View {
+        let historical = model.commitFile != nil
+        let revision = historical ? (model.commit?.short ?? "Commit") : (model.selectedFile?.staged == true ? "Staged" : "Unstaged")
+        return Text(revision)
+            .font(.system(size: 10, weight: .medium, design: historical ? .monospaced : .default))
+            .foregroundStyle(historical ? Theme.accent : Theme.secondary)
+            .padding(.horizontal, 7).padding(.vertical, 5)
+            .background(historical ? Theme.accent.opacity(0.08) : Theme.canvas.opacity(0.55), in: RoundedRectangle(cornerRadius: 7))
+            .fixedSize()
+            .help(historical ? "Commit \(model.commit?.id ?? revision)" : "\(revision) working changes")
+            .accessibilityLabel(historical ? "Commit \(revision)" : revision)
+    }
+
     private func header(_ path: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 9) {
+                historyButton
                 Image(systemName: "doc.text").foregroundStyle(Theme.accent)
                     .frame(width: 32, height: 32).background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 3) {
                     Text((path as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.text).lineLimit(2).truncationMode(.middle)
-                    Text((path as NSString).deletingLastPathComponent).font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                    let folder = (path as NSString).deletingLastPathComponent
+                    Text(folder.isEmpty ? "Repository root" : folder).font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
-                }.help(path)
+                }.help(path).layoutPriority(1)
                 Spacer(minLength: 4)
+                revisionBadge
                 if let item = model.selectedFile { FileStatus(status: item.staged ? item.change.index : item.change.worktree) }
                 GlyphButton(symbol: "xmark", label: "Close preview", action: model.closePreview)
             }
