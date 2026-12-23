@@ -4,7 +4,7 @@ import SwiftUI
 
 struct HostedReviewWorkspace: View {
     @ObservedObject var model: HostedReviewModel
-    @ObservedObject private var agent: PrivateAgentReview
+    private let agent: PrivateAgentReview
     let repository: Repository
     @Binding var inspectorVisible: Bool
     let refreshLocal: (String) -> Void
@@ -21,6 +21,8 @@ struct HostedReviewWorkspace: View {
     @State private var inlineThreadIDs: Set<InlineReviewItem.ID> = []
     @State private var selectedLineReview: UUID?
     @State private var lines: [DiffLine] = []
+    @State private var lineItems: [InlineReviewItem] = []
+    @State private var cachedLineMarkers: LineMarkers = ([:], [:])
     @State private var pendingLineNavigation: PendingLineNavigation?
     @State private var reveal: DiffRevealRequest?
     @State private var scrollCache = DiffScrollCache()
@@ -123,15 +125,25 @@ struct HostedReviewWorkspace: View {
         .onChange(of: model.privateReviewKey) { _, _ in
             pendingLineNavigation = nil; inlineThreadIDs = []; selectedLineReview = nil; reveal = nil
             selectedLines = []; selectedSide = nil; focusedDiscussionID = nil
+            updateLineItems(forceMarkers: true)
         }
-        .onChange(of: agent.lineConversations) { old, new in
-            if let file = model.selectedFile, let anchor = selectionAnchor(file), old[anchor] != new[anchor], new[anchor] != nil {
-                inlineThreadIDs.insert(.conversation(anchor))
+        .onReceive(agent.$findings) { findings in
+            updateLineItems(findings: findings)
+        }
+        .onReceive(agent.$lineConversations) { conversations in
+            if let file = model.selectedFile, let anchor = selectionAnchor(file), let messages = conversations[anchor] {
+                let previous = lineItems.first { $0.id == .conversation(anchor) }
+                if previous != .conversation(anchor, messages) { inlineThreadIDs.insert(.conversation(anchor)) }
             }
+            updateLineItems(conversations: conversations)
+        }
+        .onReceive(model.$discussions) { discussions in
+            updateLineItems(discussions: discussions)
         }
         .onChange(of: model.selectedFile, initial: true) { _, file in
             lines = file?.lines ?? []; selectedLines = []; reveal = nil
             selectedSide = nil; inlineThreadIDs = []; selectedLineReview = nil; focusedDiscussionID = nil
+            updateLineItems(forceMarkers: true)
             if let pending = pendingLineNavigation, file?.path == pending.anchor.path {
                 openLineItem(pending.id, anchor: pending.anchor)
                 pendingLineNavigation = nil
@@ -406,7 +418,7 @@ struct HostedReviewWorkspace: View {
                         if let anchor = selectionAnchor(file) { model.anchor = anchor; model.replyingTo = nil; inspectorVisible = true; compactDiscussion = true; showAI = false }
                     }.buttonStyle(SoftButton(compact: true)).disabled(selectionAnchor(file) == nil || model.request?.state != .open || model.writing)
                 }.padding(.horizontal, 10).padding(.vertical, 5)
-                let markers = lineMarkers(items)
+                let markers = cachedLineMarkers
                 let oldThreads = openedThreads(markers.old, items: items)
                 let newThreads = openedThreads(markers.new, items: items)
                 if split {
@@ -430,26 +442,31 @@ struct HostedReviewWorkspace: View {
         lines.contains { selectedLines.contains($0.id) && ($0.oldNumber != nil || $0.newNumber != nil) }
     }
 
-    private var lineDiscussions: [HostedDiscussion] {
-        guard let file = model.selectedFile else { return [] }
-        return model.discussions.filter { !$0.outdated && $0.anchor?.path == file.path }
-    }
-
-    private var lineItems: [InlineReviewItem] {
-        guard let file = model.selectedFile else { return [] }
-        let hosted = lineDiscussions.map(InlineReviewItem.discussion)
-        guard agent.key == model.privateReviewKey, !agent.key.isEmpty else { return hosted }
-        let findings = agent.findings.compactMap { item -> InlineReviewItem? in
-            guard item.publication == .privateDraft, item.finding.path == file.path,
-                  let anchor = item.finding.anchor(in: [file]) else { return nil }
-            return .finding(item, anchor)
+    /// Only annotation changes invalidate the native diff. Typing questions,
+    /// selecting findings for publication and model catalog updates stay in the AI inspector.
+    private func updateLineItems(findings: [PrivateFinding]? = nil,
+                                 conversations: [HostedLineAnchor: [AgentReviewMessage]]? = nil,
+                                 discussions: [HostedDiscussion]? = nil, forceMarkers: Bool = false) {
+        var items: [InlineReviewItem] = []
+        if let file = model.selectedFile {
+            items = (discussions ?? model.discussions).filter { !$0.outdated && $0.anchor?.path == file.path }
+                .map(InlineReviewItem.discussion)
+            if agent.key == model.privateReviewKey, !agent.key.isEmpty {
+                items += (findings ?? agent.findings).compactMap { item -> InlineReviewItem? in
+                    guard item.publication == .privateDraft, item.finding.path == file.path,
+                          let anchor = model.reviewAnchor(for: item.finding) else { return nil }
+                    return .finding(InlineReviewItem.Finding(item), anchor)
+                }
+                items += (conversations ?? agent.lineConversations).compactMap { anchor, messages -> InlineReviewItem? in
+                    guard anchor.path == file.path, !messages.isEmpty,
+                          lines.contains(where: { anchor.side == .old ? $0.oldNumber == anchor.line : $0.newNumber == anchor.line }) else { return nil }
+                    return .conversation(anchor, messages)
+                }.sorted { ($0.anchor?.line ?? 0) < ($1.anchor?.line ?? 0) }
+            }
         }
-        let conversations = agent.lineConversations.compactMap { anchor, messages -> InlineReviewItem? in
-            guard anchor.path == file.path, !messages.isEmpty,
-                  lines.contains(where: { anchor.side == .old ? $0.oldNumber == anchor.line : $0.newNumber == anchor.line }) else { return nil }
-            return .conversation(anchor, messages)
-        }.sorted { ($0.anchor?.line ?? 0) < ($1.anchor?.line ?? 0) }
-        return hosted + findings + conversations
+        guard forceMarkers || lineItems != items else { return }
+        if lineItems != items { lineItems = items }
+        cachedLineMarkers = lineMarkers(items)
     }
 
     private typealias LineMarkers = (old: [Int: [InlineReviewItem.ID]], new: [Int: [InlineReviewItem.ID]])
@@ -553,7 +570,7 @@ struct HostedReviewWorkspace: View {
     }
 
     private func navigateToFinding(_ finding: PrivateFinding) {
-        guard agent.key == model.privateReviewKey, let anchor = finding.finding.anchor(in: model.files) else { return }
+        guard agent.key == model.privateReviewKey, let anchor = model.reviewAnchor(for: finding.finding) else { return }
         navigateToLine(anchor, id: .finding(finding.id))
     }
 

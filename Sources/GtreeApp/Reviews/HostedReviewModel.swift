@@ -49,6 +49,7 @@ final class HostedReviewModel: ObservableObject {
         let request: HostedReviewRequest
         let files: [HostedReviewFile]
         let discussions: [HostedDiscussion]
+        let anchorIndex: HostedReviewAnchorIndex
         let fetchedAt: ContinuousClock.Instant
         let byteCount: Int
         var selectedPath: String?
@@ -313,25 +314,39 @@ final class HostedReviewModel: ObservableObject {
         }
     }
 
+    func reviewAnchor(for finding: AgentReviewFinding) -> HostedLineAnchor? {
+        activeSnapshot.flatMap { finding.anchor(in: $0.anchorIndex) }
+    }
+
     func reviewContext(scope: AgentScope, selectedLineIDs: Set<Int> = []) async throws -> AgentReviewContext {
         guard canRunAIReview, let revision = request?.revision else { throw AgentReviewFailure.noReviewableContent }
-        switch scope {
-        case .changedFiles: return try AgentReviewContext.fromHosted(revision: revision.head, files: files)
-        case .currentFile: return try AgentReviewContext.fromHosted(revision: revision.head, files: selectedFile.map { [$0] } ?? [])
-        case .selectedLines:
-            guard let file = selectedFile else { throw AgentReviewFailure.noReviewableContent }
-            let selected = file.lines.filter { selectedLineIDs.contains($0.id) && ($0.oldNumber != nil || $0.newNumber != nil) }
-            guard !selected.isEmpty else { throw AgentReviewFailure.noReviewableContent }
-            let text = selected.map { line in
-                let old = line.oldNumber.map(String.init) ?? "—"
-                let new = line.newNumber.map(String.init) ?? "—"
-                return "old \(old) | new \(new) | \(line.clipboardText)"
-            }.joined(separator: "\n")
-            return try AgentReviewContext(revision: revision.head, files: [AgentReviewFile(path: file.path, content: text)])
-        case .repository:
-            if sample { return try AgentReviewContext.fromHosted(revision: revision.head, files: files) }
+        if scope == .repository && !sample {
             return try await git.agentRepositoryContext(directory, revision: revision.head)
         }
+        let hostedFiles = files
+        let file = selectedFile
+        let task = Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            switch scope {
+            case .changedFiles, .repository:
+                return try AgentReviewContext.fromHosted(revision: revision.head, files: hostedFiles)
+            case .currentFile:
+                return try AgentReviewContext.fromHosted(revision: revision.head, files: file.map { [$0] } ?? [])
+            case .selectedLines:
+                guard let file else { throw AgentReviewFailure.noReviewableContent }
+                let selected = file.lines.filter { selectedLineIDs.contains($0.id) && ($0.oldNumber != nil || $0.newNumber != nil) }
+                guard !selected.isEmpty else { throw AgentReviewFailure.noReviewableContent }
+                let text = selected.map { line in
+                    let old = line.oldNumber.map(String.init) ?? "—"
+                    let new = line.newNumber.map(String.init) ?? "—"
+                    return "old \(old) | new \(new) | \(line.clipboardText)"
+                }.joined(separator: "\n")
+                return try AgentReviewContext(revision: revision.head, files: [AgentReviewFile(path: file.path, content: text)])
+            }
+        }
+        let context = try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+        try Task.checkCancellation()
+        return context
     }
 
     func validateAIReview(expectedKey: String) async throws {
@@ -456,28 +471,35 @@ final class HostedReviewModel: ObservableObject {
             clearSelection()
         }
         guard detail.revision != nil else {
-            apply(ReviewSnapshot(request: detail, files: [], discussions: [], fetchedAt: .now, byteCount: 0, selectedPath: nil))
+            apply(ReviewSnapshot(request: detail, files: [], discussions: [], anchorIndex: HostedReviewAnchorIndex(files: []), fetchedAt: .now, byteCount: 0, selectedPath: nil))
             return
         }
         // Diffs are immutable for the exact reviewed revision. Refresh discussion
         // and metadata independently, and skip repeating the paginated files fetch.
         let loadedFiles: [HostedReviewFile]
         let loadedDiscussions: [HostedDiscussion]
+        let anchorIndex: HostedReviewAnchorIndex
         if let previous, previous.request.revision == detail.revision, previous.matches(detail),
            previous.request.changedFileCount == detail.changedFileCount {
             loadedFiles = previous.files
+            anchorIndex = previous.anchorIndex
             loadedDiscussions = try await provider.discussions(detail)
         } else {
             async let remoteFiles = provider.files(detail)
             async let remoteDiscussions = provider.discussions(detail)
             (loadedFiles, loadedDiscussions) = try await (remoteFiles, remoteDiscussions)
+            guard isCurrent(token) else { return }
+            let task = Task.detached(priority: .userInitiated) {
+                HostedReviewAnchorIndex(files: loadedFiles)
+            }
+            anchorIndex = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         }
         guard isCurrent(token) else { return }
-        let byteCount = detail.title.utf8.count + detail.description.utf8.count +
+        let byteCount = anchorIndex.estimatedByteCount + detail.title.utf8.count + detail.description.utf8.count +
             loadedFiles.reduce(0) { $0 + $1.path.utf8.count + ($1.patch?.utf8.count ?? 0) } +
             loadedDiscussions.reduce(0) { $0 + $1.comments.reduce(0) { $0 + $1.body.utf8.count } }
         let currentPath = request?.id == id && request?.revision == detail.revision ? selectedFile?.path : selectedPath
-        apply(ReviewSnapshot(request: detail, files: loadedFiles, discussions: loadedDiscussions,
+        apply(ReviewSnapshot(request: detail, files: loadedFiles, discussions: loadedDiscussions, anchorIndex: anchorIndex,
                              fetchedAt: .now, byteCount: byteCount, selectedPath: currentPath))
     }
 

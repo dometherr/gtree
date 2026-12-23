@@ -76,10 +76,52 @@ public struct AgentReviewFinding: Codable, Equatable, Sendable {
     public let severity: String
     public let message: String
 
-    public func anchor(in files: [HostedReviewFile]) -> HostedLineAnchor? {
+    private var proposedAnchor: HostedLineAnchor? {
         guard ["old", "new"].contains(side), line > 0 else { return nil }
-        let anchor = HostedLineAnchor(path: path, side: side == "old" ? .old : .new, line: line)
+        return HostedLineAnchor(path: path, side: side == "old" ? .old : .new, line: line)
+    }
+
+    public func anchor(in files: [HostedReviewFile]) -> HostedLineAnchor? {
+        guard let anchor = proposedAnchor else { return nil }
         return files.contains(where: { $0.contains(anchor) }) ? anchor : nil
+    }
+
+    public func anchor(in index: HostedReviewAnchorIndex) -> HostedLineAnchor? {
+        guard let anchor = proposedAnchor, index.contains(anchor) else { return nil }
+        return anchor
+    }
+}
+
+/// Immutable lookup for presenting findings against one validated review snapshot.
+/// Hosted writes still verify the exact revision and patch through the provider.
+public struct HostedReviewAnchorIndex: Sendable {
+    private struct LineNumbers: Sendable {
+        var old: Set<Int> = []
+        var new: Set<Int> = []
+    }
+
+    private var paths: [String: LineNumbers] = [:]
+
+    public init(files: [HostedReviewFile]) {
+        for file in files {
+            guard let diff = file.validatedDiff() else { continue }
+            var numbers = paths[file.path] ?? LineNumbers()
+            for line in diff.lines {
+                if let old = line.oldNumber { numbers.old.insert(old) }
+                if let new = line.newNumber { numbers.new.insert(new) }
+            }
+            paths[file.path] = numbers
+        }
+    }
+
+    public func contains(_ anchor: HostedLineAnchor) -> Bool {
+        guard anchor.line > 0, let numbers = paths[anchor.path] else { return false }
+        return anchor.side == .old ? numbers.old.contains(anchor.line) : numbers.new.contains(anchor.line)
+    }
+
+    /// Include hash table storage in the review snapshot's approximate cache budget.
+    public var estimatedByteCount: Int {
+        paths.reduce(0) { $0 + $1.key.utf8.count + ($1.value.old.count + $1.value.new.count) * MemoryLayout<Int>.stride * 3 }
     }
 }
 

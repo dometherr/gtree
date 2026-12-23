@@ -50,6 +50,8 @@ struct ReviewSelectionTests {
         let selected = try #require(model.files.last)
         model.selectedFile = selected
         let initial = await provider.counts
+        let finding = AgentReviewFinding(path: selected.path, side: "new", line: 1, severity: "low", message: "Fixture")
+        #expect(model.reviewAnchor(for: finding) != nil)
         await provider.addDiscussion()
         model.refresh()
         #expect(model.selectedFile == selected)
@@ -69,6 +71,9 @@ struct ReviewSelectionTests {
         #expect(model.request?.revision?.head == String(repeating: "c", count: 40))
         #expect(await provider.counts.files == initial.files + 1)
         #expect(model.selectedFile?.patch?.contains("new revision") == true)
+        #expect(model.reviewAnchor(for: finding) == nil)
+        let updated = AgentReviewFinding(path: selected.path, side: "new", line: 2, severity: "low", message: "Fixture")
+        #expect(model.reviewAnchor(for: updated)?.line == 2)
     }
 
     @Test func canceledSlowSelectionCannotOverwriteARestoredSnapshot() async throws {
@@ -123,9 +128,11 @@ private actor DelayedReviewProvider: HostedReviewProvider {
     func files(_ request: HostedReviewRequest) async throws -> [HostedReviewFile] {
         counts.files += 1
         try await Task.sleep(for: .milliseconds(40))
-        let text = head.hasPrefix("c") ? "new revision" : "initial revision"
+        let newRevision = head.hasPrefix("c")
+        let text = newRevision ? "new revision" : "initial revision"
+        let line = newRevision ? 2 : 1
         return ["First.swift", "Second.swift"].map { path in
-            HostedReviewFile(path: path, previousPath: nil, status: "added", patch: "@@ -0,0 +1 @@\n+\(text)", additions: 1, deletions: 0)
+            HostedReviewFile(path: path, previousPath: nil, status: "added", patch: "@@ -0,0 +\(line) @@\n+\(text)", additions: 1, deletions: 0)
         }
     }
     func discussions(_ request: HostedReviewRequest) async throws -> [HostedDiscussion] {

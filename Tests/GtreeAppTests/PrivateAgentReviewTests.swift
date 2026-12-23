@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 @testable import Gtree
@@ -17,6 +18,23 @@ struct PrivateAgentReviewTests {
         let laterSession = PrivateAgentReview(agent: FixtureReviewAgent(), connection: connection)
         #expect(laterSession.connected)
         #expect(laterSession.question.isEmpty)
+    }
+
+    @Test func typingQuestionDoesNotInvalidateReviewResultsAndDraftsRestore() {
+        let review = PrivateAgentReview(agent: FixtureReviewAgent())
+        review.use("sample|request|head")
+        var reviewChanges = 0
+        var composerChanges = 0
+        let reviewObservation = review.objectWillChange.sink { reviewChanges += 1 }
+        let composerObservation = review.questionDraft.objectWillChange.sink { composerChanges += 1 }
+        for letter in "Review the boundary" { review.question.append(letter) }
+        #expect(reviewChanges == 0)
+        #expect(composerChanges == "Review the boundary".count)
+        review.use("sample|other|head")
+        #expect(review.question.isEmpty)
+        review.use("sample|request|head")
+        #expect(review.question == "Review the boundary")
+        withExtendedLifetime((reviewObservation, composerObservation)) {}
     }
 
     @Test func selectedLineContextContainsOnlySelectedText() async throws {

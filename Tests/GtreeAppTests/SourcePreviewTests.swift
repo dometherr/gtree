@@ -116,12 +116,22 @@ struct SourcePreviewTests {
         #expect(rendered.text.string.contains("Resolved"))
     }
 
+    @Test func privateInlineFindingIgnoresPublicationSelectionChanges() {
+        let finding = AgentReviewFinding(path: "Sample.swift", side: "new", line: 1, severity: "low", message: "Example")
+        var item = PrivateFinding(finding: finding, message: finding.message)
+        let before = InlineReviewItem.Finding(item)
+        item.selected = true
+        #expect(InlineReviewItem.Finding(item) == before)
+        item.message = "Edited example"
+        #expect(InlineReviewItem.Finding(item) != before)
+    }
+
     @Test func privateAIAnnotationsAreRenderedBelowCodeAndIdentifiedAsPrivate() {
         let anchor = HostedLineAnchor(path: "sample.swift", side: .new, line: 3)
         let finding = PrivateFinding(finding: AgentReviewFinding(path: anchor.path, side: "new", line: 3, severity: "high", message: "Example finding"), message: "Example finding")
         let lines = [DiffLine(id: 1, text: "before", oldNumber: 3, newNumber: 3, kind: .context),
                      DiffLine(id: 2, text: "after", oldNumber: nil, newNumber: 4, kind: .addition)]
-        let items: [InlineReviewItem] = [.finding(finding, anchor), .conversation(anchor, [AgentReviewMessage(role: "assistant", text: "Example response")])]
+        let items: [InlineReviewItem] = [.finding(InlineReviewItem.Finding(finding), anchor), .conversation(anchor, [AgentReviewMessage(role: "assistant", text: "Example response")])]
         let rendered = NativeDiffEditor.render(lines, source: false, syntax: nil, reviewThreads: [1: items])
         #expect(rendered.text.string.contains("Private AI finding"))
         #expect(rendered.text.string.contains("Private AI conversation"))

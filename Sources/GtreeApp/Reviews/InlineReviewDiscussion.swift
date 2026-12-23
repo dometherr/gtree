@@ -7,7 +7,7 @@ import SwiftUI
 enum InlineReviewItem: Identifiable, Equatable {
     enum ID: Hashable { case discussion(String), finding(UUID), conversation(HostedLineAnchor) }
     case discussion(HostedDiscussion)
-    case finding(PrivateFinding, HostedLineAnchor)
+    case finding(Finding, HostedLineAnchor)
     case conversation(HostedLineAnchor, [AgentReviewMessage])
 
     var id: ID {
@@ -42,7 +42,7 @@ enum InlineReviewItem: Identifiable, Equatable {
         case .discussion(let thread):
             return thread.comments.map { Comment(id: $0.id, author: "@\($0.author)", body: $0.body) }
         case .finding(let finding, _):
-            return [Comment(id: finding.id.uuidString, author: "ChatGPT · \(finding.finding.severity.capitalized)", body: finding.message)]
+            return [Comment(id: finding.id.uuidString, author: "ChatGPT · \(finding.severity.capitalized)", body: finding.message)]
         case .conversation(_, let messages):
             return messages.enumerated().map { index, message in
                 Comment(id: String(index), author: message.role == "user" ? "You" : "ChatGPT", body: message.text)
@@ -56,6 +56,18 @@ enum InlineReviewItem: Identifiable, Equatable {
         case .discussion(let thread): return "\(line) · \(thread.comments.count) \(thread.comments.count == 1 ? "comment" : "comments")\(thread.resolved == true ? " · Resolved" : "")"
         case .finding: return "Private AI finding · \(line)"
         case .conversation: return "Private AI conversation · \(line)"
+        }
+    }
+
+    struct Finding: Equatable {
+        let id: UUID
+        let severity: String
+        let message: String
+
+        init(_ item: PrivateFinding) {
+            id = item.id
+            severity = item.finding.severity
+            message = item.message
         }
     }
 
