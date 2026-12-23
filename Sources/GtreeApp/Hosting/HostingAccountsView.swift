@@ -3,6 +3,10 @@ import AuthenticationServices
 import GtreeCore
 import SwiftUI
 
+extension Notification.Name {
+    static let gtreeHostingAccountsChanged = Notification.Name("dev.gtree.workspace.hostingAccountsChanged")
+}
+
 @MainActor
 private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
     @Published var accounts: [HostingAccount] = []
@@ -59,6 +63,7 @@ private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthe
                 guard generation == id else { return }
                 await reload()
                 report("Connected as @\(account.username).", failed: false)
+                NotificationCenter.default.post(name: .gtreeHostingAccountsChanged, object: nil)
             } catch {
                 guard generation == id, !Task.isCancelled else { return }
                 report(error.localizedDescription, failed: true)
@@ -88,6 +93,7 @@ private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthe
                 let revoked = try await service.disconnect(account)
                 await reload()
                 report(revoked ? "Account disconnected and authorization revoked." : "Account disconnected locally. Revoke remote authorization in \(account.provider.title) settings if desired.", failed: false)
+                NotificationCenter.default.post(name: .gtreeHostingAccountsChanged, object: nil)
             } catch { report(error.localizedDescription, failed: true) }
         }
     }

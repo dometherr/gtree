@@ -10,6 +10,9 @@ Gtree is a native macOS Git workspace for developers. Daily review and branch ma
 | --- | --- |
 | Desktop UI | Swift 6, SwiftUI, with AppKit where precise native behavior is required |
 | Repository operations | Swift actor and Foundation Process, using Git CLI |
+| Hosted reviews | Provider-neutral Swift models, GitHub REST/GraphQL and GitLab REST/GraphQL over ephemeral URLSession |
+| Account credentials | macOS login Keychain, OAuth device authorization and PKCE |
+| AI review | Isolated local Codex app-server via JSON-RPC over standard input/output |
 | Embedded terminal | Pinned SwiftTerm package, native AppKit view and local pseudo-terminal (PTY) |
 | Build | Swift Package Manager; shell script packages and signs a macOS application bundle |
 | Validation | Swift Testing integration checks with temporary repositories |
@@ -25,6 +28,8 @@ Sources/
   GtreeCore/
     Models/             Git value types
     Git/                command execution, repository API, diff parsing and line actions
+    Hosting/            provider models, authentication, Keychain, HTTP requests and hosted review adapters
+    AgentReview/        bounded review context and isolated Codex adapter
     SourceReview/       source syntax and repository document links
   GtreeApp/
     App/                native entry point, commands and lifecycle
@@ -32,6 +37,8 @@ Sources/
     Files/              committed branch tree and file previews
     Markdown/           embedded WebKit document renderer and local assets
     History/            graph and commit history
+    Hosting/            native account settings and system authentication session
+    Reviews/            native hosted review workspace, local sample and private agent review state
     Workspace/          repository tabs, state and navigation
     Design/             shared styles, materials and window controls
     Shared/             prompts and quick actions
@@ -69,6 +76,12 @@ Branch browsing reads immutable Git tree and blob objects. The selected referenc
 The diff engine parses Git's unified patch into typed lines with stable identities within the current preview. Gtree selects additions and deletions and reconstructs the desired content from validated source lines. It creates a context-rich patch with Git and uses Git's applicability check before applying the patch to either the index or working tree. It rejects stale previews. Unstaged content, index contents and committed content are distinct surfaces, which is central to predictable staging behavior.
 
 Destructive discard operations require confirmation. Binary files, renames, copies, changes of file mode and unresolved conflicts are intentionally routed to file-level operations.
+
+## Hosted and AI reviews
+
+Hosting accounts are independent of local Git transport. The hosting service verifies OAuth identities, keeps expiring credentials in the macOS Keychain and serializes token rotation. Provider adapters normalize request states, revisions, changed files, discussions and merge capabilities. The review workspace is scoped to a repository, remote, account and reviewed revision. Provider mutations use verified revisions and server-side merge rules. The Canopy sample implements the same review interface entirely in memory.
+
+The AI interface sends bounded, explicitly approved text to the local Codex app-server. The runtime uses the existing ChatGPT sign-in, a fresh ephemeral thread with no inherited tools or instructions, and a private temporary working directory. Credential-like paths and known token patterns are excluded. AI findings and conversation are session-local and scoped to the reviewed revision. The reviewer can select and edit findings before publishing them; the provider adapter verifies the chosen line anchors again. The full release acceptance criteria and remaining integration checks are tracked in the [0.7.0 release brief](releases/0.7.0.md).
 
 ## PDCA
 

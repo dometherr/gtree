@@ -11,10 +11,14 @@ struct HostedReviewWorkspace: View {
     @State private var decisionSheet = false
     @State private var pendingMerge: HostedMergeMethod?
     @State private var compactDiscussion = false
+    @State private var showAI = false
+    @State private var localAgent = false
     @State private var split = false
     @State private var wrap = true
     @State private var selectedLines: Set<Int> = []
     @State private var lines: [DiffLine] = []
+    @State private var pendingAnchor: HostedLineAnchor?
+    @State private var reveal: DiffRevealRequest?
     @State private var scrollCache = DiffScrollCache()
 
     var body: some View {
@@ -37,13 +41,13 @@ struct HostedReviewWorkspace: View {
                                 if let request = model.request {
                                     requestHeader(request)
                                     if !wide && inspectorVisible { compactViewToggle }
-                                    if !wide && compactDiscussion && inspectorVisible { discussionPanel }
+                                    if !wide && compactDiscussion && inspectorVisible { reviewInspector }
                                     else { filePanel }
                                 } else { empty("No review request selected", "Choose a request or create one to get started.", "arrow.triangle.branch") }
                             }.frame(maxWidth: .infinity, maxHeight: .infinity)
                             if wide && inspectorVisible {
                                 Divider().overlay(Theme.border.opacity(0.65))
-                                discussionPanel.frame(width: 294)
+                                reviewInspector.frame(width: 294)
                             }
                         }
                     } else { connectionEmpty }
@@ -52,9 +56,16 @@ struct HostedReviewWorkspace: View {
         }
         .onAppear(perform: model.start)
         .onDisappear(perform: model.cancelRead)
-        .onChange(of: model.selectedFile, initial: true) { _, file in lines = file?.lines ?? []; selectedLines = [] }
-        .sheet(isPresented: $composer) { HostedRequestComposer(model: model, branch: repository.branch) }
+        .onChange(of: model.selectedFile, initial: true) { _, file in
+            lines = file?.lines ?? []; selectedLines = []; reveal = nil
+            if let anchor = pendingAnchor, file?.path == anchor.path { revealAnchor(anchor); pendingAnchor = nil }
+        }
+        .sheet(isPresented: $composer) { HostedRequestComposer(model: model, agent: model.agentReview, branch: repository.branch) }
         .sheet(isPresented: $decisionSheet) { HostedDecisionComposer(model: model) }
+        .sheet(isPresented: $localAgent) {
+            AgentReviewPanel(model: model, agent: model.agentReview, localRevision: repository.headCommit)
+                .frame(width: 510, height: 620).background(Theme.panel).preferredColorScheme(.dark)
+        }
         .confirmationDialog("Merge \(model.requestName.lowercased())?", isPresented: Binding(get: { pendingMerge != nil }, set: { if !$0 { pendingMerge = nil } }), titleVisibility: .visible) {
             if let method = pendingMerge {
                 Button("Confirm \(method.rawValue) merge", role: .destructive) { model.merge(method, refreshLocal: refreshLocal); pendingMerge = nil }
@@ -103,6 +114,7 @@ struct HostedReviewWorkspace: View {
                 SettingsLink { Label("Connect account", systemImage: "person.crop.circle.badge.plus") }.buttonStyle(AccentButton())
                 Button("Explore sample", action: model.startSample).buttonStyle(SoftButton())
             }.padding(.top, 5)
+            Button("Review local repository with AI") { localAgent = true }.buttonStyle(SoftButton()).disabled(repository.headCommit == nil)
         }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -157,7 +169,8 @@ struct HostedReviewWorkspace: View {
                 }
                 Spacer(minLength: 4)
                 if request.state == .open {
-                    Button("Review") { decisionSheet = true }.buttonStyle(SoftButton()).disabled(model.loading || model.writing || request.revision == nil)
+                Button { showAI = true; inspectorVisible = true; compactDiscussion = true } label: { Label("AI review", systemImage: "sparkles") }.buttonStyle(SoftButton(active: showAI)).disabled(request.revision == nil)
+                Button("Review") { decisionSheet = true }.buttonStyle(SoftButton()).disabled(model.loading || model.writing || request.revision == nil)
                     Menu {
                         ForEach(HostedMergeMethod.allCases.filter { model.capabilities?.mergeMethods.contains($0) == true }, id: \.self) { method in
                             Button(method.rawValue.capitalized) { pendingMerge = method }
@@ -171,8 +184,17 @@ struct HostedReviewWorkspace: View {
     }
 
     private var compactViewToggle: some View {
-        Picker("Review panel", selection: $compactDiscussion) { Text("Changed files").tag(false); Text("Discussion").tag(true) }
+        Picker("Review panel", selection: $compactDiscussion) { Text("Changed files").tag(false); Text("Review inspector").tag(true) }
             .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 12).padding(.bottom, 9)
+    }
+
+    private var reviewInspector: some View {
+        VStack(spacing: 0) {
+            Picker("Review inspector", selection: $showAI) { Text("Discussion").tag(false); Text("AI Review").tag(true) }
+                .pickerStyle(.segmented).labelsHidden().padding(.horizontal, 12).padding(.top, 11)
+            if showAI { AgentReviewPanel(model: model, agent: model.agentReview, localRevision: nil) }
+            else { discussionPanel }
+        }
     }
 
     private var filePanel: some View {
@@ -194,13 +216,13 @@ struct HostedReviewWorkspace: View {
                     Text(selectedLines.isEmpty ? "Select a line number to comment" : "\(selectedLines.count) selected").font(.system(size: 11)).foregroundStyle(Theme.secondary)
                     Spacer()
                     Button("Comment on line") {
-                        if let anchor = selectionAnchor(file) { model.anchor = anchor; model.replyingTo = nil; inspectorVisible = true; compactDiscussion = true }
+                        if let anchor = selectionAnchor(file) { model.anchor = anchor; model.replyingTo = nil; inspectorVisible = true; compactDiscussion = true; showAI = false }
                     }.buttonStyle(SoftButton(compact: true)).disabled(selectionAnchor(file) == nil || model.request?.state != .open || model.writing)
                 }.padding(.horizontal, 10).padding(.vertical, 5)
                 if split { SplitDiffView(lines: lines, wrap: wrap, selection: $selectedLines) }
                 else {
                     NativeDiffEditor(lines: lines, source: false, wrap: wrap, scrollKey: "review|\(model.request?.revision?.head ?? "")|\(file.path)",
-                                     scrollCache: scrollCache, selection: $selectedLines)
+                                     scrollCache: scrollCache, reveal: reveal, selection: $selectedLines)
                 }
             } else { empty("Diff preview unavailable", "Select a changed file with an available text patch.", "doc.text.magnifyingglass") }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(7)
@@ -214,9 +236,9 @@ struct HostedReviewWorkspace: View {
                     ForEach(model.discussions) { thread in
                         VStack(alignment: .leading, spacing: 8) {
                             if let anchor = thread.anchor {
-                                Button { if let file = model.files.first(where: { $0.path == anchor.path }) { model.selectedFile = file; compactDiscussion = false } } label: {
+                                Button { if !thread.outdated { navigateToAnchor(anchor) } } label: {
                                     Text("\(anchor.path):\(anchor.line)").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.accent).lineLimit(2)
-                                }.buttonStyle(.plain)
+                                }.buttonStyle(.plain).disabled(thread.outdated)
                             }
                             if thread.outdated { Text("Outdated revision").font(.system(size: 10)).foregroundStyle(Theme.amber) }
                             ForEach(thread.comments) { comment in
@@ -263,6 +285,19 @@ struct HostedReviewWorkspace: View {
         return nil
     }
 
+    private func navigateToAnchor(_ anchor: HostedLineAnchor) {
+        guard let file = model.files.first(where: { $0.path == anchor.path }) else { return }
+        split = false; compactDiscussion = false
+        if model.selectedFile?.id == file.id { revealAnchor(anchor) }
+        else { pendingAnchor = anchor; model.selectedFile = file }
+    }
+
+    private func revealAnchor(_ anchor: HostedLineAnchor) {
+        guard let line = lines.first(where: { anchor.side == .old ? $0.oldNumber == anchor.line : $0.newNumber == anchor.line }) else { return }
+        selectedLines = [line.id]
+        reveal = DiffRevealRequest(lineID: line.id)
+    }
+
     private func empty(_ title: String, _ description: String, _ icon: String) -> some View {
         VStack(spacing: 10) {
             Image(systemName: icon).font(.system(size: 28, weight: .light)).foregroundStyle(Theme.muted)
@@ -274,32 +309,69 @@ struct HostedReviewWorkspace: View {
 
 private struct HostedRequestComposer: View {
     @ObservedObject var model: HostedReviewModel
+    @ObservedObject var agent: PrivateAgentReview
     let branch: String
     @Environment(\.dismiss) private var dismiss
     @State private var source = ""
     @State private var target = "main"
+    @State private var preparingDraft = false
+    @State private var draftContext: AgentReviewContext?
+    @State private var draftError: String?
+    @State private var generatingDraft = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             Text("New \(model.requestName.lowercased())").font(.system(size: 21, weight: .semibold))
             Text("\(model.remote?.path ?? "") · @\(model.account?.username ?? "")").font(.system(size: 12)).foregroundStyle(Theme.secondary)
-            HStack { TextField("Source branch", text: $source); Image(systemName: "arrow.right"); TextField("Target branch", text: $target) }
-            TextField("Title", text: $model.draftTitle)
+            HStack { TextField("Source branch", text: $source); Image(systemName: "arrow.right"); TextField("Target branch", text: $target) }.disabled(agent.running)
+            TextField("Title", text: $model.draftTitle).disabled(agent.running)
             TextEditor(text: $model.draftDescription).font(.system(size: 13)).scrollContentBackground(.hidden).frame(height: 145)
-                .padding(8).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Description")
+                .padding(8).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Description").disabled(agent.running)
             if let revision = model.draftRevision { Label("Verified source \(revision.head.prefix(8)) and target \(revision.base.prefix(8))", systemImage: "checkmark.seal").font(.system(size: 11)).foregroundStyle(Theme.accent) }
             if let notice = model.notice { Text(notice).font(.system(size: 11)).foregroundStyle(model.failed ? Theme.red : Theme.accent) }
+            if let draftError { Text(draftError).font(.system(size: 11)).foregroundStyle(Theme.red) }
+            if let notice = agent.notice { Text(notice).font(.system(size: 11)).foregroundStyle(agent.failed ? Theme.red : Theme.secondary) }
+            if preparingDraft || agent.running {
+                HStack { ProgressView().controlSize(.small); Text(preparingDraft ? "Preparing changed files…" : "Generating request draft…").font(.system(size: 11)).foregroundStyle(Theme.secondary) }
+            }
             HStack {
-                Button("Verify branches") { model.prepareDraft(source: source, target: target) }.buttonStyle(SoftButton()).disabled(model.loading || source.isEmpty || target.isEmpty)
+                Button("Verify branches") { model.prepareDraft(source: source, target: target) }.buttonStyle(SoftButton()).disabled(model.loading || agent.running || source.isEmpty || target.isEmpty)
+                Button { prepareAI() } label: { Label("Generate with ChatGPT", systemImage: "sparkles") }.buttonStyle(SoftButton(active: true))
+                    .disabled(model.draftRevision == nil || model.loading || preparingDraft || agent.running)
                 Spacer()
-                Button("Cancel") { dismiss() }.buttonStyle(SoftButton())
+                Button("Cancel") { if generatingDraft { agent.cancel() }; dismiss() }.buttonStyle(SoftButton())
                 Button("Create") { model.createDraft(); dismiss() }.buttonStyle(AccentButton())
-                    .disabled(model.draftRevision == nil || model.draftSource != source || model.draftTarget != target || model.loading || model.writing || model.draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(model.draftRevision == nil || model.draftSource != source || model.draftTarget != target || model.loading || model.writing || agent.running || model.draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }.padding(24).frame(width: 530).background(Theme.panel).preferredColorScheme(.dark)
             .onAppear { source = model.sample ? "feature/navigation" : branch; model.invalidateDraft() }
             .onChange(of: source) { _, _ in model.invalidateDraft() }
             .onChange(of: target) { _, _ in model.invalidateDraft() }
+            .confirmationDialog("Send branch changes to ChatGPT?", isPresented: Binding(get: { draftContext != nil }, set: { if !$0 { draftContext = nil } }), titleVisibility: .visible) {
+                if let context = draftContext, let revision = model.draftRevision {
+                    Button("Generate private draft") {
+                        generatingDraft = true
+                        agent.generateDraft(context: context) { result in
+                            generatingDraft = false
+                            guard model.draftRevision == revision else { return }
+                            model.draftTitle = result.title ?? model.draftTitle
+                            model.draftDescription = result.description ?? model.draftDescription
+                        }
+                        draftContext = nil
+                    }
+                }
+            } message: { if let context = draftContext { Text("Send \(context.files.count) changed text files and omit \(context.omittedFileCount) files. The generated title and description stay editable before creation.") } }
+    }
+
+    private func prepareAI() {
+        guard !preparingDraft else { return }
+        preparingDraft = true; draftError = nil
+        let revision = model.draftRevision
+        Task {
+            defer { preparingDraft = false }
+            do { let context = try await model.draftContext(); if revision == model.draftRevision { draftContext = context } }
+            catch { draftError = error.localizedDescription }
+        }
     }
 }
 

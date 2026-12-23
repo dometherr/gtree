@@ -29,6 +29,7 @@ final class HostedReviewModel: ObservableObject {
     @Published private(set) var draftRevision: HostedRevision?
     @Published private(set) var draftSource = ""
     @Published private(set) var draftTarget = ""
+    let agentReview = PrivateAgentReview()
 
     let directory: URL
     private let git: GitService
@@ -48,6 +49,10 @@ final class HostedReviewModel: ObservableObject {
     var connected: Bool { provider != nil }
     var providerTitle: String { remote?.provider.title ?? "Hosting" }
     var requestName: String { remote?.provider.requestName ?? "Review request" }
+    var privateReviewKey: String {
+        guard let request, let revision = request.revision else { return "" }
+        return [account?.id ?? "", remote?.path ?? "", String(request.id), revision.head, revision.base, revision.targetHead ?? ""].joined(separator: "|")
+    }
 
     func start() {
         if !initialized { refreshConnections() }
@@ -74,7 +79,7 @@ final class HostedReviewModel: ObservableObject {
                 throw error
             }
             guard self.isCurrent(token) else { return }
-            self.accounts = accounts
+            self.updateAccounts(accounts, cancelPendingRead: false)
             let available = accounts.filter { $0.provider == selectedRemote?.provider }
             let selectedAccount = self.account.flatMap { available.contains($0) ? $0 : nil } ?? available.first
             if self.remote != selectedRemote || self.account != selectedAccount { self.clearContext(cancelPendingRead: false) }
@@ -91,6 +96,16 @@ final class HostedReviewModel: ObservableObject {
         remote = value
         account = accounts.first { $0.provider == value.provider }
         connectSelection()
+    }
+
+    func updateAccounts(_ available: [HostingAccount], cancelPendingRead: Bool = true) {
+        let removed = accounts.filter { existing in !available.contains { $0.id == existing.id } }
+        for account in removed { agentReview.removeDrafts(for: account.id) }
+        accounts = available
+        if !sample, let account, !available.contains(where: { $0.id == account.id }) {
+            clearContext(cancelPendingRead: cancelPendingRead)
+            self.account = nil
+        }
     }
 
     func chooseAccount(_ value: HostingAccount) {
@@ -218,6 +233,56 @@ final class HostedReviewModel: ObservableObject {
         }
     }
 
+    func reviewContext(scope: AgentScope, localRevision: String? = nil) async throws -> AgentReviewContext {
+        if let localRevision { return try await git.agentRepositoryContext(directory, revision: localRevision) }
+        guard let revision = request?.revision else { throw AgentReviewFailure.noReviewableContent }
+        switch scope {
+        case .changedFiles: return try AgentReviewContext.fromHosted(revision: revision.head, files: files)
+        case .currentFile: return try AgentReviewContext.fromHosted(revision: revision.head, files: selectedFile.map { [$0] } ?? [])
+        case .repository:
+            if sample { return try AgentReviewContext.fromHosted(revision: revision.head, files: files) }
+            return try await git.agentRepositoryContext(directory, revision: revision.head)
+        }
+    }
+
+    func draftContext() async throws -> AgentReviewContext {
+        guard let revision = draftRevision else { throw HostedReviewFailure.staleRevision }
+        if sample, let provider {
+            let request = try await provider.detail(1)
+            return try AgentReviewContext.fromHosted(revision: revision.head, files: try await provider.files(request))
+        }
+        return try await git.agentBranchContext(directory, source: revision.head, target: revision.base)
+    }
+
+    func publishSelectedFindings(_ selected: [PrivateFinding], expectedKey: String) {
+        guard expectedKey == privateReviewKey, agentReview.key == expectedKey, let provider, let request else { return }
+        let entries = selected.compactMap { finding -> (PrivateFinding, HostedLineAnchor)? in
+            guard finding.publication == .privateDraft, let anchor = finding.finding.anchor(in: files),
+                  !finding.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return (finding, anchor)
+        }
+        guard !entries.isEmpty, entries.count == selected.count else { report("Select findings with a valid line and comment.", failed: true); return }
+        performWrite {
+            var published = 0
+            for (finding, anchor) in entries {
+                do {
+                    try await provider.comment(request, body: finding.message, anchor: anchor)
+                    self.agentReview.mark(finding.id, publication: .published, expectedKey: expectedKey)
+                    published += 1
+                } catch {
+                    // A transport error can occur after the host accepts a comment.
+                    // Disable automatic resubmission and require manual verification.
+                    self.agentReview.mark(finding.id, publication: .uncertain, expectedKey: expectedKey)
+                    self.report("\(published) comments published. Check the discussion before retrying the remaining findings. \(error.localizedDescription)", failed: true)
+                    await self.reloadAfterWrite(request.id)
+                    return
+                }
+            }
+            self.report(self.sample ? "\(published) selected findings added to the sample discussion." : "\(published) selected review comments published.")
+            await self.reloadAfterWrite(request.id)
+        }
+    }
+
     func cancelRead() {
         guard !writing else { return }
         readTask?.cancel()
@@ -308,6 +373,7 @@ final class HostedReviewModel: ObservableObject {
         if cancelPendingRead { cancelRead() }
         provider = nil; requests = []; capabilities = nil; hasMore = false; page = 1
         draftTitle = ""; draftDescription = ""; draftRevision = nil
+        agentReview.use("")
         clearSelection()
     }
 
