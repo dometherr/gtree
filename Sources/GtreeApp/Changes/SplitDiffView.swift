@@ -167,6 +167,7 @@ struct SplitDiffView: View {
         let tint =
             line?.kind == .addition
             ? Theme.accent : line?.kind == .deletion ? Theme.red : Theme.muted
+        let backgroundTint = line?.kind == .addition ? Theme.diffAdded : Theme.diffRemoved
         return HStack(alignment: .top, spacing: 7) {
             if let line {
                 if showGutter {
@@ -186,11 +187,14 @@ struct SplitDiffView: View {
             Spacer(minLength: 0)
         }.padding(.vertical, 5).padding(.horizontal, 6)
             .frame(width: width, alignment: .leading).frame(maxHeight: .infinity, alignment: .top)
-            .background(
-                selected
-                    ? Theme.accent.opacity(0.17)
-                    : line?.isChange == true ? tint.opacity(0.055) : .clear
-            )
+            .background {
+                if line?.isChange == true {
+                    backgroundTint.opacity(Theme.diffBackgroundOpacity)
+                }
+                if selected {
+                    (line?.isChange == true ? Color.white : Theme.accent).opacity(0.17)
+                }
+            }
             .contentShape(Rectangle())
             .onTapGesture { if let line { choose(line) } }
             .contextMenu {

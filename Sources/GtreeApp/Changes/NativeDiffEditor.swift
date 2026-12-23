@@ -155,8 +155,10 @@ struct NativeDiffEditor: NSViewRepresentable {
             let s = value.map(String.init) ?? ""
             return String(repeating: " ", count: max(0, digits - s.count)) + s
         }
-        let green = NSColor(srgbRed: 0.13, green: 0.90, blue: 0.63, alpha: 1)
-        let red = NSColor(srgbRed: 0.96, green: 0.49, blue: 0.54, alpha: 1)
+        let green = NSColor(Theme.accent)
+        let red = NSColor(Theme.red)
+        let addedBackground = NSColor(Theme.diffAdded).withAlphaComponent(Theme.diffBackgroundOpacity)
+        let removedBackground = NSColor(Theme.diffRemoved).withAlphaComponent(Theme.diffBackgroundOpacity)
         let muted = NSColor(srgbRed: 0.46, green: 0.49, blue: 0.55, alpha: 1)
         let tokens = source ? syntax?.tokens(in: lines.map(\.text).joined(separator: "\n")) ?? [] : []
         var tokenIndex = 0
@@ -174,7 +176,8 @@ struct NativeDiffEditor: NSViewRepresentable {
             }
             if line.isChange && !source {
                 let tint = line.kind == .addition ? green : red
-                row.addAttribute(.backgroundColor, value: tint.withAlphaComponent(0.07), range: NSRange(location: 0, length: row.length))
+                let background = line.kind == .addition ? addedBackground : removedBackground
+                row.addAttribute(.backgroundColor, value: background, range: NSRange(location: 0, length: row.length))
                 let marker = NSRange(location: max(0, prefix.utf16.count - 2), length: 1)
                 row.addAttribute(.foregroundColor, value: tint, range: marker)
             } else if metadata {
@@ -242,18 +245,25 @@ final class DiffTextView: NSTextView {
         let glyphs = layout.glyphRange(forBoundingRect: textRect, in: container)
         let characters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         let selected = selectedLineIDs()
-        for row in lineRanges where NSIntersectionRange(row.range, characters).length > 0 {
+        for row in rows(intersecting: characters) {
             let glyph = layout.glyphIndexForCharacter(at: row.range.location)
             let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             let y = fragment.minY + textContainerOrigin.y
             let rowRect = NSRect(x: visible.minX, y: y, width: gutterWidth, height: fragment.height)
-            let tint = row.line.kind == .addition ? NSColor(srgbRed: 0.13, green: 0.90, blue: 0.63, alpha: 1) : NSColor(srgbRed: 0.96, green: 0.49, blue: 0.54, alpha: 1)
-            let color = selected.contains(row.line.id) ? NSColor(srgbRed: 0.13, green: 0.64, blue: 0.48, alpha: 0.45) : (row.line.isChange ? tint.withAlphaComponent(0.07) : .clear)
-            color.setFill()
-            rowRect.fill()
+            if row.line.isChange {
+                let tint = row.line.kind == .addition ? Theme.diffAdded : Theme.diffRemoved
+                NSColor(tint).withAlphaComponent(Theme.diffBackgroundOpacity).setFill()
+                rowRect.fill()
+            }
+            if selected.contains(row.line.id) {
+                NSColor(row.line.isChange ? .white : Theme.accent).withAlphaComponent(0.17).setFill()
+                rowRect.fill()
+            }
             let prefixLength = max(0, row.range.length - (row.line.text as NSString).length - 1)
             guard prefixLength > 0 else { continue }
-            let prefix = storage.attributedSubstring(from: NSRange(location: row.range.location, length: prefixLength))
+            let prefix = NSMutableAttributedString(attributedString:
+                storage.attributedSubstring(from: NSRange(location: row.range.location, length: prefixLength)))
+            prefix.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: prefix.length))
             prefix.draw(at: NSPoint(x: visible.minX + textContainerOrigin.x + container.lineFragmentPadding, y: y))
 
         }
