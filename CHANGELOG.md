@@ -8,7 +8,7 @@
 - Dismiss Quick Actions by clicking outside the popover or pressing Escape.
 - Give full-file previews a rounded, softly translucent document surface and separate, fixed line-number gutter. Native selection and copying contain only source text.
 - Add spring feedback and subtle emerald highlights to floating controls, plus a keyboard shortcut for the sidebar.
-- Let more of the native window material show through the charcoal surfaces, including when the window is inactive.
+- Maintain a deep black translucent window with denser charcoal panels and consistent material when the window is inactive.
 - Resize the native terminal vertically, double-click its divider to reset, and retain its height preference between launches.
 
 ## 0.5.0
