@@ -72,6 +72,8 @@ struct HostedReviewWorkspace: View {
                                     if !wide && inspectorVisible { compactViewToggle }
                                     if !wide && compactDiscussion && inspectorVisible { reviewInspector }
                                     else { filePanel(inlineFileChooser: !showNavigation || !filesExpanded) }
+                                } else if model.loading {
+                                    empty("Loading review", "Fetching the request and its discussions…", "clock")
                                 } else if model.failed && !model.sample && model.remote?.provider == .github {
                                     VStack(spacing: 8) {
                                         empty("GitHub reviews unavailable", "Check whether Gtree Desktop has access to this repository, then refresh.", "lock.shield")
@@ -120,6 +122,7 @@ struct HostedReviewWorkspace: View {
         .onDisappear(perform: model.cancelRead)
         .onChange(of: model.privateReviewKey) { _, _ in
             pendingLineNavigation = nil; inlineThreadIDs = []; selectedLineReview = nil; reveal = nil
+            selectedLines = []; selectedSide = nil; focusedDiscussionID = nil
         }
         .onChange(of: agent.lineConversations) { old, new in
             if let file = model.selectedFile, let anchor = selectionAnchor(file), old[anchor] != new[anchor], new[anchor] != nil {
@@ -413,7 +416,7 @@ struct HostedReviewWorkspace: View {
                                   onReviewMarker: { id, old in showLineDiscussion(id, side: old ? .old : .new, markers: markers, items: items) },
                                   onSelectSide: { selectedSide = $0 ? .old : .new })
                 } else {
-                    NativeDiffEditor(lines: lines, source: false, wrap: wrap, scrollKey: "review|\(model.request?.revision?.head ?? "")|\(file.path)",
+                    NativeDiffEditor(lines: lines, source: false, wrap: wrap, scrollKey: "review|\(model.privateReviewKey)|\(file.path)",
                                      scrollCache: scrollCache, reveal: reveal,
                                      reviewMarkers: markers.old.merging(markers.new, uniquingKeysWith: +).mapValues(\.count),
                                      reviewThreads: oldThreads.merging(newThreads, uniquingKeysWith: +),

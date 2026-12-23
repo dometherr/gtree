@@ -39,6 +39,33 @@ final class HostedReviewModel: ObservableObject {
     private var generation = UUID()
     private var page = 1
     private var initialized = false
+    private var pendingDetailsID: Int?
+    private var activeSnapshot: ReviewSnapshot?
+    private var cachedSnapshots: [ReviewSnapshot] = []
+
+    /// Read-only snapshots are scoped to this model's current remote and account.
+    /// Keep only a small, bounded history of recently inspected requests.
+    private struct ReviewSnapshot {
+        let request: HostedReviewRequest
+        let files: [HostedReviewFile]
+        let discussions: [HostedDiscussion]
+        let fetchedAt: ContinuousClock.Instant
+        let byteCount: Int
+        var selectedPath: String?
+
+        var fresh: Bool { fetchedAt.duration(to: .now) < .seconds(60) }
+
+        func matches(_ item: HostedReviewRequest) -> Bool {
+            guard request.id == item.id, request.state == item.state,
+                  request.sourceProject == item.sourceProject, request.targetProject == item.targetProject,
+                  request.sourceBranch == item.sourceBranch, request.targetBranch == item.targetBranch else { return false }
+            guard let listed = item.revision else { return true }
+            guard let revision = request.revision else { return false }
+            // GitLab's list omits the current target tip, which detail supplies.
+            return revision.head == listed.head && revision.base == listed.base && revision.start == listed.start &&
+                (listed.targetHead == nil || revision.targetHead == listed.targetHead)
+        }
+    }
 
     init(directory: URL, git: GitService, service: HostingAccountService, agentConnection: AgentConnectionStatus? = nil) {
         self.agentReview = PrivateAgentReview(connection: agentConnection)
@@ -71,7 +98,10 @@ final class HostedReviewModel: ObservableObject {
 
     func start() {
         if !initialized { refreshConnections() }
-        else if connected && (requests.isEmpty || request == nil) { refresh() }
+        else if connected && !loading {
+            if let request, let item = requests.first(where: { $0.id == request.id }) { select(item) }
+            else if requests.isEmpty || request == nil { refresh() }
+        }
     }
 
     func refreshConnections(knownAccounts: [HostingAccount]? = nil) {
@@ -134,10 +164,11 @@ final class HostedReviewModel: ObservableObject {
         connectSelection()
     }
 
-    func startSample() {
+    func startSample() { startSample(using: SampleReviewProvider()) }
+
+    func startSample(using demo: any HostedReviewProvider) {
         guard !writing else { return }
         clearContext()
-        let demo = SampleReviewProvider()
         provider = demo
         remote = demo.repository
         account = demo.account
@@ -159,6 +190,7 @@ final class HostedReviewModel: ObservableObject {
     func chooseState(_ value: HostedRequestState) {
         guard !writing, state != value else { return }
         state = value
+        cachedSnapshots = []
         clearSelection()
         refresh()
     }
@@ -180,9 +212,25 @@ final class HostedReviewModel: ObservableObject {
     }
 
     func select(_ item: HostedReviewRequest) {
-        guard !writing else { return }
-        clearSelection()
-        performRead { token in try await self.loadDetails(item.id, token: token) }
+        guard !writing, provider != nil, requests.contains(where: { $0.id == item.id }) else { return }
+        if loading, pendingDetailsID == item.id { return }
+        if let current = activeSnapshot, current.matches(item) {
+            if loading || (current.fresh && !failed) { return }
+        } else {
+            // Restore completed requests immediately. Known changed revisions
+            // never display an older cached diff as the newly selected request.
+            rememberSelection()
+            if let index = cachedSnapshots.firstIndex(where: { $0.matches(item) }) {
+                let snapshot = cachedSnapshots.remove(at: index)
+                cancelRead()
+                comment = ""; anchor = nil; replyingTo = nil
+                apply(snapshot)
+                if snapshot.fresh && !failed { return }
+            } else {
+                clearSelection()
+            }
+        }
+        performRead(requestID: item.id) { token in try await self.loadDetails(item.id, token: token) }
     }
 
     var draftConnectionKey: String {
@@ -338,6 +386,8 @@ final class HostedReviewModel: ObservableObject {
     func cancelRead() {
         guard !writing else { return }
         readTask?.cancel()
+        readTask = nil
+        pendingDetailsID = nil
         generation = UUID()
         loading = false
     }
@@ -354,14 +404,16 @@ final class HostedReviewModel: ObservableObject {
         }
     }
 
-    private func performRead(_ operation: @escaping (UUID) async throws -> Void) {
+    private func performRead(requestID: Int? = nil, _ operation: @escaping (UUID) async throws -> Void) {
         readTask?.cancel()
         let token = UUID()
         generation = token
         loading = true
+        pendingDetailsID = requestID
         notice = nil
+        failed = false
         readTask = Task {
-            defer { if generation == token { loading = false; readTask = nil } }
+            defer { if generation == token { loading = false; readTask = nil; pendingDetailsID = nil } }
             do { try await operation(token) }
             catch { if isCurrent(token) { report(error.localizedDescription, failed: true) } }
         }
@@ -378,46 +430,89 @@ final class HostedReviewModel: ObservableObject {
         }
     }
 
-    private func loadList(token: UUID, preserveSelection: Bool) async throws {
+    private func loadList(token: UUID, preserveSelection: Bool, preferredID: Int? = nil) async throws {
         guard let provider else { return }
-        let oldID = preserveSelection ? request?.id : nil
+        let oldID = preferredID ?? (preserveSelection ? request?.id : nil)
         async let first = provider.list(state: state, page: 1)
         async let options = provider.capabilities()
         let (result, available) = try await (first, options)
         guard isCurrent(token) else { return }
         requests = result.requests; hasMore = result.hasMore; page = 1; capabilities = available
-        if let id = oldID, requests.contains(where: { $0.id == id }) { try await loadDetails(id, token: token) }
+        if let preferredID { try await loadDetails(preferredID, token: token) }
+        else if let id = oldID, requests.contains(where: { $0.id == id }) { try await loadDetails(id, token: token) }
         else if let first = requests.first { try await loadDetails(first.id, token: token) }
         else { clearSelection() }
     }
 
     private func loadDetails(_ id: Int, token: UUID) async throws {
-        guard let provider else { return }
-        let selectedPath = selectedFile?.path
+        guard isCurrent(token), let provider else { return }
+        pendingDetailsID = id
+        let previous = activeSnapshot?.request.id == id ? activeSnapshot : cachedSnapshots.first { $0.request.id == id }
+        let selectedPath = request?.id == id ? selectedFile?.path : previous?.selectedPath
         let detail = try await provider.detail(id)
         guard isCurrent(token) else { return }
-        if request?.id != detail.id || request?.revision != detail.revision {
-            anchor = nil; replyingTo = nil; files = []; discussions = []; selectedFile = nil
+        if request?.id != detail.id || request?.revision != detail.revision || request?.state != detail.state {
+            // Leave the old snapshot only after the provider confirms a new revision.
+            clearSelection()
         }
-        request = detail
-        agentReview.use(privateReviewKey)
-        if detail.state != .open { agentReview.cancel() }
-        guard detail.revision != nil else { files = []; discussions = []; selectedFile = nil; return }
-        async let files = provider.files(detail)
-        async let discussions = provider.discussions(detail)
-        let (loadedFiles, loadedDiscussions) = try await (files, discussions)
+        guard detail.revision != nil else {
+            apply(ReviewSnapshot(request: detail, files: [], discussions: [], fetchedAt: .now, byteCount: 0, selectedPath: nil))
+            return
+        }
+        // Diffs are immutable for the exact reviewed revision. Refresh discussion
+        // and metadata independently, and skip repeating the paginated files fetch.
+        let loadedFiles: [HostedReviewFile]
+        let loadedDiscussions: [HostedDiscussion]
+        if let previous, previous.request.revision == detail.revision, previous.matches(detail),
+           previous.request.changedFileCount == detail.changedFileCount {
+            loadedFiles = previous.files
+            loadedDiscussions = try await provider.discussions(detail)
+        } else {
+            async let remoteFiles = provider.files(detail)
+            async let remoteDiscussions = provider.discussions(detail)
+            (loadedFiles, loadedDiscussions) = try await (remoteFiles, remoteDiscussions)
+        }
         guard isCurrent(token) else { return }
-        self.files = loadedFiles
-        self.discussions = loadedDiscussions
-        selectedFile = loadedFiles.first(where: { $0.path == selectedPath }) ?? loadedFiles.first
+        let byteCount = detail.title.utf8.count + detail.description.utf8.count +
+            loadedFiles.reduce(0) { $0 + $1.path.utf8.count + ($1.patch?.utf8.count ?? 0) } +
+            loadedDiscussions.reduce(0) { $0 + $1.comments.reduce(0) { $0 + $1.body.utf8.count } }
+        let currentPath = request?.id == id && request?.revision == detail.revision ? selectedFile?.path : selectedPath
+        apply(ReviewSnapshot(request: detail, files: loadedFiles, discussions: loadedDiscussions,
+                             fetchedAt: .now, byteCount: byteCount, selectedPath: currentPath))
+    }
+
+    private func apply(_ snapshot: ReviewSnapshot) {
+        cachedSnapshots.removeAll { $0.request.id == snapshot.request.id }
+        activeSnapshot = snapshot
+        if request != snapshot.request { request = snapshot.request }
+        agentReview.use(privateReviewKey)
+        if snapshot.request.state != .open { agentReview.cancel() }
+        if files != snapshot.files { files = snapshot.files }
+        if discussions != snapshot.discussions { discussions = snapshot.discussions }
+        let selected = snapshot.files.first(where: { $0.path == snapshot.selectedPath }) ?? snapshot.files.first
+        if selectedFile != selected { selectedFile = selected }
+    }
+
+    private func rememberSelection() {
+        guard var snapshot = activeSnapshot else { return }
+        snapshot.selectedPath = selectedFile?.path
+        cachedSnapshots.removeAll { $0.request.id == snapshot.request.id }
+        // The active request may be large; avoid retaining a second large review
+        // when navigating elsewhere. The cache is memory-only and never serialized.
+        let byteLimit = 16 * 1024 * 1024
+        guard snapshot.byteCount <= byteLimit else { return }
+        cachedSnapshots.append(snapshot)
+        while cachedSnapshots.count > 4 || cachedSnapshots.reduce(0, { $0 + $1.byteCount }) > byteLimit {
+            cachedSnapshots.removeFirst()
+        }
     }
 
     private func reloadAfterWrite(_ id: Int) async {
         let token = UUID()
         generation = token
+        defer { if generation == token { pendingDetailsID = nil } }
         do {
-            try await loadList(token: token, preserveSelection: false)
-            if request?.id != id { try await loadDetails(id, token: token) }
+            try await loadList(token: token, preserveSelection: false, preferredID: id)
         } catch {
             report("\(notice ?? "Action completed.") Refresh failed. \(error.localizedDescription)", failed: true)
         }
@@ -426,6 +521,7 @@ final class HostedReviewModel: ObservableObject {
     private func clearContext(cancelPendingRead: Bool = true) {
         if cancelPendingRead { cancelRead() }
         provider = nil; requests = []; capabilities = nil; hasMore = false; page = 1
+        cachedSnapshots = []
         draftTitle = ""; draftDescription = ""; draftRevision = nil
         agentReview.use("")
         clearSelection()
@@ -433,6 +529,7 @@ final class HostedReviewModel: ObservableObject {
 
     private func clearSelection() {
         agentReview.use("")
+        activeSnapshot = nil
         request = nil; files = []; discussions = []; selectedFile = nil; comment = ""; anchor = nil; replyingTo = nil
     }
 

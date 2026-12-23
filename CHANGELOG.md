@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep review requests responsive by reusing recently loaded snapshots, coalescing repeated selections, preserving selected files, and refreshing discussions without downloading unchanged diffs.
+
 - Add an explicit, revision-checked approval control, balance review toolbar actions, and present dismissible feedback without shrinking the file workspace.
 
 - Prevent private AI line follow-ups from reusing findings or conversation history generated from a different approved code scope.
