@@ -17,12 +17,14 @@ struct NativeDiffEditor: NSViewRepresentable {
     let scrollCache: DiffScrollCache
     var syntax: SourceSyntax? = nil
     @Binding var selection: Set<Int>
+    @Environment(\.translucentWorkspace) private var translucent
 
-    func makeNSView(context: Context) -> NSScrollView {
+    func makeNSView(context: Context) -> DiffEditorContainer {
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        WorkspaceScrollbars.configure(scroll)
         let editor = DiffTextView()
         editor.isEditable = false
         editor.isSelectable = true
@@ -41,15 +43,18 @@ struct NativeDiffEditor: NSViewRepresentable {
         scroll.documentView = editor
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.didScroll(_:)), name: NSScrollView.didLiveScrollNotification, object: scroll)
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.didScroll(_:)), name: NSScrollView.didEndLiveScrollNotification, object: scroll)
-        return scroll
+        return DiffEditorContainer(scroll: scroll, editor: editor)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
+    func updateNSView(_ view: DiffEditorContainer, context: Context) {
+        let scroll = view.scroll
         guard let editor = scroll.documentView as? DiffTextView else { return }
         let coordinator = context.coordinator
         coordinator.parent = self
+        view.gutter.translucent = translucent
+        let sourceChanged = coordinator.previousSource != source
         if coordinator.previousLines != lines || coordinator.previousSource != source || coordinator.previousKey != scrollKey || coordinator.previousSyntax != syntax {
             coordinator.previousKey = scrollKey
             let offset = scrollCache.positions[scrollKey] ?? .zero
@@ -61,8 +66,12 @@ struct NativeDiffEditor: NSViewRepresentable {
             editor.lineRanges = rendered.ranges
             editor.gutterWidth = rendered.gutterWidth
             editor.source = source
+            view.setGutterWidth(source ? rendered.gutterWidth : 0)
+            editor.setAccessibilityLabel(source ? "File contents" : "Diff text")
             editor.resetSelectionState()
             editor.textStorage?.setAttributedString(rendered.text)
+            view.gutter.needsDisplay = true
+            editor.needsDisplay = true
             editor.setSelectedRange(NSRange(location: 0, length: 0))
             if let container = editor.textContainer { editor.layoutManager?.ensureLayout(for: container) }
             scroll.contentView.scroll(to: offset)
@@ -74,17 +83,19 @@ struct NativeDiffEditor: NSViewRepresentable {
             }
             coordinator.isUpdating = false
         }
-        if coordinator.previousWrap != wrap {
+        if coordinator.previousWrap != wrap || sourceChanged {
             coordinator.previousWrap = wrap
-            editor.fixedGutter = !wrap
+            editor.fixedGutter = !wrap && !source
             editor.needsDisplay = true
             scroll.hasHorizontalScroller = !wrap
+            WorkspaceScrollbars.configure(scroll)
             editor.isHorizontallyResizable = !wrap
             editor.autoresizingMask = wrap ? [.width] : []
             editor.textContainer?.widthTracksTextView = wrap
-            editor.textContainer?.containerSize = NSSize(width: wrap ? max(200, scroll.contentSize.width - 24) : CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            editor.textContainer?.containerSize = NSSize(width: wrap ? max(80, scroll.contentSize.width - 2 * editor.textContainerInset.width) : CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             editor.frame.size.width = max(200, scroll.contentSize.width)
+            view.gutter.needsDisplay = true
         }
         let selected = editor.selectedLineIDs()
         if selected != selection {
@@ -94,8 +105,8 @@ struct NativeDiffEditor: NSViewRepresentable {
         }
     }
 
-    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
-        NotificationCenter.default.removeObserver(coordinator, name: nil, object: scroll)
+    static func dismantleNSView(_ view: DiffEditorContainer, coordinator: Coordinator) {
+        NotificationCenter.default.removeObserver(coordinator, name: nil, object: view.scroll)
     }
 
     @MainActor
@@ -126,7 +137,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         let range: NSRange
     }
 
-    private static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat) {
+    static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat) {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 5
@@ -136,33 +147,39 @@ struct NativeDiffEditor: NSViewRepresentable {
         let base: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor(srgbRed: 0.88, green: 0.90, blue: 0.93, alpha: 1)]
         let result = NSMutableAttributedString(string: "")
         var ranges: [RenderedLine] = []
-        let digits = max(3, String(lines.compactMap { max($0.oldNumber ?? 0, $0.newNumber ?? 0) }.max() ?? 0).count)
+        let digits = max(3, String(lines.reduce(0) { max($0, max($1.oldNumber ?? 0, $1.newNumber ?? 0)) }).count)
+        let diffParagraph = NSMutableParagraphStyle()
+        diffParagraph.setParagraphStyle(paragraph)
+        diffParagraph.headIndent = CGFloat(2 * digits + 5) * ("0" as NSString).size(withAttributes: [.font: font]).width
+        var diffAttributes = base
+        diffAttributes[.paragraphStyle] = diffParagraph
         func number(_ value: Int?) -> String {
             let s = value.map(String.init) ?? ""
             return String(repeating: " ", count: max(0, digits - s.count)) + s
         }
-        let green = NSColor(srgbRed: 0.13, green: 0.90, blue: 0.63, alpha: 1)
-        let red = NSColor(srgbRed: 0.96, green: 0.49, blue: 0.54, alpha: 1)
+        let green = NSColor(Theme.accent)
+        let red = NSColor(Theme.red)
+        let addedBackground = NSColor(Theme.diffAdded).withAlphaComponent(Theme.diffBackgroundOpacity)
+        let removedBackground = NSColor(Theme.diffRemoved).withAlphaComponent(Theme.diffBackgroundOpacity)
         let muted = NSColor(srgbRed: 0.46, green: 0.49, blue: 0.55, alpha: 1)
         let tokens = source ? syntax?.tokens(in: lines.map(\.text).joined(separator: "\n")) ?? [] : []
         var tokenIndex = 0
         var sourceOffset = 0
-        for line in lines {
+        for (index, line) in lines.enumerated() {
             let start = result.length
             let metadata = line.kind == .hunk || line.kind == .note
             let mark = line.kind == .addition ? "+" : line.kind == .deletion ? "−" : " "
-            let prefix = metadata ? "" : source ? number(line.newNumber) + "  " : number(line.oldNumber) + " " + number(line.newNumber) + "  " + mark + " "
-            let row = NSMutableAttributedString(string: prefix + line.text + "\n", attributes: base)
-            let layout = NSMutableParagraphStyle()
-            layout.setParagraphStyle(paragraph)
-            layout.headIndent = CGFloat(prefix.utf16.count) * ("0" as NSString).size(withAttributes: [.font: font]).width
-            row.addAttribute(.paragraphStyle, value: layout, range: NSRange(location: 0, length: row.length))
+            let prefix = metadata || source ? "" : number(line.oldNumber) + " " + number(line.newNumber) + "  " + mark + " "
+            let newline = !source || index < lines.count - 1 ? "\n" : ""
+            let row = NSMutableAttributedString(string: prefix + line.text + newline,
+                                                attributes: prefix.isEmpty ? base : diffAttributes)
             if !prefix.isEmpty {
                 row.addAttribute(.foregroundColor, value: muted, range: NSRange(location: 0, length: prefix.utf16.count))
             }
-            if line.isChange {
+            if line.isChange && !source {
                 let tint = line.kind == .addition ? green : red
-                row.addAttribute(.backgroundColor, value: tint.withAlphaComponent(0.07), range: NSRange(location: 0, length: row.length))
+                let background = line.kind == .addition ? addedBackground : removedBackground
+                row.addAttribute(.backgroundColor, value: background, range: NSRange(location: 0, length: row.length))
                 let marker = NSRange(location: max(0, prefix.utf16.count - 2), length: 1)
                 row.addAttribute(.foregroundColor, value: tint, range: marker)
             } else if metadata {
@@ -220,6 +237,7 @@ final class DiffTextView: NSTextView {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        if source { return }
         let visible = visibleRect
         guard fixedGutter, visible.minX > 0, let layout = layoutManager, let container = textContainer, let storage = textStorage else { return }
         let gutter = NSRect(x: visible.minX, y: visible.minY, width: gutterWidth, height: visible.height)
@@ -229,25 +247,51 @@ final class DiffTextView: NSTextView {
         let glyphs = layout.glyphRange(forBoundingRect: textRect, in: container)
         let characters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
         let selected = selectedLineIDs()
-        for row in lineRanges where NSIntersectionRange(row.range, characters).length > 0 {
+        for row in rows(intersecting: characters) {
             let glyph = layout.glyphIndexForCharacter(at: row.range.location)
             let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             let y = fragment.minY + textContainerOrigin.y
             let rowRect = NSRect(x: visible.minX, y: y, width: gutterWidth, height: fragment.height)
-            let tint = row.line.kind == .addition ? NSColor(srgbRed: 0.13, green: 0.90, blue: 0.63, alpha: 1) : NSColor(srgbRed: 0.96, green: 0.49, blue: 0.54, alpha: 1)
-            let color = selected.contains(row.line.id) ? NSColor(srgbRed: 0.13, green: 0.64, blue: 0.48, alpha: 0.45) : (row.line.isChange ? tint.withAlphaComponent(0.07) : .clear)
-            color.setFill()
-            rowRect.fill()
+            if row.line.isChange {
+                let tint = row.line.kind == .addition ? Theme.diffAdded : Theme.diffRemoved
+                NSColor(tint).withAlphaComponent(Theme.diffBackgroundOpacity).setFill()
+                rowRect.fill()
+            }
+            if selected.contains(row.line.id) {
+                NSColor(row.line.isChange ? .white : Theme.accent).withAlphaComponent(0.17).setFill()
+                rowRect.fill()
+            }
             let prefixLength = max(0, row.range.length - (row.line.text as NSString).length - 1)
             guard prefixLength > 0 else { continue }
-            let prefix = storage.attributedSubstring(from: NSRange(location: row.range.location, length: prefixLength))
+            let prefix = NSMutableAttributedString(attributedString:
+                storage.attributedSubstring(from: NSRange(location: row.range.location, length: prefixLength)))
+            prefix.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: prefix.length))
             prefix.draw(at: NSPoint(x: visible.minX + textContainerOrigin.x + container.lineFragmentPadding, y: y))
 
         }
     }
     func selectedLineIDs() -> Set<Int> {
         let ranges = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
-        return Set(lineRanges.filter { line in ranges.contains { NSIntersectionRange($0, line.range).length > 0 } }.map { $0.line.id })
+        return Set(ranges.flatMap { rows(intersecting: $0).map(\.line.id) })
+    }
+
+    /// Line ranges are sorted by their position in the text storage. Look up
+    /// only the rows intersecting a selection or visible viewport.
+    func rows(intersecting range: NSRange) -> ArraySlice<NativeDiffEditor.RenderedLine> {
+        var lower = 0, upper = lineRanges.count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if NSMaxRange(lineRanges[middle].range) <= range.location { lower = middle + 1 }
+            else { upper = middle }
+        }
+        let start = lower
+        upper = lineRanges.count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if lineRanges[middle].range.location < NSMaxRange(range) { lower = middle + 1 }
+            else { upper = middle }
+        }
+        return lineRanges[start..<lower]
     }
 
     func selectLines(_ ids: Set<Int>) {
@@ -259,31 +303,47 @@ final class DiffTextView: NSTextView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        if point.x <= (fixedGutter ? visibleRect.minX : 0) + gutterWidth && !lineRanges.isEmpty {
+        if !source, point.x <= (fixedGutter ? visibleRect.minX : 0) + gutterWidth && !lineRanges.isEmpty {
             let character = characterIndexForInsertion(at: point)
-            guard let clicked = lineRanges.first(where: { NSLocationInRange(character, $0.range) }) else {
+            guard selectLine(containing: character, event: event) else {
                 super.mouseDown(with: event); return
             }
-            window?.makeFirstResponder(self)
-            gutterSelection = true
-            var ids = selectedLineIDs()
-            if event.modifierFlags.contains(.shift), let anchor {
-                let lower = min(anchor, clicked.line.id), upper = max(anchor, clicked.line.id)
-                ids = Set(lineRanges.filter { lower...upper ~= $0.line.id }.map { $0.line.id })
-            } else if event.modifierFlags.contains(.command) {
-                if ids.contains(clicked.line.id) { ids.remove(clicked.line.id) } else { ids.insert(clicked.line.id) }
-                anchor = clicked.line.id
-            } else {
-                ids = [clicked.line.id]; anchor = clicked.line.id
-            }
-            selectLines(ids)
             return
         }
         gutterSelection = false
         super.mouseDown(with: event)
     }
 
+    @discardableResult
+    func selectLine(containing character: Int, event: NSEvent) -> Bool {
+        guard character >= 0, character < (textStorage?.length ?? 0) else { return false }
+        guard let clicked = rows(intersecting: NSRange(location: character, length: 1)).first else { return false }
+        window?.makeFirstResponder(self)
+        gutterSelection = true
+        var ids = selectedLineIDs()
+        if event.modifierFlags.contains(.shift), let anchor {
+            let lower = min(anchor, clicked.line.id), upper = max(anchor, clicked.line.id)
+            ids = Set(lineRanges.filter { lower...upper ~= $0.line.id }.map { $0.line.id })
+        } else if event.modifierFlags.contains(.command) {
+            if ids.contains(clicked.line.id) { ids.remove(clicked.line.id) } else { ids.insert(clicked.line.id) }
+            anchor = clicked.line.id
+        } else {
+            ids = [clicked.line.id]; anchor = clicked.line.id
+        }
+        selectLines(ids)
+        return true
+    }
+
     override func copy(_ sender: Any?) {
+        if source {
+            let display = string as NSString
+            let copied = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
+                .map { display.substring(with: $0) }.joined(separator: "\n")
+            guard !copied.isEmpty else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(copied, forType: .string)
+            return
+        }
         if gutterSelection {
             let ids = selectedLineIDs()
             if !ids.isEmpty {

@@ -7,75 +7,93 @@ struct Sidebar: View {
     let repo: Repository
     @State private var hiddenGroups: Set<String> = ["Remotes", "Stashes", "Worktrees"]
     var body: some View {
-        Panel {
-            VStack(alignment: .leading, spacing: 15) {
-                HStack {
-                    SectionTitle(text: "Workspace")
-                    Spacer()
-                    GlyphButton(symbol: "plus", label: "Open repository", action: model.chooseRepository)
-                }.padding(.horizontal, 5)
-                Button(action: model.chooseRepository) {
-                    HStack(spacing: 10) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 9).fill(Theme.soft).frame(width: 37, height: 37)
-                            Image(systemName: "folder.fill").font(.system(size: 15)).foregroundStyle(Theme.accent)
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(repo.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                            Text(repo.path.path.contains("/.gtree/") || repo.name == "Canopy" ? "Sample repository" : "Local repository")
-                                .font(.system(size: 10)).foregroundStyle(Theme.muted)
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 9)).foregroundStyle(Theme.muted)
-                    }.padding(9).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.canvas.opacity(0.56), in: RoundedRectangle(cornerRadius: 11))
-                        .overlay(RoundedRectangle(cornerRadius: 11).stroke(Theme.border))
-                }.buttonStyle(InteractiveStyle())
-                VStack(spacing: 4) {
-                    ForEach(WorkspaceTab.allCases, id: \.self) { tab in
-                        nav(tab, count: tab == .changes ? repo.changes.count : nil)
+        Panel(translucentOpacity: 0.34) {
+            GeometryReader { geometry in
+                if geometry.size.height < 450 {
+                    ScrollView {
+                        sidebarContent(compact: true).compactScrollbars()
                     }
+                } else {
+                    sidebarContent(compact: false)
                 }
-                Rectangle().fill(Theme.border).frame(height: 1)
-                HStack {
-                    SectionTitle(text: "References")
-                    Spacer()
-                    GlyphButton(symbol: "plus", label: "Create branch", action: model.newBranch)
-                }.padding(.horizontal, 5)
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 11) {
-                        refsGroup("Branches", "point.topleft.down.curvedto.point.bottomright.up", repo.refs.filter { $0.kind == "local" })
-                        refsGroup("Remotes", "network", repo.refs.filter { $0.kind == "remote" })
-                        refsGroup("Tags", "tag", repo.refs.filter { $0.kind == "tag" })
-                        groupHeader("Stashes", "archivebox", repo.stashes.count)
-                        if !hiddenGroups.contains("Stashes") {
-                            ForEach(repo.stashes) { stash in
-                                Button { model.confirm("Apply stash", "Restore \(stash.id) into your working tree.", action: .stashApply(stash.id)) } label: {
-                                    Text(stash.message).lineLimit(1).font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 13).padding(.vertical, 3)
-                                }.buttonStyle(InteractiveStyle())
-                            }
-                        }
-                        groupHeader("Worktrees", "square.on.square", repo.worktrees.count)
-                        if !hiddenGroups.contains("Worktrees") {
-                            ForEach(repo.worktrees, id: \.self) { path in
-                                Button { model.open(path) } label: {
-                                    Label(path.lastPathComponent, systemImage: "folder").lineLimit(1).font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                                        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 13).padding(.vertical, 3)
-                                }.buttonStyle(InteractiveStyle())
-                            }
-                        }
-                    }.padding(.bottom, 5)
-                }
-                HStack(spacing: 7) {
-                    Image(systemName: "lock.shield").foregroundStyle(Theme.muted)
-                    Text("Local workspace").font(.system(size: 10)).foregroundStyle(Theme.muted)
-                    Spacer()
-                    EmeraldDot()
-                }.padding(7)
             }
-            .padding(12).frame(maxHeight: .infinity, alignment: .top)
         }
+    }
+
+    private func sidebarContent(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack {
+                SectionTitle(text: "Workspace")
+                Spacer()
+                GlyphButton(symbol: "plus", label: "Open repository", action: model.chooseRepository)
+            }.padding(.horizontal, 5)
+            Button(action: model.chooseRepository) {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9).fill(Theme.soft).frame(width: 37, height: 37)
+                        Image(systemName: "folder.fill").font(.system(size: 15)).foregroundStyle(Theme.accent)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(repo.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                        Text(repo.path.path.contains("/.gtree/") || repo.name == "Canopy" ? "Sample repository" : "Local repository")
+                            .font(.system(size: 10)).foregroundStyle(Theme.muted)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 9)).foregroundStyle(Theme.muted)
+                }.padding(9).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.canvas.opacity(0.56), in: RoundedRectangle(cornerRadius: 11))
+                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(Theme.border))
+            }.buttonStyle(InteractiveStyle())
+            VStack(spacing: 4) {
+                ForEach(WorkspaceTab.allCases, id: \.self) { tab in
+                    nav(tab, count: tab == .changes ? repo.changes.count : nil)
+                }
+            }
+            Rectangle().fill(Theme.border).frame(height: 1)
+            HStack {
+                SectionTitle(text: "References")
+                Spacer()
+                GlyphButton(symbol: "plus", label: "Create branch", action: model.newBranch)
+            }.padding(.horizontal, 5)
+            if compact {
+                referenceGroups
+            } else {
+                ScrollView(showsIndicators: false) { referenceGroups }
+            }
+            HStack(spacing: 7) {
+                Image(systemName: "lock.shield").foregroundStyle(Theme.muted)
+                Text("Local workspace").font(.system(size: 10)).foregroundStyle(Theme.muted)
+                Spacer()
+                EmeraldDot()
+            }.padding(7)
+        }
+        .padding(12).frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var referenceGroups: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            refsGroup("Branches", "point.topleft.down.curvedto.point.bottomright.up", repo.refs.filter { $0.kind == "local" })
+            refsGroup("Remotes", "network", repo.refs.filter { $0.kind == "remote" })
+            refsGroup("Tags", "tag", repo.refs.filter { $0.kind == "tag" })
+            groupHeader("Stashes", "archivebox", repo.stashes.count)
+            if !hiddenGroups.contains("Stashes") {
+                ForEach(repo.stashes) { stash in
+                    Button { model.confirm("Apply stash", "Restore \(stash.id) into your working tree.", action: .stashApply(stash.id)) } label: {
+                        Text(stash.message).lineLimit(1).font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 13).padding(.vertical, 3)
+                    }.buttonStyle(InteractiveStyle())
+                }
+            }
+            groupHeader("Worktrees", "square.on.square", repo.worktrees.count)
+            if !hiddenGroups.contains("Worktrees") {
+                ForEach(repo.worktrees, id: \.self) { path in
+                    Button { model.open(path) } label: {
+                        Label(path.lastPathComponent, systemImage: "folder").lineLimit(1).font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 13).padding(.vertical, 3)
+                    }.buttonStyle(InteractiveStyle())
+                }
+            }
+        }.padding(.bottom, 5)
     }
 
     private func nav(_ tab: WorkspaceTab, count: Int?) -> some View {

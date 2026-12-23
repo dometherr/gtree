@@ -7,7 +7,11 @@ struct SplitDiffView: View {
     let wrap: Bool
     @Binding var selection: Set<Int>
     @State private var anchor: Int?
+    @State private var beforeScroll = PinnedHorizontalScroll()
+    @State private var afterScroll = PinnedHorizontalScroll()
+    @State private var columnViewportWidth: CGFloat = 0
     @FocusState private var focused: Bool
+    private let gutterWidth: CGFloat = 68
 
     private struct Pair: Identifiable {
         let id: Int
@@ -50,70 +54,108 @@ struct SplitDiffView: View {
 
     var body: some View {
         GeometryReader { geometry in
+            let rows = pairs
             let maxLine = CGFloat(lines.map { $0.text.count }.max() ?? 0) * 7.5 + 65
-            let width =
-                wrap ? max(130, geometry.size.width / 2) : max(maxLine, geometry.size.width / 2)
+            let width = wrap ? max(130, geometry.size.width / 2) : max(maxLine, geometry.size.width / 2)
+            let contentHeight = max(0, geometry.size.height - 29)
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
-                    Text("Before").frame(maxWidth: .infinity, alignment: .leading).padding(
-                        .leading, 14)
-                    Text("After").frame(maxWidth: .infinity, alignment: .leading).padding(
-                        .leading, 14)
-                }.font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.secondary)
-                    .frame(height: 29).background(Theme.panelRaised.opacity(0.7))
-                if wrap {
+                    Text("Before").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14)
+                    Text("After").frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 14)
+                }
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Theme.secondary)
+                .frame(height: 29)
+                .background(Theme.panelRaised.opacity(0.7))
 
-                    ScrollView(.vertical) {
-                        LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(pairs) { pair in
-                                if let metadata = pair.metadata {
-                                    Text(metadata.text).font(
-                                        .system(size: 10, weight: .medium, design: .monospaced)
-                                    )
-                                    .foregroundStyle(Theme.violet).padding(8)
-                                    .frame(maxWidth: .infinity, alignment: .leading).background(
-                                        Theme.panelRaised.opacity(0.6))
-                                } else {
-                                    HStack(alignment: .top, spacing: 0) {
-                                        cell(pair.old, old: true, width: width)
-                                        Rectangle().fill(Theme.border.opacity(0.6)).frame(width: 1)
-                                        cell(pair.new, old: false, width: width - 1)
-                                    }.fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if wrap {
+                        ScrollView(.vertical) {
+                            LazyVStack(alignment: .leading, spacing: 0) {
+                                ForEach(rows) { pair in
+                                    if let metadata = pair.metadata {
+                                        Text(metadata.text)
+                                            .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                            .foregroundStyle(Theme.violet).padding(8)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(Theme.panelRaised.opacity(0.6))
+                                    } else {
+                                        HStack(alignment: .top, spacing: 0) {
+                                            cell(pair.old, old: true, width: width)
+                                            cell(pair.new, old: false, width: width)
+                                        }.fixedSize(horizontal: false, vertical: true)
+                                    }
                                 }
                             }
-                        }.frame(minWidth: 2 * width, alignment: .leading)
+                            .frame(minWidth: 2 * width, minHeight: contentHeight, alignment: .topLeading)
+                            .compactScrollbars()
+                        }
+                    } else {
+                        unwrappedColumns(rows: rows, width: width, viewport: geometry.size.width, height: contentHeight)
                     }
-                } else {
-                    unwrappedColumns(width: width, viewport: geometry.size.width)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Theme.canvas.opacity(0.25))
+                .overlay {
+                    Rectangle().fill(Theme.border.opacity(0.6)).frame(width: 1)
+                        .allowsHitTesting(false)
                 }
             }
         }.focusable()
             .focused($focused)
             .focusEffectDisabled()
             .onCopyCommand {
-                let text = lines.filter { selection.contains($0.id) }.map(\.clipboardText).joined(
-                    separator: "\n")
+                let text = lines.filter { selection.contains($0.id) }.map(\.clipboardText).joined(separator: "\n")
                 return text.isEmpty ? [] : [NSItemProvider(object: text as NSString)]
             }
     }
 
-    private func unwrappedColumns(width: CGFloat, viewport: CGFloat) -> some View {
-        ScrollView(.vertical) {
-            HStack(alignment: .top, spacing: 0) {
-                unwrappedColumn(old: true, width: width, viewportWidth: viewport / 2).frame(width: viewport / 2).overlay(
-                    alignment: .trailing
-                ) { Rectangle().fill(Theme.border.opacity(0.6)).frame(width: 1) }
-                unwrappedColumn(old: false, width: width, viewportWidth: viewport / 2).frame(width: viewport / 2)
+    private func unwrappedColumns(rows: [Pair], width: CGFloat, viewport: CGFloat, height: CGFloat) -> some View {
+        let scrollbarHeight = PinnedHorizontalScroll.height
+        let visibleHeight = max(0, height - scrollbarHeight)
+        let rowsHeight = rows.reduce(CGFloat.zero) { $0 + ($1.metadata == nil ? 25 : 29) }
+        let columnHeight = max(rowsHeight, visibleHeight)
+        let footerWidth = columnViewportWidth > 0 ? min(viewport, columnViewportWidth) : viewport
+        return VStack(spacing: 0) {
+            ScrollView(.vertical) {
+                GeometryReader { geometry in
+                    let paneWidth = geometry.size.width / 2
+                    HStack(alignment: .top, spacing: 0) {
+                        unwrappedColumn(rows: rows, old: true, width: width, viewportWidth: paneWidth,
+                                        height: columnHeight, scroll: beforeScroll)
+                        unwrappedColumn(rows: rows, old: false, width: width, viewportWidth: paneWidth,
+                                        height: columnHeight, scroll: afterScroll)
+                    }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnViewportWidth = $0 }
+                }
+                .frame(height: columnHeight)
+                .compactScrollbars()
             }
+            .frame(height: visibleHeight)
+            HStack(spacing: 0) {
+                horizontalBar(beforeScroll, label: "Scroll before horizontally", width: footerWidth / 2)
+                horizontalBar(afterScroll, label: "Scroll after horizontally", width: footerWidth / 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: scrollbarHeight)
         }
     }
+
+    private func horizontalBar(_ scroll: PinnedHorizontalScroll, label: String, width: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: min(gutterWidth, width))
+            PinnedHorizontalScroller(controller: scroll, label: label)
+                .frame(width: max(0, width - gutterWidth), height: PinnedHorizontalScroll.height)
+        }.frame(width: width)
+    }
+
     // Both stacks use matching row heights so the gutter stays aligned while content scrolls.
-    private func unwrappedColumn(old: Bool, width: CGFloat, viewportWidth: CGFloat) -> some View {
-        let gutterWidth: CGFloat = 68
+    private func unwrappedColumn(rows: [Pair], old: Bool, width: CGFloat, viewportWidth: CGFloat,
+                                 height: CGFloat, scroll: PinnedHorizontalScroll) -> some View {
         let contentWidth = max(1, width - gutterWidth)
         return HStack(alignment: .top, spacing: 0) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(pairs) { pair in
+                ForEach(rows) { pair in
                     if pair.metadata != nil {
                         Theme.panelRaised.opacity(0.6).frame(width: gutterWidth, height: 29)
                     } else {
@@ -121,10 +163,11 @@ struct SplitDiffView: View {
                             .frame(height: 25)
                     }
                 }
-            }.frame(width: gutterWidth, alignment: .leading)
-            ScrollView(.horizontal) {
+            }
+            .frame(width: gutterWidth, height: height, alignment: .topLeading)
+            ScrollView(.horizontal, showsIndicators: false) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(pairs) { pair in
+                    ForEach(rows) { pair in
                         if let metadata = pair.metadata {
                             Text(metadata.text)
                                 .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -136,9 +179,13 @@ struct SplitDiffView: View {
                                 .frame(height: 25)
                         }
                     }
-                }.frame(width: contentWidth, alignment: .leading)
-            }.frame(width: max(1, viewportWidth - gutterWidth))
+                }
+                .frame(width: contentWidth, height: height, alignment: .topLeading)
+                .background(PinnedScrollAttachment(controller: scroll).frame(width: 0, height: 0))
+            }
+            .frame(width: max(1, viewportWidth - gutterWidth), height: height, alignment: .topLeading)
         }
+        .frame(width: viewportWidth, height: height, alignment: .topLeading)
     }
 
     private func cell(_ line: DiffLine?, old: Bool, width: CGFloat, showGutter: Bool = true, showContent: Bool = true) -> some View {
@@ -146,6 +193,7 @@ struct SplitDiffView: View {
         let tint =
             line?.kind == .addition
             ? Theme.accent : line?.kind == .deletion ? Theme.red : Theme.muted
+        let backgroundTint = line?.kind == .addition ? Theme.diffAdded : Theme.diffRemoved
         return HStack(alignment: .top, spacing: 7) {
             if let line {
                 if showGutter {
@@ -165,11 +213,14 @@ struct SplitDiffView: View {
             Spacer(minLength: 0)
         }.padding(.vertical, 5).padding(.horizontal, 6)
             .frame(width: width, alignment: .leading).frame(maxHeight: .infinity, alignment: .top)
-            .background(
-                selected
-                    ? Theme.accent.opacity(0.17)
-                    : line?.isChange == true ? tint.opacity(0.055) : Theme.canvas.opacity(0.25)
-            )
+            .background {
+                if line?.isChange == true {
+                    backgroundTint.opacity(Theme.diffBackgroundOpacity)
+                }
+                if selected {
+                    (line?.isChange == true ? Color.white : Theme.accent).opacity(0.17)
+                }
+            }
             .contentShape(Rectangle())
             .onTapGesture { if let line { choose(line) } }
             .contextMenu {

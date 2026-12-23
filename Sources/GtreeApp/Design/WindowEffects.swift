@@ -19,7 +19,7 @@ struct WorkspaceBackdrop: View {
         ZStack {
             if translucent {
                 WindowMaterialView(enabled: true)
-                Theme.window.opacity(0.51)
+                Theme.window.opacity(0.40)
                 LinearGradient(colors: [Color.white.opacity(0.035), .clear, Color.black.opacity(0.11)],
                     startPoint: .topLeading, endPoint: .bottomTrailing)
                 RadialGradient(colors: [Theme.accent.opacity(0.045), .clear], center: .topLeading,
@@ -39,7 +39,7 @@ private struct WindowMaterialView: NSViewRepresentable {
         let view = MaterialView()
         view.material = .hudWindow
         view.blendingMode = .behindWindow
-        view.state = .followsWindowActiveState
+        view.state = enabled ? .active : .followsWindowActiveState
         view.appearance = NSAppearance(named: .darkAqua)
         view.enabled = enabled
         return view
@@ -59,11 +59,14 @@ private struct WindowMaterialView: NSViewRepresentable {
         }
 
         func configureWindow() {
+            let desiredState: NSVisualEffectView.State = enabled ? .active : .followsWindowActiveState
+            if state != desiredState { state = desiredState }
             guard let window else { return }
-            window.isOpaque = !enabled
-            window.backgroundColor = enabled ? .clear : NSColor(srgbRed: 0.047, green: 0.051, blue: 0.063, alpha: 1)
-            window.titlebarAppearsTransparent = enabled
-            window.hasShadow = true
+            let background: NSColor = enabled ? .clear : NSColor(srgbRed: 0.047, green: 0.051, blue: 0.063, alpha: 1)
+            if window.isOpaque != !enabled { window.isOpaque = !enabled }
+            if window.backgroundColor != background { window.backgroundColor = background }
+            if window.titlebarAppearsTransparent != enabled { window.titlebarAppearsTransparent = enabled }
+            if !window.hasShadow { window.hasShadow = true }
         }
     }
 }

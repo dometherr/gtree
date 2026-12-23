@@ -13,6 +13,8 @@ enum Theme {
     static let canvas = Color(hex: 0x111216)
     static let panel = Color(hex: 0x15171C)
     static let panelRaised = Color(hex: 0x1C1E24)
+    static let document = Color(hex: 0x17191E)
+    static let documentGutter = Color(hex: 0x121419)
     static let soft = Color(hex: 0x23262D)
     static let border = Color(hex: 0x2A2D35)
     static let text = Color(hex: 0xF1F2F5)
@@ -22,6 +24,9 @@ enum Theme {
     static let amber = Color(hex: 0xEAB765)
     static let red = Color(hex: 0xF47E88)
     static let violet = Color(hex: 0xA18BFF)
+    static let diffAdded = Color(hex: 0x18D68D)
+    static let diffRemoved = Color(hex: 0xEF5264)
+    static let diffBackgroundOpacity = 0.16
 }
 
 struct SoftButton: ButtonStyle {
@@ -68,7 +73,7 @@ struct GlyphButton: View {
                 .foregroundStyle(Theme.secondary).frame(width: 30, height: 30)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(InteractiveStyle())
+        .buttonStyle(InteractiveStyle(radius: 10, animatedControl: true))
         .help(label)
         .accessibilityLabel(label)
     }
@@ -102,11 +107,12 @@ struct SectionTitle: View {
 
 struct Panel<Content: View>: View {
     @Environment(\.translucentWorkspace) private var translucent
+    var translucentOpacity: Double = 0.54
     @ViewBuilder let content: Content
     var body: some View {
         content.clipShape(RoundedRectangle(cornerRadius: 13))
             .background {
-                RoundedRectangle(cornerRadius: 13).fill(Theme.panel.opacity(translucent ? 0.56 : 1))
+                RoundedRectangle(cornerRadius: 13).fill(Theme.panel.opacity(translucent ? translucentOpacity : 1))
                 if translucent {
                     RoundedRectangle(cornerRadius: 13).fill(LinearGradient(colors: [Color.white.opacity(0.035), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
@@ -119,11 +125,35 @@ struct Panel<Content: View>: View {
     }
 }
 
+/// A slightly denser surface for source and rendered documents, using the
+/// same rounded edges and subtle rim as the workspace panels.
+struct DocumentSurface: ViewModifier {
+    @Environment(\.translucentWorkspace) private var translucent
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        content
+            .clipShape(shape)
+            .background(Theme.document.opacity(translucent ? 0.64 : 1), in: shape)
+            .overlay {
+                shape.strokeBorder(
+                    LinearGradient(colors: [Color.white.opacity(translucent ? 0.14 : 0.07), Theme.border.opacity(0.55)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+extension View {
+    func documentSurface() -> some View { modifier(DocumentSurface()) }
+}
+
 struct InteractiveStyle: ButtonStyle {
     var radius: CGFloat = 7
     var highlight = true
+    var animatedControl = false
     func makeBody(configuration: Configuration) -> some View {
-        HoverTarget(pressed: configuration.isPressed, radius: radius, highlight: highlight) {
+        HoverTarget(pressed: configuration.isPressed, radius: radius, highlight: highlight, animatedControl: animatedControl) {
             configuration.label
         }
     }
@@ -136,6 +166,7 @@ private struct HoverTarget<Content: View>: View {
     let pressed: Bool
     let radius: CGFloat
     let highlight: Bool
+    let animatedControl: Bool
     @ViewBuilder var content: Content
     var body: some View {
         content
@@ -146,13 +177,22 @@ private struct HoverTarget<Content: View>: View {
                     .allowsHitTesting(false)
             }
             .opacity(pressed ? 0.82 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: pressed)
+            .scaleEffect(controlScale)
+            .shadow(color: enabled && animatedControl && hovering ? Theme.accent.opacity(0.13) : .clear,
+                    radius: 7, y: 2)
+            .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.72), value: hovering)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.70), value: pressed)
             .onHover { inside in
                 hovering = inside
                 if enabled { (inside ? NSCursor.pointingHand : NSCursor.arrow).set() }
             }
             .onDisappear { if hovering { NSCursor.arrow.set() } }
+    }
+
+    private var controlScale: CGFloat {
+        guard animatedControl, enabled, !reduceMotion else { return 1 }
+        if pressed { return 0.92 }
+        return hovering ? 1.055 : 1
     }
 }
 

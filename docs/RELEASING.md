@@ -6,44 +6,42 @@ Gtree uses [Semantic Versioning](https://semver.org/) and annotated `vMAJOR.MINO
 
 - Assign the next version. Use a patch increment for compatible fixes, a minor increment for compatible features, and a major increment for breaking changes. During zero-major development, document any breaking changes explicitly.
 - Create `release/<version>` from the latest release on `main`. Update `CFBundleShortVersionString` and increment `CFBundleVersion` in `Packaging/Info.plist`.
-- Start each independent feature, fix or documentation branch from the release branch. For parallel work, use its common release preparation commit as the base. Validate each branch and squash merge it into the release branch after review. Resolve any integration conflicts on the release branch and repeat the affected checks.
+- Start each independent feature, fix or documentation branch from the release branch. For parallel work, use its common release preparation commit as the base. Validate each branch and merge it into the release branch with `git merge --no-ff` after review. Preserve feature commits and their branch topology, and delete the merged feature reference once it is safe. Resolve any integration conflicts on the release branch and repeat the affected checks.
 - Record user-facing changes in the changelog. Once the release is complete, move those entries under its version and run the full native tests and build, signature verification and UI smoke checks.
 - Run the local [security scan and review](SECURITY.md) on the integrated release branch before requesting maintainer review. Fix actionable findings, rerun the relevant tests and scans, and include the results and remaining risks in the pull request.
-- Create an annotated version tag on the final, tested release commit. A local tag is a release candidate until authorized for publication. Do not push the tag until `main` includes its commit.
+- Identify the final tested release candidate by its commit SHA in the release pull request. Wait for maintainer approval before merging the pull request or creating the published version tag.
 
 ```mermaid
 flowchart TD
     A[main · published version] --> B[release/next-version]
-    B --> F1[feat/history-squash]
-    B --> F2[feat/terminal]
-    B --> F3[feat/recent-repositories]
-    B --> F4[feat/sidebar-rail]
-    F1 -->|Reviewed squash| C[Release integration]
-    F2 -->|Reviewed squash| C
-    F3 -->|Reviewed squash| C
-    F4 -->|Reviewed squash| C
+    B --> F1[feat/workspace-controls]
+    B --> F2[feat/file-viewer]
+    B --> F3[feat/terminal-resize]
+    F1 -->|Reviewed no-ff merge| C[Release integration]
+    F2 -->|Reviewed no-ff merge| C
+    F3 -->|Reviewed no-ff merge| C
     C --> D[Native tests and UI validation]
     D --> S[Local security scan and review]
     S -->|Findings to resolve| C
-    S -->|Reviewed| E[Annotated version tag]
-    E -->|Approved fast-forward| G[main · next release]
-    G --> H[Publish source release manually]
+    S -->|Checks pass| E[Release pull request]
+    E -->|Approved squash merge| G[main · next release]
+    G --> T[Verify matching tree and create annotated tag]
+    T --> H[Publish source release manually]
 ```
 
 ## Tag and publish
 
-Once the maintainer approves publication, advance `main` to the tagged release commit using a fast-forward merge. Keep released tags immutable. For example:
+After maintainer approval, squash merge the reviewed release pull request into `main`. Fetch the result, verify its tree is identical to the tested candidate, and create the annotated version tag on the merged release commit. Keep published tags immutable. For example:
 
 ```sh
-git switch release/0.5.0
-git tag -a v0.5.0 -m "Gtree v0.5.0"
 git switch main
-git merge --ff-only release/0.5.0
-git push origin main
-git push origin v0.5.0
+git pull --ff-only origin main
+git diff --exit-code release/0.6.0 main
+git tag -a v0.6.0 -m "Gtree v0.6.0"
+git push origin v0.6.0
 ```
 
-Before publication, locally verify that the tag matches the app version, has a changelog entry, and points to the tested release commit on `main`. Publish a GitHub Release manually if desired, using its changelog section and tagged source archives. GitHub Actions are disabled for Gtree and the project contains no hosted automation workflows. Use a new patch release to correct a published release.
+Run the tag commands only after the tree comparison succeeds and the maintainer authorizes publication. Verify that the tag matches the bundle version and changelog and points to the merged release commit. If the merged tree differs from the tested candidate, repeat validation and security review before tagging. Publish a GitHub Release manually if desired, using its changelog section and tagged source archives. GitHub Actions are disabled for Gtree and the project contains no hosted automation workflows. Use a new patch release to correct a published release.
 
 The local build script produces an ad-hoc signed macOS app for development and testing. A production downloadable app requires Developer ID signing and notarization. Source releases do not include the development app bundle.
 

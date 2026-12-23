@@ -13,7 +13,7 @@ git switch -c feat/branch-file-search
 
 Commit related changes together using concise Conventional Commit subjects, for example `feat(files): support branch file search`. Explain important decisions in the commit body. Keep generated builds, caches, temporary repositories, local configuration, credentials, and editor artifacts out of Git.
 
-Review the change against the active release branch and open a pull request to that branch when it is hosted. Describe the outcome, affected functionality, verification, observed limitations, and any user-facing changes. Resolve review feedback and ensure the native checks pass. Squash merge the approved change into the release branch with a descriptive conventional subject, then delete the feature branch when appropriate. Keep independent work isolated and fast-forward `main` only when the release is approved and tagged. Changes already integrated into `main` should be corrected with a new pull request or revert; do not rewrite shared history.
+Review the change against the active release branch and open a pull request to that branch when it is hosted. Describe the outcome, affected functionality, verification, observed limitations, and any user-facing changes. Resolve review feedback and ensure the native checks pass. Merge the approved change into the release branch using `git merge --no-ff` and a descriptive merge commit. This preserves the feature commits and their split-and-merge path in the release graph. Delete the integrated feature branch when appropriate. Keep independent work isolated and squash merge the release pull request into `main` only after maintainer approval. Tag the resulting release commit on `main` according to the release workflow. Changes already integrated into `main` should be corrected with a new pull request or revert; do not rewrite shared history.
 
 ## PDCA
 
@@ -37,7 +37,7 @@ git diff --check
 
 Use isolated Git fixtures or the sample repository for tests that mutate repository state. Exercise the normal app entry points for functionality changes, and keep any real repository inspection read-only unless the user authorizes changes.
 
-Run the validation scripts locally on the feature branch and repeat them on the integrated release branch. Record the results with the review before integrating. GitHub Actions are not used for this project. Configure squash merging and disallow force pushes on the published `main` branch in the repository settings.
+Run the validation scripts locally on the feature branch and repeat them on the integrated release branch. Record the results with the review before integrating. GitHub Actions are not used for this project. Allow merge commits for feature pull requests and squash merging for release pull requests. Disallow force pushes on the published `main` branch in the repository settings.
 
 Every release candidate requires a local security scan and manual review before maintainer review. Follow the [security review](SECURITY.md), resolve actionable findings, and record the checked commit, tool results, and residual risks in the release pull request. Recheck any subsequent changes to the candidate.
 

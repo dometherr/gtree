@@ -9,7 +9,7 @@
     color: var(--text);
     background: transparent;
 }
-* { box-sizing: border-box; }
+* { box-sizing: border-box; scrollbar-width: thin; }
 body { margin: 0; background: transparent; overflow-wrap: anywhere; }
 main { max-width: 1080px; margin: auto; padding: 30px clamp(20px, 4vw, 50px) 56px; }
 h1, h2, h3, h4, h5, h6 { color: #f1f2f5; line-height: 1.25; font-weight: 650; margin: 1.65em 0 .6em; scroll-margin: 24px; }

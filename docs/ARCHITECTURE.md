@@ -58,11 +58,11 @@ The terminal uses SwiftTerm 1.19.0 with a local login shell and a pseudo-termina
 
 Each open repository keeps its own terminal session. The launch location resolves an existing worktree for a selected local branch, otherwise it uses the active checkout. Browsing branches, tags or remote references never creates a worktree or switches the checked-out branch. Hiding the terminal preserves the shell, while closing its session or repository terminates it.
 
-The terminal output delegate forwards PTY input and resize events while denying programmatic clipboard reads and writes. Normal user-initiated clipboard operations use the native terminal view. Terminal links are limited to web and email URL schemes. See the [security review](SECURITY.md) for the local Git and shell trust boundary.
+The terminal panel persists its preferred height and clamps it to the available workspace. Its native divider resizes the same shell session and can reset the height. The terminal output delegate forwards PTY input and resize events while denying programmatic clipboard reads and writes. Normal user-initiated clipboard operations use the native terminal view. Terminal links are limited to web and email URL schemes. See the [security review](SECURITY.md) for the local Git and shell trust boundary.
 
 ## Branch file browsing
 
-Branch browsing reads immutable Git tree and blob objects. The selected reference resolves to its current commit ID, and the browser lists folders and all committed files using NUL-delimited tree output. Files are previewed directly from their blob object IDs. The checked-out branch, index and working tree remain independent of the browser selection. Preview reads are bounded to 2 MB and binary data is handled separately from UTF-8 text.
+Branch browsing reads immutable Git tree and blob objects. The selected reference resolves to its current commit ID, and the browser lists folders and all committed files using NUL-delimited tree output. Files are previewed directly from their blob object IDs. The checked-out branch, index and working tree remain independent of the browser selection. Preview reads are bounded to 2 MB and binary data is handled separately from UTF-8 text. AppKit stores exact source text for selection and syntax highlighting, while a clipped sibling view renders the visible line numbers outside the text storage.
 
 ## Line-level operations
 
@@ -89,7 +89,7 @@ Build and run the Swift Testing suite using isolated real Git repositories. Veri
 
 ### Act
 
-Keep iterating against observed usability issues. Remaining product work includes an explicit merge/rebase/conflict editor, hunk-oriented operations, Git reflog recovery history, comprehensive remote and authentication workflows, and broader accessibility/performance and distribution testing. The local app is ad-hoc signed; external distribution would require a Developer ID signature and notarization.
+Keep iterating against observed usability issues. Remaining product work includes a local branch merge review with explicit merge-commit, squash and fast-forward strategies, an explicit rebase/conflict editor, hunk-oriented operations, Git reflog recovery history, comprehensive remote and authentication workflows, and broader accessibility/performance and distribution testing. The local app is ad-hoc signed; external distribution would require a Developer ID signature and notarization.
 
 ## References
 

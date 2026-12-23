@@ -45,11 +45,12 @@ struct PaneDivider: View {
     let defaultWidth: Double
 
     var body: some View {
-        NativePaneHandle(renderedWidth: renderedWidth, resize: { requested in
+        NativePaneHandle(renderedSize: renderedWidth, resize: { requested in
             width = Double(max(minimum, min(maximum, requested)))
         }, direction: direction, reset: { width = defaultWidth })
             .frame(width: 10)
             .help("Drag to resize · double-click to reset")
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("Resize panel")
             .accessibilityValue("\(Int(renderedWidth)) points")
             .accessibilityAdjustableAction { adjustment in
@@ -58,27 +59,66 @@ struct PaneDivider: View {
     }
 }
 
+enum TerminalPanelSizing {
+    static let defaultHeight = 238.0
+    static let minimumHeight: CGFloat = 126
+
+    static func maximumHeight(in workspaceHeight: CGFloat, overviewVisible: Bool) -> CGFloat {
+        let workspaceReserve: CGFloat = overviewVisible ? 420 : 325
+        return max(minimumHeight, min(workspaceHeight * 0.65, workspaceHeight - workspaceReserve))
+    }
+
+    static func height(_ requested: Double, in workspaceHeight: CGFloat, overviewVisible: Bool) -> CGFloat {
+        min(max(minimumHeight, CGFloat(requested)), maximumHeight(in: workspaceHeight, overviewVisible: overviewVisible))
+    }
+}
+
+struct TerminalDivider: View {
+    @Binding var height: Double
+    let renderedHeight: CGFloat
+    let availableHeight: CGFloat
+    let overviewVisible: Bool
+
+    var body: some View {
+        NativePaneHandle(renderedSize: renderedHeight, resize: { requested in
+            height = Double(TerminalPanelSizing.height(Double(requested), in: availableHeight, overviewVisible: overviewVisible))
+        }, direction: 1, reset: { height = TerminalPanelSizing.defaultHeight }, axis: .vertical)
+            .frame(height: 10)
+            .help("Drag to resize terminal · double-click to reset")
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Resize terminal")
+            .accessibilityValue("\(Int(renderedHeight)) points")
+            .accessibilityAdjustableAction { adjustment in
+                let requested = Double(renderedHeight) + (adjustment == .increment ? 20 : -20)
+                height = Double(TerminalPanelSizing.height(requested, in: availableHeight, overviewVisible: overviewVisible))
+            }
+    }
+}
+
 private struct NativePaneHandle: NSViewRepresentable {
-    let renderedWidth: CGFloat
+    let renderedSize: CGFloat
     let resize: (CGFloat) -> Void
     let direction: CGFloat
     let reset: () -> Void
+    var axis: Axis = .horizontal
 
     func makeNSView(context: Context) -> Handle { Handle() }
     func updateNSView(_ view: Handle, context: Context) {
-        view.renderedWidth = renderedWidth
+        view.renderedSize = renderedSize
+        view.axis = axis
         view.resize = resize
         view.direction = direction
         view.reset = reset
     }
 
     final class Handle: NSView {
-        var renderedWidth: CGFloat = 0
+        var renderedSize: CGFloat = 0
+        var axis: Axis = .horizontal
         var resize: ((CGFloat) -> Void)?
         var direction: CGFloat = 1
         var reset: (() -> Void)?
-        private var startWidth: CGFloat?
-        private var startX: CGFloat = 0
+        private var startSize: CGFloat?
+        private var startCoordinate: CGFloat = 0
         private var hovered = false
         private var tracking: NSTrackingArea?
 
@@ -92,24 +132,33 @@ private struct NativePaneHandle: NSViewRepresentable {
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-        override func resetCursorRects() {
-            addCursorRect(bounds, cursor: .resizeLeftRight)
+        private var resizeCursor: NSCursor { axis == .horizontal ? .resizeLeftRight : .resizeUpDown }
+
+        private func coordinate(of event: NSEvent) -> CGFloat {
+            axis == .horizontal ? event.locationInWindow.x : event.locationInWindow.y
         }
 
-        override func cursorUpdate(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: resizeCursor)
+        }
+
+        override func cursorUpdate(with event: NSEvent) { resizeCursor.set() }
 
         override func mouseEntered(with event: NSEvent) {
-            hovered = true; needsDisplay = true; NSCursor.resizeLeftRight.set()
+            hovered = true; needsDisplay = true; resizeCursor.set()
         }
 
         override func mouseExited(with event: NSEvent) {
             hovered = false; needsDisplay = true
-            if startWidth == nil { NSCursor.arrow.set() }
+            if startSize == nil { NSCursor.arrow.set() }
         }
 
         override func draw(_ dirtyRect: NSRect) {
-            let grip = NSBezierPath(roundedRect: NSRect(x: bounds.midX - 1, y: bounds.midY - 20, width: 2, height: 40), xRadius: 1, yRadius: 1)
-            if hovered || startWidth != nil {
+            let gripRect = axis == .horizontal
+                ? NSRect(x: bounds.midX - 1, y: bounds.midY - 20, width: 2, height: 40)
+                : NSRect(x: bounds.midX - 20, y: bounds.midY - 1, width: 40, height: 2)
+            let grip = NSBezierPath(roundedRect: gripRect, xRadius: 1, yRadius: 1)
+            if hovered || startSize != nil {
                 NSColor(srgbRed: 0.13, green: 0.90, blue: 0.63, alpha: 1).setFill()
             } else { NSColor(srgbRed: 0.16, green: 0.18, blue: 0.21, alpha: 1).setFill() }
             grip.fill()
@@ -117,19 +166,19 @@ private struct NativePaneHandle: NSViewRepresentable {
 
         override func mouseDown(with event: NSEvent) {
             if event.clickCount == 2 { reset?(); return }
-            startWidth = renderedWidth
-            startX = event.locationInWindow.x
-            NSCursor.resizeLeftRight.set()
+            startSize = renderedSize
+            startCoordinate = coordinate(of: event)
+            resizeCursor.set()
             needsDisplay = true
         }
 
         override func mouseDragged(with event: NSEvent) {
-            guard let startWidth else { return }
-            resize?(startWidth + (event.locationInWindow.x - startX) * direction)
+            guard let startSize else { return }
+            resize?(startSize + (coordinate(of: event) - startCoordinate) * direction)
         }
 
         override func mouseUp(with event: NSEvent) {
-            startWidth = nil; needsDisplay = true
+            startSize = nil; needsDisplay = true
             if !hovered { NSCursor.arrow.set() }
         }
     }

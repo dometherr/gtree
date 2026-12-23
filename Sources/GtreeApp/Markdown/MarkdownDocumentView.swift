@@ -67,6 +67,7 @@ private struct MarkdownWebView: NSViewRepresentable {
     let onRepositoryLink: ((String) -> Void)?
     let repositoryImage: ((String) async -> String?)?
     @Binding var failure: String?
+    @Environment(\.translucentWorkspace) private var translucent
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -77,7 +78,7 @@ private struct MarkdownWebView: NSViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "documentImage")
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
-        webView.underPageBackgroundColor = NSColor(srgbRed: 0.09, green: 0.10, blue: 0.12, alpha: 1)
+        webView.underPageBackgroundColor = NSColor(Theme.document).withAlphaComponent(translucent ? 0.62 : 1)
         webView.allowsMagnification = true
         webView.setAccessibilityLabel("Rendered Markdown")
 
@@ -95,6 +96,8 @@ private struct MarkdownWebView: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.parent = self
+        let background = NSColor(Theme.document).withAlphaComponent(translucent ? 0.62 : 1)
+        if webView.underPageBackgroundColor != background { webView.underPageBackgroundColor = background }
         context.coordinator.renderIfNeeded(in: webView)
     }
 

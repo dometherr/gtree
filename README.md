@@ -22,18 +22,18 @@ The build script packages the Swift executable, application icon and local docum
 ## Workspace
 
 - Open one or more Git repositories with the native folder picker. Each gets an independent tab. Gtree restores open tabs and per-repository commit drafts on launch. Use **Recent repositories** or **File → Open Recent** to reopen a closed repository.
-- Drag or double-click panel dividers to adjust or reset widths. Collapse the sidebar to a compact icon rail that retains navigation and actions. Use the toolbar to toggle panels and the **More** menu for width presets, window zoom and translucency.
+- Drag or double-click panel dividers to adjust or reset widths. Collapse the sidebar to a compact icon rail using the sidebar icon in the floating palette or Command-Option-1. The palette includes Git actions, panel toggles, Quick Actions (Command-K), and the **More** menu for width presets, window zoom and translucency. Drag the dotted grip to reposition the palette or double-click it to reset.
 - Browse or search commit history, load additional history, view branches and tags, and open individual committed-file patches.
 - Open **Files** to explore all committed files and folders at the selected branch, remote reference or tag. Choose a branch in the file browser or right-click a reference and choose **Browse files**. Search paths and preview or copy file contents without switching branches.
 - Markdown files open in **Preview** mode with formatted documentation, tables, repository images and Mermaid diagrams. Use **Source** to inspect the highlighted Markdown, and use diagram controls to zoom or fit wide diagrams. Document links and image paths in Files resolve against the selected Git snapshot. Rendering works offline with bundled dependencies; remote images are omitted.
 - Review staged and unstaged files with collapsible folder groups and file filtering. Gtree refreshes repository state while its window is active.
 - Stage or unstage all or individual files, commit, create and switch branches, merge, apply stashes, fetch, pull and push.
 - Right-click a commit in History and choose **Merge with…** to squash contiguous commits on the checked-out local branch. Select the newest commit to include, review the proposed rewrite and confirm. This requires a clean working tree and a linear history segment.
-- Open the native terminal using its toolbar button or Command-J. It opens in the repository or an existing worktree for the selected local branch. Branch browsing leaves the current checkout untouched. Hiding the terminal preserves its shell session.
+- Open the native terminal using the floating palette or Command-J. Drag its top divider to resize it vertically, or double-click to restore its default height. It opens in the repository or an existing worktree for the selected local branch. Branch browsing leaves the current checkout untouched. Hiding the terminal preserves its shell session.
 
 ## Branch files and documentation
 
-Browse the complete tree at a selected commit, branch or tag. The source viewer displays line numbers and syntax highlighting, and reads committed file content directly from Git.
+Browse the complete tree at a selected commit, branch or tag. The source viewer reads committed file content directly from Git and displays syntax highlighting on a gently translucent, rounded document surface. Its fixed line-number gutter stays outside selectable source text.
 
 ![Syntax-highlighted committed JavaScript in Canopy's branch file browser](docs/screenshots/source.jpg)
 
