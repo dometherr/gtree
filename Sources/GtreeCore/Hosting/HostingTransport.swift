@@ -49,7 +49,7 @@ public struct HostingTransport: Sendable {
         request.httpBody = json
         if let json, json.count > maxResponseBytes { throw HostingFailure.invalidResponse }
         if json != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(provider == .github && path != "/graphql" ? "application/vnd.github+json" : "application/json", forHTTPHeaderField: "Accept")
         request.setValue("Gtree", forHTTPHeaderField: "User-Agent")
         if provider == .github { request.setValue("2026-03-10", forHTTPHeaderField: "X-GitHub-Api-Version") }
         if let token {
