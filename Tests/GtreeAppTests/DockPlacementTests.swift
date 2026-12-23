@@ -33,16 +33,4 @@ struct DockPlacementTests {
         let compact = DockPlacement(workspace: CGSize(width: 850, height: 560), dock: CGSize(width: 450, height: 40))
         #expect(compact.center(x: Double(saved.x), y: Double(saved.y)) == CGPoint(x: 617, y: 28))
     }
-
-    @Test func protectsPreviewHeadersOnlyWhenTheDockOverlaps() {
-        let placement = DockPlacement(workspace: CGSize(width: 1_200, height: 850), dock: CGSize(width: 450, height: 46))
-        let dock = placement.frame(x: DockPlacement.defaultX, y: DockPlacement.defaultY)
-        let collapsed = CGRect(x: 260, y: 49, width: 620, height: 120)
-        let expanded = collapsed.offsetBy(dx: 0, dy: 120)
-        #expect(DockPlacement.headerClearance(header: collapsed, dock: dock) == dock.maxY + 8 - collapsed.minY)
-        #expect(DockPlacement.headerClearance(header: expanded, dock: dock) == 0)
-        #expect(DockPlacement.headerClearance(header: collapsed, dock: dock.offsetBy(dx: 0, dy: 300)) == 0)
-        #expect(DockPlacement.headerClearance(header: collapsed, dock: dock.offsetBy(dx: 900, dy: 0)) == 0)
-        #expect(DockPlacement.headerClearance(header: collapsed, dock: .zero) == 0)
-    }
 }

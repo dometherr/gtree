@@ -30,9 +30,6 @@ struct DiffWorkspace: View {
     @ObservedObject var model: WorkspaceModel
     @Binding var mode: PreviewMode
     let scrollCache: DiffScrollCache
-    let dockFrame: CGRect
-    @State private var panelFrame = CGRect.zero
-    @State private var headerHeight: CGFloat = 0
     @State private var wrap = true
     @State private var renderedMarkdown = true
     @State private var selection: Set<Int> = []
@@ -53,37 +50,23 @@ struct DiffWorkspace: View {
         return document.supportsLineActions && file.change.supportsLineActions
     }
 
-    private var headerClearance: CGFloat {
-        let header = CGRect(x: panelFrame.minX, y: panelFrame.minY, width: panelFrame.width,
-                            height: min(panelFrame.height, headerHeight))
-        return DockPlacement.headerClearance(header: header, dock: dockFrame)
-    }
-
     var body: some View {
         Panel {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if let path {
-                        header(path)
-                        if mode != .file { selectionBar }
-                    } else {
-                        HStack(spacing: 8) {
-                            historyButton
-                            Text("Working changes").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                            Spacer(minLength: 0)
-                        }.padding(12)
-                    }
-                }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
-                if path != nil { preview }
-                else {
+                if let path {
+                    header(path)
+                    if mode != .file { selectionBar }
+                    preview
+                } else {
+                    HStack(spacing: 8) {
+                        historyButton
+                        Text("Working changes").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                        Spacer(minLength: 0)
+                    }.padding(12)
                     placeholder("Choose a changed file", "Select a file in the changes panel to inspect its patch.", symbol: "doc.text.magnifyingglass")
                 }
-            }
-            .padding(.top, headerClearance)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("workspaceDockLayout")) } action: { panelFrame = $0 }
         .onChange(of: previewKey) { _, _ in
             selection = []; sourceSelection = []
             if mode == .file && path != nil { model.loadFileContents() }
