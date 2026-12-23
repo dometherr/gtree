@@ -39,6 +39,13 @@ public struct GitHubReviewProvider: HostedReviewProvider {
         return HostedReviewCapabilities(mergeMethods: methods, requestChanges: true, canResolveDiscussions: true)
     }
 
+    public func branches() async throws -> HostedBranchCatalog {
+        async let entries: [Branch] = pages("/branches")
+        async let info: Project = decode(try await fetch(""))
+        let (branches, project) = try await (entries, info)
+        return HostedBranchCatalog(names: branches.map(\.name), defaultBranch: project.defaultBranch)
+    }
+
     public func branchRevision(source: String, target: String) async throws -> HostedRevision {
         guard !source.isEmpty, !target.isEmpty, source != target, source != ".", source != "..", target != ".", target != ".." else { throw HostedReviewFailure.invalidInput }
         async let head = branch(source)
@@ -236,7 +243,7 @@ private extension GitHubReviewProvider {
         let mergeable: Bool?; let mergeableState: String?
         let changedFiles: Int?
     }
-    struct Project: Decodable { let allowMergeCommit: Bool?; let allowSquashMerge: Bool?; let allowRebaseMerge: Bool? }
+    struct Project: Decodable { let defaultBranch: String?; let allowMergeCommit: Bool?; let allowSquashMerge: Bool?; let allowRebaseMerge: Bool? }
     struct Branch: Decodable { struct Commit: Decodable { let sha: String }; let name: String; let commit: Commit }
     struct File: Decodable { let filename: String; let previousFilename: String?; let status: String; let patch: String?; let additions: Int; let deletions: Int }
     struct InlineComment: Decodable { let id: Int64; let nodeId: String?; let user: User?; let body: String; let path: String; let line: Int?; let side: String?; let commitId: String; let inReplyToId: Int64? }

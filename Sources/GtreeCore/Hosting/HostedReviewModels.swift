@@ -132,12 +132,23 @@ public enum HostedReviewFailure: LocalizedError, Equatable, Sendable {
     }
 }
 
+public struct HostedBranchCatalog: Equatable, Sendable {
+    public let names: [String]
+    public let defaultBranch: String?
+
+    init(names: [String], defaultBranch: String?) {
+        self.names = Array(Set(names.filter { !$0.isEmpty })).sorted()
+        self.defaultBranch = defaultBranch.flatMap { names.contains($0) ? $0 : nil }
+    }
+}
+
 public protocol HostedReviewProvider: Sendable {
     var repository: HostedRepository { get }
     var account: HostingAccount { get }
     func list(state: HostedRequestState, page: Int) async throws -> HostedRequestPage
     func detail(_ number: Int) async throws -> HostedReviewRequest
     func capabilities() async throws -> HostedReviewCapabilities
+    func branches() async throws -> HostedBranchCatalog
     func branchRevision(source: String, target: String) async throws -> HostedRevision
     func files(_ request: HostedReviewRequest) async throws -> [HostedReviewFile]
     func discussions(_ request: HostedReviewRequest) async throws -> [HostedDiscussion]

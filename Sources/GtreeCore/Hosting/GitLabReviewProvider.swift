@@ -36,6 +36,13 @@ public struct GitLabReviewProvider: HostedReviewProvider {
         return HostedReviewCapabilities(mergeMethods: methods, requestChanges: true, canResolveDiscussions: true)
     }
 
+    public func branches() async throws -> HostedBranchCatalog {
+        async let entries: [Branch] = pages("/repository/branches")
+        async let info: Project = decode(try await fetch(""))
+        let (branches, project) = try await (entries, info)
+        return HostedBranchCatalog(names: branches.map(\.name), defaultBranch: project.defaultBranch)
+    }
+
     public func branchRevision(source: String, target: String) async throws -> HostedRevision {
         guard !source.isEmpty, !target.isEmpty, source != target, source != ".", source != "..", target != ".", target != ".." else { throw HostedReviewFailure.invalidInput }
         async let head = branch(source)
@@ -206,10 +213,29 @@ public struct GitLabReviewProvider: HostedReviewProvider {
 
     private func pages<T: Decodable>(_ suffix: String) async throws -> [T] {
         var all: [T] = []
+        var cursor: String?
+        var seenCursors = Set<String>()
         for page in 1...30 {
-            let response = try await fetch(suffix, query: paging(page))
+            let query = cursor.map {
+                [URLQueryItem(name: "per_page", value: "100"), URLQueryItem(name: "page_token", value: $0)]
+            } ?? paging(page)
+            let response = try await fetch(suffix, query: query)
             all += try decode(response) as [T]
             if !hasNext(response) { return all }
+            if let link = response.headers["link"],
+               let next = link.split(separator: ",").first(where: { $0.contains("rel=\"next\"") }),
+               let start = next.firstIndex(of: "<"), let end = next.firstIndex(of: ">"), start < end,
+               let url = URLComponents(string: String(next[next.index(after: start)..<end])),
+               let token = url.queryItems?.first(where: { $0.name == "page_token" })?.value {
+                // Reuse only the opaque cursor on our existing trusted provider endpoint.
+                // Never forward credentials to the address supplied by a pagination link.
+                guard !token.isEmpty, token.utf8.count <= 4096, seenCursors.insert(token).inserted else {
+                    throw HostedReviewFailure.incompleteResult
+                }
+                cursor = token
+            } else if cursor != nil {
+                throw HostedReviewFailure.incompleteResult
+            }
         }
         throw HostedReviewFailure.incompleteResult
     }
@@ -235,7 +261,7 @@ private extension GitLabReviewProvider {
         let sourceBranch: String; let targetBranch: String; let projectId: Int64; let sourceProjectId: Int64?; let targetProjectId: Int64
         let sha: String?; let diffRefs: DiffRefs?; let draft: Bool?; let detailedMergeStatus: String?; let changesCount: String?
     }
-    struct Project: Decodable { let squashOption: String? }
+    struct Project: Decodable { let defaultBranch: String?; let squashOption: String? }
     struct Branch: Decodable { struct Commit: Decodable { let id: String }; let name: String; let commit: Commit }
     struct File: Decodable {
         let oldPath: String; let newPath: String; let diff: String?; let newFile: Bool; let renamedFile: Bool; let deletedFile: Bool

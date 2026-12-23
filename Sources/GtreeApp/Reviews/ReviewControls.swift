@@ -36,33 +36,50 @@ struct ReviewChooser<Option: Hashable, Row: View>: View {
     let options: [Option]
     let selection: Option?
     let action: (Option) -> Void
+    var searchText: ((Option) -> String)? = nil
+    var expanded = false
     @ViewBuilder let row: (Option) -> Row
     @State private var presented = false
+    @State private var query = ""
 
     var body: some View {
-        Button { presented.toggle() } label: {
+        Button { query = ""; presented.toggle() } label: {
             HStack(spacing: 6) {
                 if !symbol.isEmpty { Image(systemName: symbol) }
                 Text(label).lineLimit(1).truncationMode(.middle)
+                if expanded { Spacer(minLength: 6) }
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
             }
         }
-        .buttonStyle(SoftButton(active: presented, compact: true))
+        .buttonStyle(SoftButton(active: presented, compact: !expanded))
         .popover(isPresented: $presented, arrowEdge: .bottom) {
-            ViewThatFits(in: .vertical) {
-                choices.fixedSize(horizontal: false, vertical: true)
-                ScrollView { choices }.compactScrollbars()
+            VStack(spacing: 3) {
+                if searchText != nil {
+                    HStack(spacing: 7) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted)
+                        TextField("Search branches", text: $query).textFieldStyle(.plain)
+                    }.padding(9).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8)).padding(7)
+                }
+                ViewThatFits(in: .vertical) {
+                    choices.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { choices }.compactScrollbars()
+                }
             }
-            .frame(width: 248)
+            .frame(width: expanded ? 300 : 248)
             .frame(maxHeight: 320)
             .background(Theme.panel)
         }
         .tint(Theme.accent)
     }
 
+    private var filteredOptions: [Option] {
+        guard let searchText, !query.isEmpty else { return options }
+        return options.filter { searchText($0).localizedCaseInsensitiveContains(query) }
+    }
+
     private var choices: some View {
         VStack(spacing: 3) {
-            ForEach(options, id: \.self) { option in
+            ForEach(filteredOptions, id: \.self) { option in
                 Button { presented = false; action(option) } label: {
                     HStack(spacing: 8) {
                         row(option).frame(maxWidth: .infinity, alignment: .leading)
@@ -76,7 +93,7 @@ struct ReviewChooser<Option: Hashable, Row: View>: View {
                     }.padding(8).contentShape(Rectangle())
                 }.buttonStyle(InteractiveStyle(radius: 7))
             }
-            if options.isEmpty { Text("No available choices").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(10) }
+            if filteredOptions.isEmpty { Text(query.isEmpty ? "No available choices" : "No matching branches").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(10) }
         }.padding(7)
     }
 }
