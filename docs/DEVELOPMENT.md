@@ -21,7 +21,7 @@ Review the change against the active release branch and open a pull request to t
 | --- | --- |
 | Plan | State the intended outcome, scope, constraints, acceptance criteria, and validation approach. |
 | Do | Implement the smallest complete change that satisfies the criteria, with appropriate documentation and regression coverage. |
-| Check | Build and run relevant automated tests. For UI changes, test the affected workflows in the actual native app, including compact window sizes and relevant empty or failure states. Record results. |
+| Check | Build and run relevant automated tests. For UI changes, test the affected workflows in the actual native app, including compact window sizes and relevant empty or failure states. Before release review, run the automated security scan and manual security review. Record results. |
 | Act | Address findings, rerun affected checks, and document any remaining limitations before requesting review. |
 
 ## Verification
@@ -38,6 +38,8 @@ git diff --check
 Use isolated Git fixtures or the sample repository for tests that mutate repository state. Exercise the normal app entry points for functionality changes, and keep any real repository inspection read-only unless the user authorizes changes.
 
 Run the validation scripts locally on the feature branch and repeat them on the integrated release branch. Record the results with the review before integrating. GitHub Actions are not used for this project. Configure squash merging and disallow force pushes on the published `main` branch in the repository settings.
+
+Every release candidate requires a local security scan and manual review before maintainer review. Follow the [security review](SECURITY.md), resolve actionable findings, and record the checked commit, tool results, and residual risks in the release pull request. Recheck any subsequent changes to the candidate.
 
 ## Code and dependency standards
 

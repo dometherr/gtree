@@ -9,6 +9,8 @@
 - Reopen recently visited repositories from the toolbar, File menu or welcome screen.
 - Keep navigation and repository actions accessible when the sidebar collapses into a compact icon rail.
 - Document the local release and independent feature branch process.
+- Protect the clipboard against terminal escape-sequence requests, limit terminal links to web and email schemes, and prevent repository filesystem-monitor hooks from running during Gtree operations.
+- Require local dependency, secret and source security scans before release review.
 
 ## 0.4.0
 

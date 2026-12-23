@@ -17,7 +17,7 @@ extension GitService {
               !branch.isEmpty else {
             throw GitFailure(message: "Switch to the branch you want to edit first.")
         }
-        guard try git(directory, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).isEmpty else {
+        guard try git(directory, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"]).isEmpty else {
             throw GitFailure(message: "Commit or stash your working changes before merging commits.")
         }
         guard try !historyOperationInProgress(directory) else {

@@ -1,0 +1,16 @@
+{
+  "packages": [
+    {
+      "name": "markdown-it",
+      "version": "15.2.0",
+      "file": "markdown-it.umd.min.js",
+      "sha256": "4e22618f13a4e5ed03233c744cc7f4fbf39fb37904af7afed1828cf4329e3cbc"
+    },
+    {
+      "name": "mermaid",
+      "version": "13.0.0",
+      "file": "mermaid.min.js",
+      "sha256": "bf855332d909c8a5ec994c173e012110dea009ff1fc5d562cd736a76d4971bc5"
+    }
+  ]
+}

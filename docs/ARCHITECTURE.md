@@ -36,6 +36,7 @@ Sources/
     Design/             shared styles, materials and window controls
     Shared/             prompts and quick actions
 Tests/GtreeCoreTests/    isolated repository integration tests
+Tests/GtreeAppTests/     native AppKit behavior and security regression tests
 Resources/               PNG and ICNS artwork
 Packaging/               Info.plist
 scripts/                 build, test and artwork generation
@@ -56,6 +57,8 @@ The core prepares a squash plan against the checked-out branch's current HEAD an
 The terminal uses SwiftTerm 1.19.0 with a local login shell and a pseudo-terminal. SwiftPM locks the dependency in `Package.resolved`; the native build includes its resources and license notices in the application bundle. The shell works offline once built.
 
 Each open repository keeps its own terminal session. The launch location resolves an existing worktree for a selected local branch, otherwise it uses the active checkout. Browsing branches, tags or remote references never creates a worktree or switches the checked-out branch. Hiding the terminal preserves the shell, while closing its session or repository terminates it.
+
+The terminal output delegate forwards PTY input and resize events while denying programmatic clipboard reads and writes. Normal user-initiated clipboard operations use the native terminal view. Terminal links are limited to web and email URL schemes. See the [security review](SECURITY.md) for the local Git and shell trust boundary.
 
 ## Branch file browsing
 

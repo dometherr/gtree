@@ -9,6 +9,7 @@ import GtreeCore
 final class RepositoryTerminal: NSObject, ObservableObject, @preconcurrency LocalProcessTerminalViewDelegate {
     let view: LocalProcessTerminalView
     let location: TerminalLocation
+    private let outputDelegate: TerminalOutputDelegate
     @Published private(set) var running = true
     @Published private(set) var exitCode: Int32?
     @Published private(set) var currentDirectory: String
@@ -17,11 +18,13 @@ final class RepositoryTerminal: NSObject, ObservableObject, @preconcurrency Loca
         self.location = location
         currentDirectory = location.directory.path
         view = LocalProcessTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 260))
+        outputDelegate = TerminalOutputDelegate(view: view)
         super.init()
         view.font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         view.nativeForegroundColor = NSColor(srgbRed: 0.89, green: 0.92, blue: 0.93, alpha: 1)
         view.nativeBackgroundColor = NSColor(srgbRed: 0.055, green: 0.065, blue: 0.08, alpha: 1)
         view.processDelegate = self
+        view.terminalDelegate = outputDelegate
         view.setAccessibilityLabel("Repository terminal")
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         let executable = FileManager.default.isExecutableFile(atPath: shell) ? shell : "/bin/zsh"
@@ -56,6 +59,50 @@ final class RepositoryTerminal: NSObject, ObservableObject, @preconcurrency Loca
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         running = false
         self.exitCode = exitCode
+    }
+}
+
+@MainActor
+final class TerminalOutputDelegate: NSObject, @preconcurrency TerminalViewDelegate {
+    private weak var view: LocalProcessTerminalView?
+
+    init(view: LocalProcessTerminalView) { self.view = view }
+
+    // Forward terminal I/O to SwiftTerm's local PTY. Program output must not
+    // read or overwrite the system clipboard using OSC 52 escape sequences.
+    // SwiftTerm's user-initiated Copy and Paste remain available.
+    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        view?.sizeChanged(source: source, newCols: newCols, newRows: newRows)
+    }
+
+    func setTerminalTitle(source: TerminalView, title: String) {
+        view?.setTerminalTitle(source: source, title: title)
+    }
+
+    func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        view?.send(source: source, data: data)
+    }
+
+    func scrolled(source: TerminalView, position: Double) {
+        view?.scrolled(source: source, position: position)
+    }
+
+    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {
+        view?.rangeChanged(source: source, startY: startY, endY: endY)
+    }
+
+    func clipboardRead(source: TerminalView) -> Data? { nil }
+
+    func clipboardCopy(source: TerminalView, content: Data) {}
+
+    func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        guard let url = URL(string: link), let scheme = url.scheme?.lowercased(),
+              ["https", "http", "mailto"].contains(scheme) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {
+        view?.hostCurrentDirectoryUpdate(source: source, directory: directory)
     }
 }
 

@@ -15,7 +15,8 @@ let package = Package(
         .target(name: "GtreeCore"),
         .executableTarget(name: "Gtree", dependencies: ["GtreeCore", .product(name: "SwiftTerm", package: "SwiftTerm")], path: "Sources/GtreeApp",
             resources: [.copy("Markdown/Renderer")]),
-        .testTarget(name: "GtreeCoreTests", dependencies: ["GtreeCore"])
+        .testTarget(name: "GtreeCoreTests", dependencies: ["GtreeCore"]),
+        .testTarget(name: "GtreeAppTests", dependencies: ["Gtree", .product(name: "SwiftTerm", package: "SwiftTerm")])
     ],
     swiftLanguageModes: [.v6]
 )

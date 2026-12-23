@@ -12,4 +12,4 @@ npm package SHA-512 integrity values:
 - markdown-it: `sha512-VNZbudCJJe79woBxhGjMtsUuJ3tyh+G7hG0HQRv5QpXx0CgoprqUuGsgeFPF5SjDe1IREN5OchFqx9YWVLk3NQ==`
 - mermaid: `sha512-0Uk8PJOpT+swi1Pl+tuja0rpeBFNpC8KXNQwFqyBvggxR3ywmM6fA4JJDSJCTjFvPHSjlly7dsuedjHZR4GGIQ==`
 
-To update, download pinned packages with `npm pack`, check their reported integrity and extract the listed distribution files and `LICENSE` from each tarball. Validate Markdown, Mermaid, and the native app build before committing an update.
+To update, download pinned packages with `npm pack`, check their reported integrity and extract the listed distribution files and `LICENSE` from each tarball. Update `dependencies.json` with the exact versions and SHA-256 hashes of the extracted JavaScript files. Validate Markdown, Mermaid, the native app build and the local security scan before committing an update.

@@ -60,6 +60,7 @@ Line actions re-read the diff and validate the source and patch before writing. 
 ```sh
 ./scripts/test-native.sh  # Swift Testing integration suite
 ./scripts/build-icon.sh   # regenerate the native app icon
+./scripts/security-scan.sh # local release security scan (see security prerequisites)
 ```
 
 The first build resolves the pinned SwiftTerm dependency using Swift Package Manager. Validation runs locally using the scripts above. Releases are tagged and published manually.
@@ -70,4 +71,4 @@ The first build resolves the pinned SwiftTerm dependency using Swift Package Man
 - `Resources/` and `Packaging/` — application artwork and bundle metadata.
 - `scripts/` — reproducible build, test and icon generation.
 
-See the [architecture](docs/ARCHITECTURE.md), [development guidelines](docs/DEVELOPMENT.md), [release workflow](docs/RELEASING.md) and [changelog](CHANGELOG.md).
+See the [architecture](docs/ARCHITECTURE.md), [development guidelines](docs/DEVELOPMENT.md), [release workflow](docs/RELEASING.md), [security review](docs/SECURITY.md) and [changelog](CHANGELOG.md).

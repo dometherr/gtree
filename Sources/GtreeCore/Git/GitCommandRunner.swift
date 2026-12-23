@@ -17,7 +17,9 @@ struct GitCommandRunner {
         let completion = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in completion.signal() }
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["git", "--no-pager", "-c", "color.ui=false"] + arguments
+        // Repository-configured filesystem-monitor hooks can run during status
+        // inspection. Gtree polls the filesystem itself and does not need them.
+        process.arguments = ["git", "--no-pager", "-c", "color.ui=false", "-c", "core.fsmonitor=false"] + arguments
         process.currentDirectoryURL = directory
         var env = ProcessInfo.processInfo.environment
         // The selected repository owns the command context, even when launched from a Git shell.
