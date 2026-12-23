@@ -515,20 +515,52 @@ private struct HostedRequestComposer: View {
     let branch: String
     @Environment(\.dismiss) private var dismiss
     @State private var source = ""
-    @State private var target = "main"
+    @State private var target = ""
+    @State private var catalog: HostedBranchCatalog?
+    @State private var loadingBranches = false
+    @State private var branchError: String?
+    @State private var branchRefresh = UUID()
     @State private var preparingDraft = false
     @State private var draftContext: AgentReviewContext?
     @State private var draftError: String?
     @State private var generatingDraft = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 13) {
+        VStack(alignment: .leading, spacing: 16) {
             Text("New \(model.requestName.lowercased())").font(.system(size: 21, weight: .semibold))
             Text("\(model.remote?.path ?? "") · @\(model.account?.username ?? "")").font(.system(size: 12)).foregroundStyle(Theme.secondary)
-            HStack { TextField("Source branch", text: $source); Image(systemName: "arrow.right"); TextField("Target branch", text: $target) }.disabled(agent.running)
-            TextField("Title", text: $model.draftTitle).disabled(agent.running)
-            TextEditor(text: $model.draftDescription).font(.system(size: 13)).scrollContentBackground(.hidden).compactScrollbars().frame(height: 145)
-                .padding(8).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Description").disabled(agent.running)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    SectionTitle(text: "Compare remote branches")
+                    Spacer()
+                    if loadingBranches { ProgressView().controlSize(.small) }
+                    Button { branchRefresh = UUID() } label: { Label("Refresh branches", systemImage: "arrow.clockwise") }
+                        .buttonStyle(SoftButton(compact: true)).disabled(loadingBranches || agent.running)
+                }
+                HStack(alignment: .bottom, spacing: 12) {
+                    branchField("Source", value: $source, excluding: target)
+                    Image(systemName: "arrow.right").foregroundStyle(Theme.muted).padding(.bottom, 11)
+                    branchField("Target", value: $target, excluding: source)
+                }.disabled(agent.running || loadingBranches)
+                if let branchError { Text(branchError).font(.system(size: 12)).foregroundStyle(Theme.red) }
+                else if catalog?.names.isEmpty == true { Text("No published branches are available.").font(.system(size: 12)).foregroundStyle(Theme.muted) }
+                else if let catalog, !model.sample, !catalog.names.contains(branch) {
+                    Text("The checked-out branch is not published to this remote. Push it first, or choose another source.")
+                        .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                }
+            }.padding(14).background(Theme.canvas.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+            VStack(alignment: .leading, spacing: 7) {
+                SectionTitle(text: "Title")
+                TextField("Summarize the changes", text: $model.draftTitle).textFieldStyle(.plain)
+                    .font(.system(size: 14)).padding(12)
+                    .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.border)).disabled(agent.running)
+            }
+            VStack(alignment: .leading, spacing: 7) {
+                SectionTitle(text: "Description")
+                TextEditor(text: $model.draftDescription).font(.system(size: 13)).scrollContentBackground(.hidden).compactScrollbars().frame(height: 185)
+                    .padding(10).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9)).accessibilityLabel("Description").disabled(agent.running)
+            }
             if let revision = model.draftRevision { Label("Verified source \(revision.head.prefix(8)) and target \(revision.base.prefix(8))", systemImage: "checkmark.seal").font(.system(size: 11)).foregroundStyle(Theme.accent) }
             if let notice = model.notice { Text(notice).font(.system(size: 11)).foregroundStyle(model.failed ? Theme.red : Theme.accent) }
             if let draftError { Text(draftError).font(.system(size: 11)).foregroundStyle(Theme.red) }
@@ -537,16 +569,16 @@ private struct HostedRequestComposer: View {
                 HStack { ProgressView().controlSize(.small); Text(preparingDraft ? "Preparing changed files…" : "Generating request draft…").font(.system(size: 11)).foregroundStyle(Theme.secondary) }
             }
             HStack {
-                Button("Verify branches") { model.prepareDraft(source: source, target: target) }.buttonStyle(SoftButton()).disabled(model.loading || agent.running || source.isEmpty || target.isEmpty)
+                Button("Verify branches") { model.prepareDraft(source: source, target: target) }.buttonStyle(SoftButton()).disabled(model.loading || agent.running || !validSelection || loadingBranches)
                 Button { prepareAI() } label: { Label("Generate with ChatGPT", systemImage: "sparkles") }.buttonStyle(SoftButton(active: true))
-                    .disabled(model.draftRevision == nil || model.loading || preparingDraft || agent.running)
+                    .disabled(model.draftRevision == nil || !validSelection || model.loading || preparingDraft || agent.running)
                 Spacer()
                 Button("Cancel") { if generatingDraft { agent.cancel() }; dismiss() }.buttonStyle(SoftButton())
                 Button("Create") { model.createDraft(); dismiss() }.buttonStyle(AccentButton())
-                    .disabled(model.draftRevision == nil || model.draftSource != source || model.draftTarget != target || model.loading || model.writing || agent.running || model.draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(model.draftRevision == nil || !validSelection || model.draftSource != source || model.draftTarget != target || model.loading || model.writing || agent.running || model.draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        }.padding(24).frame(width: 530).background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent)
-            .onAppear { source = model.sample ? "feature/navigation" : branch; model.invalidateDraft() }
+        }.padding(26).frame(width: 650).background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent)
+            .task(id: "\(model.draftConnectionKey)|\(branchRefresh)") { await loadBranches() }
             .onChange(of: source) { _, _ in model.invalidateDraft() }
             .onChange(of: target) { _, _ in model.invalidateDraft() }
             .confirmationDialog("Send branch changes to ChatGPT?", isPresented: Binding(get: { draftContext != nil }, set: { if !$0 { draftContext = nil } }), titleVisibility: .visible) {
@@ -563,6 +595,44 @@ private struct HostedRequestComposer: View {
                     }
                 }
             } message: { if let context = draftContext { Text("Send \(context.files.count) changed text files and omit \(context.omittedFileCount) files. The generated title and description stay editable before creation.") } }
+    }
+
+    private var validSelection: Bool {
+        guard let catalog else { return false }
+        return source != target && catalog.names.contains(source) && catalog.names.contains(target)
+    }
+
+    private func branchField(_ title: String, value: Binding<String>, excluding other: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
+            ReviewChooser(label: value.wrappedValue.isEmpty ? "Choose branch" : value.wrappedValue,
+                          symbol: "arrow.triangle.branch", options: (catalog?.names ?? []).filter { $0 != other },
+                          selection: value.wrappedValue.isEmpty ? nil : value.wrappedValue,
+                          action: { value.wrappedValue = $0 }, searchText: { $0 }, expanded: true) { name in
+                Text(name).font(.system(size: 12)).foregroundStyle(Theme.text)
+            }.disabled(catalog == nil || catalog?.names.isEmpty == true)
+                .accessibilityLabel("\(title) branch")
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func loadBranches() async {
+        loadingBranches = true
+        catalog = nil
+        branchError = nil
+        model.invalidateDraft()
+        do {
+            let result = try await model.draftBranches()
+            try Task.checkCancellation()
+            catalog = result
+            if !result.names.contains(target) { target = result.defaultBranch ?? result.names.first ?? "" }
+            if !result.names.contains(source) || source == target {
+                let preferred = model.sample ? "feature/navigation" : branch
+                source = preferred != target && result.names.contains(preferred) ? preferred : ""
+            }
+        } catch {
+            if !Task.isCancelled { branchError = error.localizedDescription }
+        }
+        if !Task.isCancelled { loadingBranches = false }
     }
 
     private func prepareAI() {

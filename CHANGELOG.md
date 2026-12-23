@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Choose source and target from the selected host’s published branches in a larger, searchable pull request composer with remote refresh and verified branch revisions.
+
 - Present line discussions as rounded, softly translucent bubbles with emerald highlights, and refresh GitHub access on return from repository selection.
 
 - Reduce unnecessary Keychain access while loading eligible hosting accounts and refreshing repository permissions; allow development builds to use a consistent trusted signing identity.

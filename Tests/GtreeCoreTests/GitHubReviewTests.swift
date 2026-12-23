@@ -21,6 +21,9 @@ struct GitHubReviewTests {
         try await provider.resolve(request, discussion: thread, resolved: true)
         try await provider.review(request, decision: .approve, body: "")
         try await provider.merge(request, method: .squash)
+        let branches = try await provider.branches()
+        #expect(branches.names == ["feature", "main"])
+        #expect(branches.defaultBranch == "main")
         let revision = try await provider.branchRevision(source: "feature", target: "main")
         let draft = HostedRequestDraft(source: "feature", target: "main", title: "Improve canopy", description: "Preview", expectedRevision: revision)
         #expect(try await provider.create(draft).id == 7)
@@ -77,7 +80,7 @@ private final class GitHubReviewFixture: URLProtocol, @unchecked Sendable {
             switch (method, path) {
             case ("GET", "/pulls"): json = "[\(Self.pull)]"
             case ("GET", "/pulls/7"): json = Self.pull
-            case ("GET", ""): json = #"{"allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":false}"#
+            case ("GET", ""): json = #"{"default_branch":"main","allow_merge_commit":true,"allow_squash_merge":true,"allow_rebase_merge":false}"#
             case ("GET", "/pulls/7/files"): json = #"[{"filename":"README.md","status":"modified","patch":"@@ -1 +1 @@\n-old\n+new","additions":1,"deletions":1}]"#
             case ("GET", "/pulls/7/comments"):
                 json = #"[{"id":101,"node_id":"fixture-comment","user":{"id":4,"login":"author"},"body":"Question","path":"README.md","line":1,"side":"RIGHT","commit_id":"\#(Self.head)"},{"id":102,"in_reply_to_id":101,"user":{"id":8,"login":"reviewer"},"body":"Reply","path":"README.md","line":1,"side":"RIGHT","commit_id":"\#(Self.head)"}]"#
@@ -93,13 +96,19 @@ private final class GitHubReviewFixture: URLProtocol, @unchecked Sendable {
             case ("PUT", "/pulls/7/merge"):
                 json = #"{"merged":true}"#
                 if body["sha"] as? String != Self.head || body["merge_method"] as? String != "squash" { status = 400 }
+            case ("GET", "/branches"):
+                json = url.query?.contains("page=2") == true ? #" [{"name":"main","commit":{"sha":"\#(Self.base)"}}] "# : #" [{"name":"feature","commit":{"sha":"\#(Self.head)"}}] "#
             case ("GET", "/branches/feature"): json = #"{"name":"feature","commit":{"sha":"\#(Self.head)"}}"#
             case ("GET", "/branches/main"): json = #"{"name":"main","commit":{"sha":"\#(Self.base)"}}"#
             case ("POST", "/pulls"): json = Self.pull
             default: status = 400; json = "{}"
             }
         }
-        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        var headers = ["Content-Type": "application/json"]
+        if path == "/branches", URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name: "page", value: "1")) == true {
+            headers["Link"] = "<https://api.github.com/repos/acme/canopy/branches?page=2>; rel=\"next\""
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(json.utf8))
         client?.urlProtocolDidFinishLoading(self)

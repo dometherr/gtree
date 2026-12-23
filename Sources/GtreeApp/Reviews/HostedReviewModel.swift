@@ -171,6 +171,19 @@ final class HostedReviewModel: ObservableObject {
         performRead { token in try await self.loadDetails(item.id, token: token) }
     }
 
+    var draftConnectionKey: String {
+        [remote?.path ?? "", account?.id ?? "", String(sample)].joined(separator: "|")
+    }
+
+    func draftBranches() async throws -> HostedBranchCatalog {
+        guard let provider else { throw HostingFailure.authorizationRequired }
+        let connection = draftConnectionKey
+        let catalog = try await provider.branches()
+        try Task.checkCancellation()
+        guard connection == draftConnectionKey else { throw HostedReviewFailure.staleRevision }
+        return catalog
+    }
+
     func prepareDraft(source: String, target: String) {
         guard !writing, let provider else { return }
         draftRevision = nil

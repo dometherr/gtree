@@ -20,6 +20,9 @@ struct GitLabReviewTests {
         try await provider.review(request, decision: .approve, body: "")
         try await provider.review(request, decision: .requestChanges, body: "Please update the example")
         try await provider.merge(request, method: .squash)
+        let branches = try await provider.branches()
+        #expect(branches.names == ["feature", "main"])
+        #expect(branches.defaultBranch == "main")
         let revision = try await provider.branchRevision(source: "feature", target: "main")
         let draft = HostedRequestDraft(source: "feature", target: "main", title: "Improve canopy", description: "Preview", expectedRevision: revision)
         #expect(try await provider.create(draft).id == 7)
@@ -77,9 +80,11 @@ private final class GitLabReviewFixture: URLProtocol, @unchecked Sendable {
             switch (method, path) {
             case ("GET", "/merge_requests"): json = "[\(Self.mergeRequest)]"
             case ("GET", "/merge_requests/7"): json = Self.mergeRequest
+            case ("GET", "/repository/branches"):
+                json = url.query?.contains("page_token=fixture-next") == true ? #" [{"name":"main","commit":{"id":"\#(Self.start)"}}] "# : #" [{"name":"feature","commit":{"id":"\#(Self.head)"}}] "#
             case ("GET", "/repository/branches/main"): json = #"{"name":"main","commit":{"id":"\#(Self.start)"}}"#
             case ("GET", "/repository/branches/feature"): json = #"{"name":"feature","commit":{"id":"\#(Self.head)"}}"#
-            case ("GET", ""): json = #"{"squash_option":"default_off"}"#
+            case ("GET", ""): json = #"{"default_branch":"main","squash_option":"default_off"}"#
             case ("GET", "/merge_requests/7/diffs"):
                 json = #"[{"old_path":"old.md","new_path":"README.md","diff":"@@ -1,2 +1,2 @@\n context\n-old\n+new","new_file":false,"renamed_file":true,"deleted_file":false,"collapsed":false,"too_large":false}]"#
             case ("GET", "/merge_requests/7/discussions"): json = "[\(Self.discussion)]"
@@ -103,7 +108,11 @@ private final class GitLabReviewFixture: URLProtocol, @unchecked Sendable {
             default: status = 400; json = "{}"
             }
         }
-        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        var headers = ["Content-Type": "application/json"]
+        if path == "/repository/branches", URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name: "page", value: "1")) == true {
+            headers["Link"] = "<https://gitlab.com/api/v4/projects/12/repository/branches?page_token=fixture-next>; rel=\"next\""
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(json.utf8))
         client?.urlProtocolDidFinishLoading(self)

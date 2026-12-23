@@ -31,8 +31,12 @@ public actor SampleReviewProvider: HostedReviewProvider {
         HostedReviewCapabilities(mergeMethods: [.merge, .squash, .rebase], requestChanges: true, canResolveDiscussions: true)
     }
 
+    public func branches() -> HostedBranchCatalog {
+        HostedBranchCatalog(names: ["main", "develop", "feature/navigation", "feature/search"], defaultBranch: "main")
+    }
+
     public func branchRevision(source: String, target: String) throws -> HostedRevision {
-        guard source != target, !source.isEmpty, !target.isEmpty else { throw HostedReviewFailure.invalidInput }
+        guard source != target, branches().names.contains(source), branches().names.contains(target) else { throw HostedReviewFailure.invalidInput }
         return revision
     }
 
