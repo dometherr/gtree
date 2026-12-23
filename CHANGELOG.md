@@ -4,11 +4,11 @@
 
 ## 0.6.0
 
-- Reclaim workspace space with compact repository tabs and a single draggable floating palette for Git actions and view controls. Its location is remembered across launches.
+- Reclaim workspace space with compact repository tabs and a padded, translucent movable palette for Git actions and view controls. Its location is remembered across launches.
 - Dismiss Quick Actions by clicking outside the popover or pressing Escape.
 - Give full-file previews a rounded, softly translucent document surface and separate, fixed line-number gutter. Native selection and copying contain only source text.
 - Add spring feedback and subtle emerald highlights to floating controls, plus a keyboard shortcut for the sidebar.
-- Maintain a deep black translucent window with denser charcoal panels and consistent material when the window is inactive.
+- Maintain native window translucency with darker working panels and consistent material when the window is inactive.
 - Resize the native terminal vertically, double-click its divider to reset, and retain its height preference between launches.
 
 ## 0.5.0

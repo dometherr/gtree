@@ -43,7 +43,7 @@ struct FloatingControlDock<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("controlDockX") private var positionX = 0.5
     @AppStorage("controlDockY") private var positionY = 1.0
-    @State private var dockSize = CGSize(width: 448, height: 40)
+    @State private var dockSize = CGSize(width: 454, height: 46)
     @State private var hoveringGrip = false
     @GestureState private var dragOffset = CGSize.zero
     @ViewBuilder let content: Content
@@ -53,16 +53,16 @@ struct FloatingControlDock<Content: View>: View {
             let placement = DockPlacement(workspace: geometry.size, dock: dockSize)
             let origin = placement.center(x: positionX, y: positionY)
             let center = placement.clamped(CGPoint(x: origin.x + dragOffset.width, y: origin.y + dragOffset.height))
-            let shape = RoundedRectangle(cornerRadius: 19, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
             HStack(spacing: 3) {
                 grip(placement: placement, origin: origin)
                 Rectangle().fill(Theme.muted.opacity(0.2)).frame(width: 1, height: 20).padding(.horizontal, 3)
                 content
             }
-            .padding(4)
+            .padding(7)
             .background {
-                if translucent { shape.fill(.ultraThinMaterial) }
-                shape.fill(Theme.panelRaised.opacity(translucent ? 0.18 : 1))
+                if translucent { shape.fill(.ultraThinMaterial).opacity(0.10) }
+                shape.fill(Theme.panelRaised.opacity(translucent ? 0.30 : 1))
             }
             .shadow(color: .black.opacity(translucent ? 0.14 : 0.26), radius: 8, y: 3)
             .fixedSize()
