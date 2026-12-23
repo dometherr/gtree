@@ -270,13 +270,14 @@ struct BranchFilesView: View {
                             fileActions
                         }
                     }
-                }.padding(12).background(Theme.panelRaised.opacity(0.55))
+                }.padding(12).background(Theme.panelRaised)
                 Rectangle().fill(Theme.border).frame(height: 1)
                 previewBody
             } else {
                 statusMessage("Select a file to review its content at this branch.", symbol: "doc.text.magnifyingglass")
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(loadedSnapshot == snapshot && selected != nil ? Theme.document : .clear)
     }
 
     private func fileIdentity(_ entry: RepositoryTreeEntry) -> some View {

@@ -175,7 +175,7 @@ struct DiffWorkspace: View {
                         NativeDiffEditor(lines: sourceLines, source: true, wrap: wrap, scrollKey: previewKey + "|file", scrollCache: scrollCache,
                             syntax: path.flatMap { SourceSyntax(path: $0) }, selection: $sourceSelection)
                     }
-                }
+                }.background(Theme.document)
             } else if let error = model.fileContentsError {
                 placeholder("File preview unavailable", error, symbol: "doc.badge.ellipsis")
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }

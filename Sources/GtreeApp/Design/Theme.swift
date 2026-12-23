@@ -13,6 +13,8 @@ enum Theme {
     static let canvas = Color(hex: 0x111216)
     static let panel = Color(hex: 0x15171C)
     static let panelRaised = Color(hex: 0x1C1E24)
+    static let document = Color(hex: 0x17191E)
+    static let documentGutter = Color(hex: 0x121419)
     static let soft = Color(hex: 0x23262D)
     static let border = Color(hex: 0x2A2D35)
     static let text = Color(hex: 0xF1F2F5)
