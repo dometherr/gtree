@@ -51,6 +51,19 @@ final class HostedReviewModel: ObservableObject {
     var providerTitle: String { remote?.provider.title ?? "Hosting" }
     var requestName: String { remote?.provider.requestName ?? "Review request" }
     var canRunAIReview: Bool { request?.state == .open && request?.revision != nil && !loading && !writing }
+    var canApprove: Bool {
+        guard let request, let account, request.state == .open, request.revision != nil, !loading, !writing else { return false }
+        return account.provider != .github || request.authorID != account.userID
+    }
+
+    func approve(expected: HostedReviewRequest) {
+        guard canApprove, request?.id == expected.id, request?.revision == expected.revision else {
+            report("The request changed or approval is unavailable. Refresh and review it again.", failed: true)
+            return
+        }
+        submitReview(.approve, body: "")
+    }
+
     var privateReviewKey: String {
         guard let request, let revision = request.revision else { return "" }
         return [account?.id ?? "", remote?.path ?? "", String(request.id), revision.head, revision.base, revision.targetHead ?? ""].joined(separator: "|")

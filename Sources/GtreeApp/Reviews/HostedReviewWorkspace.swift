@@ -10,6 +10,7 @@ struct HostedReviewWorkspace: View {
     let refreshLocal: (String) -> Void
     @State private var composer = false
     @State private var decisionSheet = false
+    @State private var pendingApproval: HostedReviewRequest?
     @State private var pendingMerge: HostedMergeMethod?
     @State private var compactDiscussion = false
     @State private var showAI = false
@@ -56,16 +57,7 @@ struct HostedReviewWorkspace: View {
             let left = showNavigation ? min(max(180, navigationWidth), width * 0.29) : 0
             let right = showInspector ? min(max(300, discussionWidth), max(300, width - left - 310)) : 0
             VStack(spacing: 9) {
-                Panel {
-                    VStack(spacing: 0) {
-                        header(wide: wide)
-                        if let notice = model.notice {
-                            Label(notice, systemImage: model.failed ? "exclamationmark.circle" : "checkmark.circle")
-                                .font(.system(size: 11)).foregroundStyle(model.failed ? Theme.red : Theme.accent)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.bottom, 8)
-                        }
-                    }
-                }
+                Panel { header(wide: wide) }
                 if model.connected {
                     HStack(alignment: .top, spacing: 0) {
                         if showNavigation {
@@ -99,6 +91,30 @@ struct HostedReviewWorkspace: View {
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: navigationVisible)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: inspectorVisible)
         }
+        .overlay(alignment: .bottomTrailing) {
+            if let notice = model.notice {
+                HStack(alignment: .center, spacing: 8) {
+                    Image(systemName: model.failed ? "exclamationmark.circle" : "checkmark.circle.fill")
+                        .foregroundStyle(model.failed ? Theme.red : Theme.accent)
+                    Text(notice).font(.system(size: 12)).foregroundStyle(Theme.text)
+                        .lineLimit(4).fixedSize(horizontal: false, vertical: true)
+                    GlyphButton(symbol: "xmark", label: "Dismiss review notification") { model.notice = nil }
+                }
+                .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 3)
+                .frame(maxWidth: 420, alignment: .leading)
+                .background(Theme.canvas.opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border, lineWidth: 1))
+                .shadow(color: .black.opacity(0.25), radius: 12, y: 3)
+                .padding(12)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.notice)
+        .task(id: model.notice) {
+            guard let notice = model.notice, !model.failed else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            if model.notice == notice, !model.failed { model.notice = nil }
+        }
         .tint(Theme.accent)
         .onAppear(perform: model.start)
         .onDisappear(perform: model.cancelRead)
@@ -120,6 +136,20 @@ struct HostedReviewWorkspace: View {
         }
         .sheet(isPresented: $composer) { HostedRequestComposer(model: model, agent: model.agentReview, branch: repository.branch) }
         .sheet(isPresented: $decisionSheet) { HostedDecisionComposer(model: model) }
+        .sheet(item: $pendingApproval) { request in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Approve \(model.requestName.lowercased())?").font(.system(size: 21, weight: .semibold))
+                Text(request.title).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.text)
+                Text("Approve the reviewed revision as @\(model.account?.username ?? ""). The hosting provider verifies approval permissions.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                HStack {
+                    Spacer()
+                    Button("Cancel") { pendingApproval = nil }.buttonStyle(SoftButton())
+                    Button("Approve") { model.approve(expected: request); pendingApproval = nil }.buttonStyle(AccentButton())
+                        .disabled(!model.canApprove || model.request?.revision != request.revision || model.request?.id != request.id)
+                }
+            }.padding(24).frame(width: 430).background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent)
+        }
         .confirmationDialog("Merge \(model.requestName.lowercased())?", isPresented: Binding(get: { pendingMerge != nil }, set: { if !$0 { pendingMerge = nil } }), titleVisibility: .visible) {
             if let method = pendingMerge {
                 Button("Confirm \(method.rawValue) merge", role: .destructive) { model.merge(method, refreshLocal: refreshLocal); pendingMerge = nil }
@@ -258,25 +288,51 @@ struct HostedReviewWorkspace: View {
     }
 
     private func requestHeader(_ request: HostedReviewRequest) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(request.title).font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2)
-                    Text("\(request.sourceBranch)  →  \(request.targetBranch)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.secondary).lineLimit(1)
-                    Text("\(request.state.title) · @\(request.author) · \(request.mergeStatus.replacingOccurrences(of: "_", with: " "))")
-                        .font(.system(size: 11)).foregroundStyle(request.state == .open ? Theme.accent : Theme.muted)
+        let title = VStack(alignment: .leading, spacing: 4) {
+            Text(request.title).font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2)
+            Text("\(request.sourceBranch)  →  \(request.targetBranch)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.secondary).lineLimit(1)
+            Text("\(request.state.title) · @\(request.author) · \(request.mergeStatus.replacingOccurrences(of: "_", with: " "))")
+                .font(.system(size: 11)).foregroundStyle(request.state == .open ? Theme.accent : Theme.muted)
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            if request.state == .open {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top) {
+                        title.frame(minWidth: 150, alignment: .leading)
+                        Spacer(minLength: 4)
+                        requestActions(request).fixedSize(horizontal: true, vertical: false)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        title
+                        requestActions(request)
+                    }
                 }
-                Spacer(minLength: 4)
-                if request.state == .open {
-                Button { showAI = true; inspectorVisible = true; compactDiscussion = true } label: { Label("AI review", systemImage: "sparkles") }.buttonStyle(SoftButton(active: showAI)).disabled(!model.canRunAIReview)
-                Button("Submit review") { decisionSheet = true }.buttonStyle(SoftButton(compact: true)).help("Submit an approval, change request, or review summary for the entire request").disabled(model.loading || model.writing || request.revision == nil)
-                    ReviewChooser(label: "Merge", symbol: "arrow.triangle.merge", options: HostedMergeMethod.allCases.filter { model.capabilities?.mergeMethods.contains($0) == true }, selection: nil, action: { pendingMerge = $0 }) { method in
-                        Text(method == .merge ? "Merge commit" : method == .squash ? "Squash and merge" : "Rebase and merge").font(.system(size: 12)).foregroundStyle(Theme.text)
-                    }.disabled(model.loading || model.writing || !request.mergeable || request.draft || request.revision == nil)
-                }
-            }
+            } else { title }
             if !request.description.isEmpty { Text(request.description).font(.system(size: 12)).foregroundStyle(Theme.secondary).lineLimit(3).textSelection(.enabled) }
         }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func requestActions(_ request: HostedReviewRequest) -> some View {
+        let ai = Button { showAI = true; inspectorVisible = true; compactDiscussion = true } label: {
+            Label("AI review", systemImage: "sparkles")
+        }.buttonStyle(SoftButton(active: showAI)).disabled(!model.canRunAIReview)
+        let approve = Button { pendingApproval = request } label: {
+            Label("Approve", systemImage: "checkmark.circle")
+        }.buttonStyle(SoftButton()).disabled(!model.canApprove)
+            .help(model.canApprove ? "Approve the reviewed revision" : "Approval is unavailable for the current account or request")
+        let review = Button("Review") { decisionSheet = true }.buttonStyle(SoftButton())
+            .help("Submit a change request, review summary or approval")
+            .disabled(model.loading || model.writing || request.revision == nil)
+        let merge = ReviewChooser(label: "Merge", symbol: "arrow.triangle.merge", options: HostedMergeMethod.allCases.filter { model.capabilities?.mergeMethods.contains($0) == true }, selection: nil, action: { pendingMerge = $0 }, compact: false) { method in
+            Text(method == .merge ? "Merge commit" : method == .squash ? "Squash and merge" : "Rebase and merge").font(.system(size: 12)).foregroundStyle(Theme.text)
+        }.disabled(model.loading || model.writing || !request.mergeable || request.draft || request.revision == nil)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { ai; approve; review; merge }.fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) { ai; approve }
+                HStack(spacing: 6) { review; merge }
+            }
+        }
     }
 
     private var compactViewToggle: some View {
@@ -691,7 +747,7 @@ private struct HostedRequestComposer: View {
 private struct HostedDecisionComposer: View {
     @ObservedObject var model: HostedReviewModel
     @Environment(\.dismiss) private var dismiss
-    @State private var decision = HostedReviewDecision.approve
+    @State private var decision = HostedReviewDecision.comment
     @State private var bodyText = ""
 
     var body: some View {
@@ -699,7 +755,7 @@ private struct HostedDecisionComposer: View {
             Text("Submit review").font(.system(size: 21, weight: .semibold))
             Text("\(model.request?.title ?? "") · @\(model.account?.username ?? "")").font(.system(size: 12)).foregroundStyle(Theme.secondary)
             Text("Review the entire request. Use the diff to leave line-specific comments.").font(.system(size: 12)).foregroundStyle(Theme.secondary)
-            ReviewTabs(options: model.capabilities?.requestChanges == true ? [.approve, .requestChanges, .comment] : [.approve, .comment], selection: $decision) { option in
+            ReviewTabs(options: (model.canApprove ? [.approve] : []) + (model.capabilities?.requestChanges == true ? [.requestChanges] : []) + [.comment], selection: $decision) { option in
                 switch option { case .approve: "Approve"; case .requestChanges: "Request changes"; case .comment: "Comment" }
             }
             TextEditor(text: $bodyText).font(.system(size: 13)).scrollContentBackground(.hidden).compactScrollbars().frame(height: 110)
@@ -707,7 +763,7 @@ private struct HostedDecisionComposer: View {
             HStack {
                 Spacer(); Button("Cancel") { dismiss() }.buttonStyle(SoftButton())
                 Button("Submit review") { model.submitReview(decision, body: bodyText); dismiss() }.buttonStyle(AccentButton())
-                    .disabled(decision != .approve && bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled((decision == .approve && !model.canApprove) || (decision != .approve && bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
         }.padding(24).frame(width: 470).background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent)
     }
