@@ -82,6 +82,29 @@ struct PrivateAgentReviewTests {
         #expect(review.lineConversations[second]?.count == 2)
     }
 
+    @Test func sameAnchorWithNarrowerContextDoesNotResendBroaderHistoryOrFinding() async throws {
+        let agent = RecordingAgent(finding: AgentReviewFinding(path: "README.md", side: "new", line: 1, severity: "low", message: "Broader context finding"))
+        let review = PrivateAgentReview(agent: agent)
+        let anchor = HostedLineAnchor(path: "README.md", side: .new, line: 1)
+        let broad = try AgentReviewContext(revision: "head", files: [AgentReviewFile(path: "README.md", content: "first line\nsecond line")])
+        let narrow = try AgentReviewContext(revision: "head", files: [AgentReviewFile(path: "README.md", content: "first line")])
+        review.use("sample|request|head")
+        review.run(context: broad, purpose: .review)
+        for _ in 0..<100 where review.running { try await Task.sleep(for: .milliseconds(10)) }
+        review.run(context: broad, purpose: .question, question: "Broader question", lineAnchor: anchor)
+        for _ in 0..<100 where review.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await agent.lastInput?.conversation.contains(where: { $0.text == "Broader context finding" }) == true)
+        review.use("sample|other|head")
+        review.use("sample|request|head")
+        review.run(context: narrow, purpose: .question, question: "Narrow question", lineAnchor: anchor)
+        for _ in 0..<100 where review.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await agent.lastInput?.conversation.isEmpty == true)
+        #expect(review.lineConversations[anchor]?.map(\.text) == ["Narrow question", "Example response"])
+        review.run(context: narrow, purpose: .question, question: "Follow up", lineAnchor: anchor)
+        for _ in 0..<100 where review.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await agent.lastInput?.conversation.first?.text == "Narrow question")
+    }
+
     @Test func changedLineSelectionDoesNotReusePreviousConversation() async throws {
         let agent = RecordingAgent()
         let review = PrivateAgentReview(agent: agent)
@@ -131,10 +154,12 @@ private struct FixtureReviewAgent: ReviewAgent {
 
 private actor RecordingAgent: ReviewAgent {
     var lastInput: AgentReviewInput?
+    let finding: AgentReviewFinding?
+    init(finding: AgentReviewFinding? = nil) { self.finding = finding }
     func verifyConnection() async throws {}
     func listModels() async throws -> [AgentReviewModel] { [] }
     func respond(to input: AgentReviewInput, model: AgentReviewModel?) async throws -> AgentReviewOutput {
         lastInput = input
-        return AgentReviewOutput(summary: "Example response", findings: [], title: nil, description: nil)
+        return AgentReviewOutput(summary: "Example response", findings: finding.map { [$0] } ?? [], title: nil, description: nil)
     }
 }

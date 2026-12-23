@@ -9,6 +9,7 @@ struct PrivateFinding: Identifiable, Equatable {
     var message: String
     var selected = false
     var publication: Publication = .privateDraft
+    var reviewScope: [String] = []
 
     enum Publication: Equatable { case privateDraft, published, uncertain }
 }
@@ -43,6 +44,7 @@ final class PrivateAgentReview: ObservableObject {
     private var drafts: [String: Draft] = [:]
     private var reviewScope: [String] = []
     private var chatScope: [String] = []
+    private var lineConversationScopes: [HostedLineAnchor: [String]] = [:]
 
     private struct Draft {
         let summary: String
@@ -52,6 +54,7 @@ final class PrivateAgentReview: ObservableObject {
         let question: String
         let reviewScope: [String]
         let chatScope: [String]
+        let lineConversationScopes: [HostedLineAnchor: [String]]
     }
 
     init(agent: any ReviewAgent = CodexReviewAgent(), connection: AgentConnectionStatus? = nil) {
@@ -69,7 +72,7 @@ final class PrivateAgentReview: ObservableObject {
     func use(_ newKey: String) {
         guard key != newKey else { return }
         cancel()
-        if !key.isEmpty { drafts[key] = Draft(summary: summary, findings: findings, messages: messages, lineConversations: lineConversations, question: question, reviewScope: reviewScope, chatScope: chatScope) }
+        if !key.isEmpty { drafts[key] = Draft(summary: summary, findings: findings, messages: messages, lineConversations: lineConversations, question: question, reviewScope: reviewScope, chatScope: chatScope, lineConversationScopes: lineConversationScopes) }
         key = newKey
         let draft = drafts[newKey]
         summary = draft?.summary ?? ""
@@ -79,6 +82,7 @@ final class PrivateAgentReview: ObservableObject {
         question = draft?.question ?? ""
         reviewScope = draft?.reviewScope ?? []
         chatScope = draft?.chatScope ?? []
+        lineConversationScopes = draft?.lineConversationScopes ?? [:]
         notice = nil
     }
 
@@ -114,10 +118,17 @@ final class PrivateAgentReview: ObservableObject {
             "\(file.path)|\(SHA256.hash(data: Data(file.content.utf8)))"
         }
         let anchor = purpose == .question ? lineAnchor : nil
-        var history = purpose == .question ? (anchor.map { lineConversations[$0] ?? [] } ?? (chatScope == scope ? messages : [])) : []
+        var history: [AgentReviewMessage] = []
+        if purpose == .question {
+            if let anchor, lineConversationScopes[anchor] == scope {
+                history = lineConversations[anchor] ?? []
+            } else if anchor == nil, chatScope == scope {
+                history = messages
+            }
+        }
         if let anchor {
             let matching = findings.filter { item in
-                item.finding.path == anchor.path && item.finding.side == anchor.side.rawValue && item.finding.line == anchor.line
+                item.reviewScope == scope && item.finding.path == anchor.path && item.finding.side == anchor.side.rawValue && item.finding.line == anchor.line
             }.map { $0.finding.message }.joined(separator: "\n")
             if !matching.isEmpty { history.insert(AgentReviewMessage(role: "assistant", text: String(matching.prefix(10_000))), at: 0) }
         }
@@ -137,12 +148,18 @@ final class PrivateAgentReview: ObservableObject {
                 let existing = self.findings
                 var refreshed: [PrivateFinding] = []
                 for finding in response.findings where !refreshed.contains(where: { $0.finding == finding }) {
-                    refreshed.append(existing.first(where: { $0.finding == finding }) ?? PrivateFinding(finding: finding, message: finding.message))
+                    var item = existing.first(where: { $0.finding == finding }) ?? PrivateFinding(finding: finding, message: finding.message)
+                    item.reviewScope = scope
+                    refreshed.append(item)
                 }
                 self.findings = refreshed + existing.filter { item in item.publication != .privateDraft && !refreshed.contains(where: { $0.id == item.id }) }
             } else {
                 let exchange = [AgentReviewMessage(role: "user", text: question), AgentReviewMessage(role: "assistant", text: response.summary)]
                 if let anchor {
+                    if self.lineConversationScopes[anchor] != scope {
+                        self.lineConversations[anchor] = []
+                        self.lineConversationScopes[anchor] = scope
+                    }
                     self.lineConversations[anchor, default: []] += exchange
                 } else {
                     if self.chatScope != scope { self.messages = []; self.chatScope = scope }
@@ -150,7 +167,7 @@ final class PrivateAgentReview: ObservableObject {
                 }
                 if self.question == question { self.question = "" }
                 for finding in response.findings where !self.findings.contains(where: { $0.finding == finding }) {
-                    self.findings.append(PrivateFinding(finding: finding, message: finding.message))
+                    self.findings.append(PrivateFinding(finding: finding, message: finding.message, reviewScope: scope))
                 }
             }
             self.report("Private response ready.")
@@ -178,7 +195,7 @@ final class PrivateAgentReview: ObservableObject {
     func clear() {
         cancel()
         summary = ""; findings = []; messages = []; lineConversations = [:]; question = ""; notice = nil
-        reviewScope = []; chatScope = []
+        reviewScope = []; chatScope = []; lineConversationScopes = [:]
         drafts.removeValue(forKey: key)
     }
 
