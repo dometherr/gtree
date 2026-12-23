@@ -21,6 +21,11 @@ final class AgentConnectionStatus: ObservableObject {
 }
 
 @MainActor
+final class AgentQuestionDraft: ObservableObject {
+    @Published var text = ""
+}
+
+@MainActor
 final class PrivateAgentReview: ObservableObject {
     @Published private(set) var connected = false
     @Published private(set) var running = false
@@ -31,7 +36,11 @@ final class PrivateAgentReview: ObservableObject {
     @Published var findings: [PrivateFinding] = []
     @Published var messages: [AgentReviewMessage] = []
     @Published private(set) var lineConversations: [HostedLineAnchor: [AgentReviewMessage]] = [:]
-    @Published var question = ""
+    let questionDraft = AgentQuestionDraft()
+    var question: String {
+        get { questionDraft.text }
+        set { questionDraft.text = newValue }
+    }
     @Published var notice: String?
     @Published private(set) var failed = false
     private(set) var key = ""

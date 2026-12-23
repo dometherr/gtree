@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Make the AI review inspector more responsive by indexing review anchors once, isolating diff updates from the AI composer, and preparing review context off the main thread.
+
 - Show resolved review threads as compact, expandable checkmarked cards and omit empty comment activity entries while retaining review decisions and substantive messages.
 
 - Keep review requests responsive by reusing recently loaded snapshots, coalescing repeated selections, preserving selected files, and refreshing discussions without downloading unchanged diffs.

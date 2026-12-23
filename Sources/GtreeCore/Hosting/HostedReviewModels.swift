@@ -45,13 +45,17 @@ public struct HostedReviewFile: Identifiable, Equatable, Sendable {
 
     public var lines: [DiffLine] { patch.map { UnifiedDiff($0).lines } ?? [] }
 
-    func contains(_ anchor: HostedLineAnchor) -> Bool {
-        guard path == anchor.path, anchor.line > 0 else { return false }
-        guard let patch else { return false }
+    func validatedDiff() -> UnifiedDiff? {
+        guard let patch else { return nil }
         let diff = UnifiedDiff(patch)
         guard diff.hasCompleteHunks,
               additions.map({ count in diff.lines.filter { $0.kind == .addition }.count == count }) ?? true,
-              deletions.map({ count in diff.lines.filter { $0.kind == .deletion }.count == count }) ?? true else { return false }
+              deletions.map({ count in diff.lines.filter { $0.kind == .deletion }.count == count }) ?? true else { return nil }
+        return diff
+    }
+
+    func contains(_ anchor: HostedLineAnchor) -> Bool {
+        guard path == anchor.path, anchor.line > 0, let diff = validatedDiff() else { return false }
         return diff.lines.contains { anchor.side == .new ? $0.newNumber == anchor.line : $0.oldNumber == anchor.line }
     }
 }

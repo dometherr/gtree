@@ -46,6 +46,30 @@ struct AgentReviewTests {
         #expect(invalid.anchor(in: [file]) == nil)
     }
 
+    @Test func anchorIndexMatchesLiveValidationForLargeReviewAndIncompletePatches() {
+        let lineCount = 1_500
+        let patch = "@@ -0,0 +1,\(lineCount) @@\n" + (1...lineCount).map { "+let value\($0) = \($0)" }.joined(separator: "\n")
+        let files = (0..<6).map { number in
+            HostedReviewFile(path: "Source\(number).swift", previousPath: nil, status: "added", patch: patch, additions: lineCount, deletions: 0)
+        } + [HostedReviewFile(path: "Partial.swift", previousPath: nil, status: "added", patch: patch, additions: lineCount + 1, deletions: 0)]
+        let findings = (0..<100).map { number in
+            AgentReviewFinding(path: "Source\(number % 6).swift", side: "new", line: number * 13 + 1, severity: "low", message: "Fixture finding")
+        } + [AgentReviewFinding(path: "Partial.swift", side: "new", line: 1, severity: "low", message: "Incomplete"),
+             AgentReviewFinding(path: "Source0.swift", side: "old", line: 1, severity: "low", message: "Wrong side"),
+             AgentReviewFinding(path: "Source0.swift", side: "new", line: lineCount + 1, severity: "low", message: "Outside diff")]
+        let clock = ContinuousClock()
+        let start = clock.now
+        let uncached = (0..<3).map { _ in findings.map { $0.anchor(in: files) } }
+        let baseline = start.duration(to: clock.now)
+        let indexedStart = clock.now
+        let index = HostedReviewAnchorIndex(files: files)
+        let indexed = (0..<3).map { _ in findings.map { $0.anchor(in: index) } }
+        let elapsed = indexedStart.duration(to: clock.now)
+        #expect(indexed == uncached)
+        #expect(indexed[0].compactMap { $0 }.count == 100)
+        print("AI review anchor benchmark: \(findings.count * 3) lookups, uncached \(baseline), indexed including construction \(elapsed)")
+    }
+
     @Test func requiresToolFreeEphemeralModeAndParsesStructuredResponse() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("gtree-agent-test-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

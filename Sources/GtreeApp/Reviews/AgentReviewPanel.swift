@@ -127,21 +127,11 @@ struct AgentReviewPanel: View {
                 Button(model.sample ? "Add \(selected.count) selected to sample" : "Publish \(selected.count) selected findings") { confirmPublication = true }
                     .buttonStyle(AccentButton()).disabled(model.writing || model.loading || agent.running || model.request?.state != .open)
             }
-            if model.request?.state == .open {
-                TextEditor(text: $agent.question).font(.system(size: 12)).scrollContentBackground(.hidden).frame(height: 55)
-                    .padding(6).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9)).accessibilityLabel("Ask ChatGPT")
-                    .disabled(!canReview)
-            }
-            HStack {
-                Button("Clear private review", action: agent.clear).buttonStyle(SoftButton(compact: true)).disabled(agent.running)
-                Spacer()
-                if model.request?.state == .open {
-                    Button { prepare(.question) } label: { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)) }
-                        .buttonStyle(AccentButton()).accessibilityLabel("Ask ChatGPT").disabled(!canReview || !agent.connected || reviewModel == nil || agent.running || preparing || agent.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
+            AgentQuestionComposer(draft: agent.questionDraft, open: model.request?.state == .open,
+                                  canReview: canReview, canSend: canReview && agent.connected && reviewModel != nil && !agent.running && !preparing,
+                                  running: agent.running, clear: agent.clear, send: { prepare(.question) })
         }
-        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity).tint(Theme.accent).compactScrollbars()
+        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity).tint(Theme.accent)
         .task(id: agent.connected) { if agent.connected { agent.loadModels() } }
         .onChange(of: selectedLineIDs) { _, ids in if ids.isEmpty && scope == .selectedLines { scope = .currentFile } }
         .onChange(of: selectionRequest, initial: true) { _, request in if request != nil && !selectedLineIDs.isEmpty { scope = .selectedLines } }
@@ -166,7 +156,7 @@ struct AgentReviewPanel: View {
 
     private func findingCard(_ binding: Binding<PrivateFinding>) -> some View {
         let item = binding.wrappedValue
-        let valid = item.finding.anchor(in: model.files) != nil
+        let valid = model.reviewAnchor(for: item.finding) != nil
         let expanded = expandedFindings.contains(item.id)
         return VStack(alignment: .leading, spacing: 7) {
             HStack {
@@ -187,7 +177,7 @@ struct AgentReviewPanel: View {
             }
             Text("\(item.finding.path):\(item.finding.line)").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.secondary).lineLimit(2)
             if expanded && valid && item.publication == .privateDraft && canReview {
-                TextEditor(text: binding.message).font(.system(size: 12)).scrollContentBackground(.hidden).frame(minHeight: 80, maxHeight: 160)
+                TextEditor(text: binding.message).font(.system(size: 12)).scrollContentBackground(.hidden).compactScrollbars().frame(minHeight: 80, maxHeight: 160)
                     .accessibilityLabel("Edit finding")
             } else {
                 Text(item.message).font(.system(size: 12)).foregroundStyle(Theme.text)
@@ -241,6 +231,36 @@ struct AgentReviewPanel: View {
                 guard canReview, contextKey == key, agent.key == key, selectionMatches(scope: selectedScope, fileID: fileID, lineIDs: lineIDs, anchor: anchor) else { return }
                 pending = Pending(context: context, purpose: purpose, question: purpose == .question ? question : "", key: key, scope: selectedScope, fileID: fileID, lineIDs: lineIDs, anchor: anchor, reviewModel: reviewModel)
             } catch { localError = error.localizedDescription }
+        }
+    }
+}
+
+/// Keep composer keystrokes local so existing findings and the diff do not relayout.
+private struct AgentQuestionComposer: View {
+    @ObservedObject var draft: AgentQuestionDraft
+    let open: Bool
+    let canReview: Bool
+    let canSend: Bool
+    let running: Bool
+    let clear: () -> Void
+    let send: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            if open {
+                TextEditor(text: $draft.text).font(.system(size: 12)).scrollContentBackground(.hidden).compactScrollbars().frame(height: 55)
+                    .padding(6).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9)).accessibilityLabel("Ask ChatGPT")
+                    .disabled(!canReview)
+            }
+            HStack {
+                Button("Clear private review", action: clear).buttonStyle(SoftButton(compact: true)).disabled(running)
+                Spacer()
+                if open {
+                    Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)) }
+                        .buttonStyle(AccentButton()).accessibilityLabel("Ask ChatGPT")
+                        .disabled(!canSend || draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
         }
     }
 }
