@@ -62,6 +62,7 @@ struct HostedReviewWorkspace: View {
             let showInspector = wide && inspectorVisible
             let left = showNavigation ? min(max(180, navigationWidth), width * 0.29) : 0
             let right = showInspector ? min(max(300, discussionWidth), max(300, width - left - 310)) : 0
+            let centerWidth = max(0, width - left - right - (showNavigation ? 10 : 0) - (showInspector ? 10 : 0))
             VStack(spacing: 9) {
                 Panel { header(wide: wide) }
                 if model.connected {
@@ -77,7 +78,7 @@ struct HostedReviewWorkspace: View {
                                     requestHeader(request)
                                     if !wide && inspectorVisible { compactViewToggle }
                                     if !wide && compactDiscussion && inspectorVisible { reviewInspector }
-                                    else { filePanel(inlineFileChooser: !showNavigation || !filesExpanded) }
+                                    else { filePanel(inlineFileChooser: !showNavigation || !filesExpanded, compactActions: centerWidth < 500) }
                                 } else if model.loading {
                                     ReviewLoadingSkeleton(kind: .preview).padding(14)
                                 } else if model.failed && !model.sample && model.remote?.provider == .github {
@@ -370,7 +371,7 @@ struct HostedReviewWorkspace: View {
             .id(model.privateReviewKey)
     }
 
-    private func filePanel(inlineFileChooser: Bool) -> some View {
+    private func filePanel(inlineFileChooser: Bool, compactActions: Bool) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 if inlineFileChooser {
@@ -395,11 +396,13 @@ struct HostedReviewWorkspace: View {
             if let file = model.selectedFile, parsedFile == file, !lines.isEmpty, file.patch != nil {
                 let items = lineItems
                 HStack {
-                    Text(selectedLines.isEmpty ? "Select line numbers to review" : "\(selectedLines.count) selected").font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                    Text(selectedLines.isEmpty ? (compactActions ? "Select lines" : "Select line numbers to review") : "\(selectedLines.count) selected")
+                        .font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
                     Spacer(minLength: 3)
                     if !items.isEmpty {
                         let hasAI = items.contains(where: \.isPrivate)
-                        ReviewChooser(label: "\(items.count) \(hasAI ? "line notes" : items.count == 1 ? "discussion" : "discussions")",
+                        let description = "\(items.count) \(hasAI ? "line notes" : items.count == 1 ? "discussion" : "discussions")"
+                        ReviewChooser(label: compactActions ? "\(items.count)" : description,
                                       symbol: "bubble.left", options: items.map(\.id), selection: nil, action: { id in
                             if let item = items.first(where: { $0.id == id }), let anchor = item.anchor {
                                 navigateToLine(anchor, id: id)
@@ -411,15 +414,24 @@ struct HostedReviewWorkspace: View {
                                     Text(item.comments.first?.body ?? "Discussion").font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
                                 }
                             }
-                        }
+                        }.help(description).accessibilityLabel(description)
                     }
                     Button {
                         selectedLineReview = UUID(); inspectorMode.showAI = true; inspectorVisible = true; compactDiscussion = true
-                    } label: { Label("Review selection", systemImage: "sparkles") }
-                        .buttonStyle(SoftButton(compact: true)).disabled(!hasReviewableSelection || !model.canRunAIReview)
-                    Button("Comment on line") {
+                    } label: {
+                        if compactActions { Image(systemName: "sparkles") }
+                        else { Label("Review selection", systemImage: "sparkles").lineLimit(1) }
+                    }
+                    .buttonStyle(SoftButton(compact: true)).help("Review selection").accessibilityLabel("Review selection")
+                    .disabled(!hasReviewableSelection || !model.canRunAIReview)
+                    Button {
                         if let anchor = selectionAnchor(file) { model.anchor = anchor; model.replyingTo = nil; inspectorVisible = true; compactDiscussion = true; inspectorMode.showAI = false }
-                    }.buttonStyle(SoftButton(compact: true)).disabled(selectionAnchor(file) == nil || model.request?.state != .open || model.writing)
+                    } label: {
+                        if compactActions { Image(systemName: "bubble.left") }
+                        else { Text("Comment on line").lineLimit(1) }
+                    }
+                    .buttonStyle(SoftButton(compact: true)).help("Comment on line").accessibilityLabel("Comment on line")
+                    .disabled(selectionAnchor(file) == nil || model.request?.state != .open || model.writing)
                 }.padding(.horizontal, 10).padding(.vertical, 5)
                 let markers = cachedLineMarkers
                 let oldThreads = openedThreads(markers.old, items: items)
@@ -540,6 +552,7 @@ struct HostedReviewWorkspace: View {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(visibleDiscussions) { thread in
                             ReviewDiscussionCard(thread: thread, focused: focusedDiscussionID == thread.id,
+                                                 navigationEnabled: model.filesReady,
                                                  actionsEnabled: model.reviewReady && model.request?.state == .open && !model.writing && !model.loading,
                                                  navigate: { navigateToAnchor($0, discussionID: thread.id) },
                                                  reply: { model.replyingTo = thread; model.anchor = nil },

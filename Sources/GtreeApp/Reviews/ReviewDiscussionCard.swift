@@ -25,6 +25,7 @@ private extension HostedReviewComment {
 struct ReviewDiscussionCard: View {
     let thread: HostedDiscussion
     let focused: Bool
+    let navigationEnabled: Bool
     let actionsEnabled: Bool
     let navigate: (HostedLineAnchor) -> Void
     let reply: () -> Void
@@ -82,7 +83,8 @@ struct ReviewDiscussionCard: View {
                     Button { navigate(anchor) } label: {
                         Text("\(anchor.path):\(anchor.line)").font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(thread.outdated ? Theme.muted : Theme.accent).lineLimit(2)
-                    }.buttonStyle(InteractiveStyle()).disabled(thread.outdated)
+                    }.buttonStyle(InteractiveStyle()).disabled(thread.outdated || !navigationEnabled)
+                        .help(navigationEnabled ? "View the discussion line" : "Changed files are still loading")
                     Spacer(minLength: 4)
                     if thread.resolved == false {
                         Label("Open", systemImage: "bubble.left").font(.system(size: 10, weight: .medium))
