@@ -20,6 +20,9 @@ struct BranchComparisonView: View {
     @State private var wrap = true
     @State private var filesVisible = true
     @State private var fileWidth = 260.0
+    @State private var fileQuery = ""
+    @State private var groupFilesByFolder = true
+    @State private var collapsedFolders: Set<String> = []
     @State private var selectedLines: Set<Int> = []
     @State private var scrollCache = DiffScrollCache()
 
@@ -126,29 +129,19 @@ struct BranchComparisonView: View {
     }
 
     private var fileList: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let visibleFiles = ChangedFileNavigation.filtered(comparison?.files ?? [], path: \.path, query: fileQuery)
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 SectionTitle(text: "Changed files")
                 Spacer()
-                CountBadge(value: comparison?.files.count ?? 0)
+                CountBadge(value: visibleFiles.count)
             }.padding(.horizontal, 12)
+            ChangedFileFilter(query: $fileQuery, groupByFolder: $groupFilesByFolder).padding(.horizontal, 9)
             ScrollView {
-                LazyVStack(spacing: 3) {
-                    ForEach(comparison?.files ?? []) { file in
-                        Button { selectedFile = file } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "doc.text").foregroundStyle(Theme.muted)
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text((file.path as NSString).lastPathComponent).foregroundStyle(Theme.text).lineLimit(1)
-                                    Text((file.path as NSString).deletingLastPathComponent).font(.system(size: 10))
-                                        .foregroundStyle(Theme.muted).lineLimit(1)
-                                }.font(.system(size: 12))
-                                Spacer(minLength: 0)
-                                FileStatus(status: file.status)
-                            }.padding(9).background(selectedFile == file ? Theme.accent.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: 8))
-                        }.buttonStyle(InteractiveStyle(radius: 8)).help(file.path)
-                    }
-                }.padding(.horizontal, 7)
+                ChangedFileRows(files: visibleFiles, path: \.path, status: { $0.status },
+                                selectedID: selectedFile?.id, groupByFolder: groupFilesByFolder,
+                                query: fileQuery, collapsedFolders: $collapsedFolders) { selectedFile = $0 }
+                    .padding(.horizontal, 9)
             }.compactScrollbars()
         }.padding(.vertical, 12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
