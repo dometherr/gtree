@@ -34,7 +34,7 @@ private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthe
         checkingAccounts = true
         defer { checkingAccounts = false }
         do {
-            try await service.verifyCredentialStorage()
+            if !storageAvailable { try await service.verifyCredentialStorage() }
             accounts = try await service.accounts()
             storageAvailable = true
             await refreshGitHubAccess()
@@ -44,7 +44,7 @@ private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthe
         }
     }
 
-    func refreshGitHubAccess() async {
+    func refreshGitHubAccess(notifyChanges: Bool = true) async {
         guard !checkingAccess else { return }
         checkingAccess = true
         defer { checkingAccess = false }
@@ -58,12 +58,16 @@ private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthe
         let next = access.filter { active.contains($0.key) }
         if next != githubAccess {
             githubAccess = next
-            NotificationCenter.default.post(name: .gtreeHostingAccountsChanged, object: nil)
+            if notifyChanges { publishAccountsChange() }
         }
     }
 
+    private func publishAccountsChange() {
+        NotificationCenter.default.post(name: .gtreeHostingAccountsChanged, object: accounts)
+    }
+
     func connect(provider: HostingProvider, clientID: String) {
-        guard !busy, storageAvailable else { return }
+        guard !busy, !checkingAccounts, !checkingAccess, storageAvailable else { return }
         status = nil
         busy = true
         authorizing = true
@@ -88,10 +92,15 @@ private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthe
                     account = try await service.completeGitLab(authorization, callback: callback)
                 }
                 guard generation == id else { return }
-                await reload()
-                guard generation == id else { return }
+                accounts.removeAll { $0.id == account.id }
+                accounts.append(account)
+                accounts.sort { ($0.provider.rawValue, $0.username) < ($1.provider.rawValue, $1.username) }
+                storageAvailable = true
+                authorizing = false
+                device = nil
                 report("Connected as @\(account.username).", failed: false)
-                NotificationCenter.default.post(name: .gtreeHostingAccountsChanged, object: nil)
+                await refreshGitHubAccess(notifyChanges: false)
+                publishAccountsChange()
                 if provider == .github, githubAccess[account.id]?.repositoryCount == 0 {
                     openRepositorySetup = UUID()
                 }
@@ -116,15 +125,17 @@ private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthe
     }
 
     func disconnect(_ account: HostingAccount) {
-        guard !busy else { return }
+        guard !busy, !checkingAccounts, !checkingAccess else { return }
         busy = true
         Task {
             defer { busy = false }
             do {
                 let revoked = try await service.disconnect(account)
-                await reload()
+                accounts.removeAll { $0.id == account.id }
+                githubAccess.removeValue(forKey: account.id)
+                await refreshGitHubAccess(notifyChanges: false)
                 report(revoked ? "Account disconnected and authorization revoked." : "Account disconnected locally. Revoke remote authorization in \(account.provider.title) settings if desired.", failed: false)
-                NotificationCenter.default.post(name: .gtreeHostingAccountsChanged, object: nil)
+                publishAccountsChange()
             } catch { report(error.localizedDescription, failed: true) }
         }
     }
@@ -193,7 +204,7 @@ struct HostingAccountsView: View {
                                     Text(account.provider.title).font(.system(size: 11)).foregroundStyle(Theme.muted)
                                 }
                                 Spacer()
-                                Button("Disconnect") { pendingDisconnect = account }.buttonStyle(SoftButton()).disabled(model.busy)
+                                Button("Disconnect") { pendingDisconnect = account }.buttonStyle(SoftButton()).disabled(model.busy || model.checkingAccounts || model.checkingAccess)
                             }.padding(12).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9))
                         }
                     }
@@ -275,7 +286,7 @@ struct HostingAccountsView: View {
                     connectionButton(title: "Sign in with GitHub", available: model.storageAvailable)
                 } else {
                     Button("Add account") { model.connect(provider: .github, clientID: "") }
-                        .buttonStyle(SoftButton(compact: true)).disabled(model.busy || !model.storageAvailable)
+                        .buttonStyle(SoftButton(compact: true)).disabled(model.busy || model.checkingAccounts || model.checkingAccess || !model.storageAvailable)
                 }
             }.padding(12).background(Theme.canvas.opacity(0.7), in: RoundedRectangle(cornerRadius: 10))
             if !githubAccounts.isEmpty {
@@ -331,7 +342,7 @@ struct HostingAccountsView: View {
             if model.authorizing { Button("Cancel") { model.cancel(provider: provider) }.buttonStyle(SoftButton()) }
         } else {
             Button(title) { model.connect(provider: provider, clientID: clientID.trimmingCharacters(in: .whitespacesAndNewlines)) }
-                .buttonStyle(AccentButton()).disabled(!available)
+                .buttonStyle(AccentButton()).disabled(!available || model.checkingAccounts || model.checkingAccess)
         }
     }
 

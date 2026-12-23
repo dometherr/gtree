@@ -214,10 +214,10 @@ public actor HostingAccountService {
     /// Read only the registered app's installation metadata and accessible repository counts.
     public func githubRepositoryAccess(for account: HostingAccount) async throws -> GitHubRepositoryAccess {
         guard account.provider == .github else { throw HostingFailure.authorizationRequired }
+        let generation = generations[account.id]
         let credential = try await validCredential(account)
         guard credential.clientID == GitHubAppRegistration.clientID,
-              try store.load(account)?.accessToken == credential.accessToken else { throw HostingFailure.authorizationRequired }
-        let generation = generations[account.id]
+              generation == generations[account.id] else { throw HostingFailure.authorizationRequired }
         var installations: [GitHubInstallationPage.Installation] = []
         var seenIDs: Set<Int64> = []
         var page = 1
@@ -251,9 +251,9 @@ public actor HostingAccountService {
         guard account.provider == repository.provider else { throw HostingFailure.authorizationRequired }
         let project = account.provider == .github ? "/repos/\(repository.path)" : "/projects/\(HostingTransport.component(repository.path))"
         guard path == project || path.hasPrefix(project + "/") else { throw HostingFailure.invalidAddress }
-        let credential = try await validCredential(account)
         let generation = generations[account.id]
-        guard try store.load(account)?.accessToken == credential.accessToken else { throw HostingFailure.authorizationRequired }
+        let credential = try await validCredential(account)
+        guard generation == generations[account.id] else { throw HostingFailure.authorizationRequired }
         let response = try await transport.request(provider: account.provider, path: path, query: query, method: method,
                                                    token: credential.accessToken, json: json)
         guard generation == generations[account.id] else { throw HostingFailure.authorizationRequired }
@@ -263,9 +263,9 @@ public actor HostingAccountService {
     func graphQL(account: HostingAccount, repository: HostedRepository, query: String,
                        variables: [String: any Sendable]) async throws -> HostingResponse {
         guard account.provider == repository.provider else { throw HostingFailure.authorizationRequired }
-        let credential = try await validCredential(account)
         let generation = generations[account.id]
-        guard try store.load(account)?.accessToken == credential.accessToken else { throw HostingFailure.authorizationRequired }
+        let credential = try await validCredential(account)
+        guard generation == generations[account.id] else { throw HostingFailure.authorizationRequired }
         let json = try JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
         let response = try await transport.request(provider: repository.provider, path: "/graphql", method: "POST", token: credential.accessToken, json: json)
         guard generation == generations[account.id] else { throw HostingFailure.authorizationRequired }

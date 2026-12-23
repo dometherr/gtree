@@ -60,7 +60,7 @@ final class HostedReviewModel: ObservableObject {
         else if connected && (requests.isEmpty || request == nil) { refresh() }
     }
 
-    func refreshConnections() {
+    func refreshConnections(knownAccounts: [HostingAccount]? = nil) {
         guard !writing else { return }
         if sample { refresh(); return }
         performRead { token in
@@ -70,7 +70,11 @@ final class HostedReviewModel: ObservableObject {
             self.remotes = remotes
             let selectedRemote = self.remote.flatMap { remotes.contains($0) ? $0 : nil } ?? remotes.first
             let accounts: [HostingAccount]
-            do { accounts = try await self.service.accounts() }
+            do {
+                if remotes.isEmpty { accounts = [] }
+                else if let knownAccounts { accounts = knownAccounts }
+                else { accounts = try await self.service.accounts() }
+            }
             catch {
                 guard self.isCurrent(token) else { return }
                 self.clearContext(cancelPendingRead: false)

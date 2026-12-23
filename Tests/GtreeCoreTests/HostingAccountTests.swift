@@ -59,6 +59,21 @@ struct HostingAccountTests {
         await #expect(throws: HostingFailure.invalidAddress) { try await service.request(account: account, repository: gitlab, path: "/projects/acme%2Fteam%2Fproject", query: [URLQueryItem(name: "access_token", value: "fixture-secret")]) }
     }
 
+    @Test func ordinaryHostedRequestReadsOnlyTheRequestedCredentialOnce() async throws {
+        let vault = FixtureCredentialStore()
+        let account = HostingAccount(provider: .gitlab, userID: "8", username: "canopy-reviewer")
+        try vault.save(HostingCredential(account: account, clientID: "fixture-client", accessToken: "fixture-access",
+                                        refreshToken: "fixture-refresh", expiresAt: .distantFuture))
+        let service = service(vault)
+        let gitlab = try #require(HostedRepository(remote: "origin", address: "git@gitlab.com:acme/team/project.git"))
+        _ = try await service.request(account: account, repository: gitlab, path: "/projects/acme%2Fteam%2Fproject")
+        #expect(vault.loadCount == 1)
+        #expect(try await service.disconnect(account))
+        await #expect(throws: HostingFailure.authorizationRequired) {
+            try await service.request(account: account, repository: gitlab, path: "/projects/acme%2Fteam%2Fproject")
+        }
+    }
+
     @Test func deviceFlowRequiresExpiringTokensAndCanBeCancelled() async throws {
         let vault = FixtureCredentialStore()
         let service = service(vault)
@@ -86,7 +101,14 @@ struct HostingAccountTests {
 final class FixtureCredentialStore: HostingCredentialStore, @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String: HostingCredential] = [:]
-    func load(_ account: HostingAccount) throws -> HostingCredential? { lock.withLock { values[account.id] } }
+    private var reads = 0
+    var loadCount: Int { lock.withLock { reads } }
+    func load(_ account: HostingAccount) throws -> HostingCredential? {
+        lock.withLock {
+            reads += 1
+            return values[account.id]
+        }
+    }
     func save(_ credential: HostingCredential) throws { lock.withLock { values[credential.account.id] = credential } }
     func remove(_ account: HostingAccount) throws { lock.withLock { _ = values.removeValue(forKey: account.id) } }
     func accounts() throws -> [HostingAccount] { lock.withLock { values.values.map(\.account) } }

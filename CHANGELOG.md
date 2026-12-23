@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reduce unnecessary Keychain access while loading eligible hosting accounts and refreshing repository permissions; allow development builds to use a consistent trusted signing identity.
+
 - Keep pane resizing responsive by coalescing relayouts, saving size preferences after dragging, and reusing split-diff layouts while panels move.
 
 - Show review discussions directly beneath their code lines in unified and split views, enlarge the discussion inspector, tighten review selectors, and provide consistent pointing-hand feedback on interactive controls.

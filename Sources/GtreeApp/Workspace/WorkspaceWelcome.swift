@@ -52,7 +52,11 @@ struct WorkspaceWelcome: View {
             }.frame(maxWidth: 760).padding(36).frame(maxWidth: .infinity)
         }.compactScrollbars().frame(maxWidth: .infinity, maxHeight: .infinity)
             .task { await refreshProviders() }
-            .onReceive(NotificationCenter.default.publisher(for: .gtreeHostingAccountsChanged)) { _ in Task { await refreshProviders() } }
+            .onReceive(NotificationCenter.default.publisher(for: .gtreeHostingAccountsChanged)) { notification in
+                if let accounts = notification.object as? [HostingAccount] {
+                    configuredProviders = Set(accounts.map(\.provider))
+                }
+            }
     }
 
     private func setupCard<Control: View>(title: String, symbol: String, detail: String, connected: Bool, @ViewBuilder control: () -> Control) -> some View {

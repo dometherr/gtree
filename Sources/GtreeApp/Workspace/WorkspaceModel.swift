@@ -414,11 +414,10 @@ final class WorkspaceModel: ObservableObject {
         return session
     }
 
-    func hostingAccountsChanged() {
-        Task {
-            guard let accounts = try? await hosting.accounts() else { return }
-            for session in reviewSessions.values { session.updateAccounts(accounts) }
-            if tab == .reviews, let path = repo?.path { reviewSession(for: path).refreshConnections() }
+    func hostingAccountsChanged(_ accounts: [HostingAccount]) {
+        for session in reviewSessions.values { session.updateAccounts(accounts) }
+        if tab == .reviews, let path = repo?.path {
+            reviewSession(for: path).refreshConnections(knownAccounts: accounts)
         }
     }
 

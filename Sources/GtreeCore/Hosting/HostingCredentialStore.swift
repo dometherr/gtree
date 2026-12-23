@@ -65,7 +65,12 @@ struct KeychainHostingCredentialStore: HostingCredentialStore {
     func save(_ credential: HostingCredential) throws {
         guard let data = try? JSONEncoder().encode(credential) else { throw HostingFailure.storageUnavailable }
         let search = query(credential.account)
-        let attributes: [String: Any] = [kSecValueData as String: data, kSecAttrLabel as String: "Gtree · \(credential.account.provider.title)"]
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrLabel as String: "Gtree · \(credential.account.provider.title)",
+            // The account name is display metadata, never token data.
+            kSecAttrGeneric as String: Data(credential.account.username.utf8)
+        ]
         let updated = SecItemUpdate(search as CFDictionary, attributes as CFDictionary)
         if updated == errSecSuccess { return }
         guard updated == errSecItemNotFound else { throw HostingFailure.storageUnavailable }
@@ -82,19 +87,28 @@ struct KeychainHostingCredentialStore: HostingCredentialStore {
         var search = query()
         search[kSecMatchLimit as String] = kSecMatchLimitAll
         // The file-based Keychain rejects a match-all password data query.
-        // Enumerate metadata, then load the individual Gtree accounts.
+        // Enumerate Gtree-owned metadata without requesting password data.
         search[kSecReturnAttributes as String] = true
         var value: CFTypeRef?
         let status = SecItemCopyMatching(search as CFDictionary, &value)
         if status == errSecItemNotFound { return [] }
         guard status == errSecSuccess, let entries = value as? [[String: Any]] else { throw HostingFailure.storageUnavailable }
-        let ids = Set(entries.compactMap { $0[kSecAttrAccount as String] as? String })
-        return try ids.compactMap { id -> HostingAccount? in
+        var accounts: [String: HostingAccount] = [:]
+        for entry in entries {
+            guard let id = entry[kSecAttrAccount as String] as? String, accounts[id] == nil else { continue }
             let parts = id.split(separator: ":", maxSplits: 1)
             guard parts.count == 2, let provider = HostingProvider(rawValue: String(parts[0])),
-                  let userID = Int64(parts[1]), userID > 0 else { return nil }
-            let identity = HostingAccount(provider: provider, userID: String(userID), username: "")
-            return try load(identity)?.account
-        }.sorted { ($0.provider.rawValue, $0.username) < ($1.provider.rawValue, $1.username) }
+                  let userID = Int64(parts[1]), userID > 0 else { continue }
+            if let metadata = entry[kSecAttrGeneric as String] as? Data,
+               let username = String(data: metadata, encoding: .utf8), !username.isEmpty {
+                accounts[id] = HostingAccount(provider: provider, userID: String(userID), username: username)
+            } else {
+                // An older credential has no display metadata. Read only that
+                // account's item; its metadata is added when the token is next saved.
+                let identity = HostingAccount(provider: provider, userID: String(userID), username: "")
+                accounts[id] = try load(identity)?.account
+            }
+        }
+        return accounts.values.sorted { ($0.provider.rawValue, $0.username) < ($1.provider.rawValue, $1.username) }
     }
 }
