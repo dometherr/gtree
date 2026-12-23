@@ -32,6 +32,7 @@ final class DiffEditorContainer: NSView {
         super.layout()
         gutter.frame = NSRect(x: 0, y: 0, width: gutterWidth, height: bounds.height)
         scroll.frame = NSRect(x: gutterWidth, y: 0, width: max(0, bounds.width - gutterWidth), height: bounds.height)
+        (scroll.documentView as? DiffTextView)?.updateDiscussionWidth(viewportWidth: scroll.contentSize.width)
         gutter.needsDisplay = true
     }
 }

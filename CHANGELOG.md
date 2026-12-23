@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Limit inline discussion cards to a readable width and expand the complete thread beneath the affected diff line.
+
 ## 0.7.0
 
 - Restrict automated AI review and follow-up questions to open pull and merge requests, recheck the reviewed revision before sending, and show expandable private findings and line conversations directly in the diff.
