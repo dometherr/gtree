@@ -8,6 +8,7 @@
 - Dismiss Quick Actions by clicking outside the popover or pressing Escape.
 - Keep repository and sidebar navigation responsive with cached history, quiet refreshes, and stable native window material.
 - Extend split diff columns to the bottom of the preview and keep both horizontal scrollbars at the viewport edge, including on long diffs.
+- Use compact scrollbar styling across the history, file previews, and workspace lists.
 - Make additions and deletions easier to distinguish with richer emerald and red diff highlights.
 - Give full-file previews a rounded, softly translucent document surface and separate, fixed line-number gutter. Native selection and copying contain only source text.
 - Add spring feedback and subtle emerald highlights to floating controls, plus a keyboard shortcut for the sidebar.

@@ -24,6 +24,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
+        WorkspaceScrollbars.configure(scroll)
         let editor = DiffTextView()
         editor.isEditable = false
         editor.isSelectable = true
@@ -87,6 +88,7 @@ struct NativeDiffEditor: NSViewRepresentable {
             editor.fixedGutter = !wrap && !source
             editor.needsDisplay = true
             scroll.hasHorizontalScroller = !wrap
+            WorkspaceScrollbars.configure(scroll)
             editor.isHorizontallyResizable = !wrap
             editor.autoresizingMask = wrap ? [.width] : []
             editor.textContainer?.widthTracksTextView = wrap

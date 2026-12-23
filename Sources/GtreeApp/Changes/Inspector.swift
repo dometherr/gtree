@@ -22,7 +22,7 @@ struct Inspector: View {
                 GeometryReader { geometry in
                     if geometry.size.height < 530 {
                         ScrollView {
-                            workingTree.frame(height: 530, alignment: .top)
+                            workingTree.frame(height: 530, alignment: .top).compactScrollbars()
                         }
                     } else {
                         workingTree
@@ -119,7 +119,7 @@ struct Inspector: View {
                             } else {
                                 ForEach(visible) { file in fileRow(file, staged: staged) }
                             }
-                        }.padding(6)
+                        }.padding(6).compactScrollbars()
                     }.frame(minHeight: 65, maxHeight: .infinity)
                 }
             }
@@ -271,7 +271,7 @@ struct Inspector: View {
                         if commitGroupByFolder { commitFolderList(visibleFiles) } else { ForEach(visibleFiles) { file in commitFileRow(file, grouped: false) } }
                         if !detail.stats.isEmpty { Text(detail.stats).font(.system(size: 10)).foregroundStyle(Theme.muted) }
                     } else { ProgressView().controlSize(.small).frame(maxWidth: .infinity) }
-                }.padding(15)
+                }.padding(15).compactScrollbars()
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }

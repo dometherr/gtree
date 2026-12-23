@@ -199,7 +199,7 @@ struct BranchFilesView: View {
                                 treeRow(row.entry, depth: row.depth, width: width)
                                     .id(row.entry.path)
                             }
-                        }.padding(.horizontal, 6).padding(.bottom, 8)
+                        }.padding(.horizontal, 6).padding(.bottom, 8).compactScrollbars()
                     }
                     .task(id: revealPath) {
                         guard let path = revealPath else { return }

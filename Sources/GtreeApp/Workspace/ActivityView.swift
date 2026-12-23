@@ -34,7 +34,7 @@ struct ActivityView: View {
                                     .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9))
                                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.border))
                             }
-                        }.padding(14)
+                        }.padding(14).compactScrollbars()
                     }
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)

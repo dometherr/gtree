@@ -5,7 +5,7 @@ import SwiftUI
 /// scrolling document. The bar follows trackpad scrolling and resizing.
 @MainActor
 final class PinnedHorizontalScroll: NSObject {
-    static var height: CGFloat { NSScroller.scrollerWidth(for: .mini, scrollerStyle: .legacy) }
+    static var height: CGFloat { NSScroller.scrollerWidth(for: WorkspaceScrollbars.controlSize, scrollerStyle: .legacy) }
 
     private weak var scrollView: NSScrollView?
     private weak var documentView: NSView?
@@ -107,8 +107,7 @@ struct PinnedHorizontalScroller: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScroller {
         let bar = NSScroller(frame: NSRect(x: 0, y: 0, width: 100, height: PinnedHorizontalScroll.height))
         bar.scrollerStyle = .legacy
-        bar.controlSize = .mini
-        bar.knobStyle = .light
+        WorkspaceScrollbars.configure(bar)
         bar.setAccessibilityLabel(label)
         controller.attach(bar: bar)
         return bar

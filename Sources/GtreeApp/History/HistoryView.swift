@@ -70,7 +70,7 @@ struct HistoryView: View {
                                         Text("No commits found").foregroundStyle(Theme.secondary).font(.system(size: 13))
                                     }.frame(maxWidth: .infinity).padding(35)
                                 }
-                            }
+                            }.compactScrollbars()
                         }
                         HStack {
                             HStack(spacing: 6) {
