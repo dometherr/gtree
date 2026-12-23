@@ -41,6 +41,8 @@ codesign --verify --strict build/Gtree.app
 git diff --check
 ```
 
+For a maintainer review build, use `./scripts/build-native.sh --install` to refresh `/Applications/Gtree.app`, then relaunch the installed app when appropriate. The installer verifies the bundle, preserves the previous installation until replacement succeeds, and removes the development bundle's Launch Services registration. Build-only validation remains in the project directory.
+
 Use isolated Git fixtures or the sample repository for tests that mutate repository state. Exercise the normal app entry points for functionality changes, and keep any real repository inspection read-only unless the user authorizes changes.
 
 Use mock agent responses and fictional review fixtures for routine AI and integration tests. A live inference smoke test consumes the account holder’s usage and should only run when the maintainer explicitly requests it. Once the integration is verified, exercise consent, scope isolation, rendering, and publication locally without starting live AI turns.

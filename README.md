@@ -10,14 +10,14 @@ Gtree is a native, local-first Git workspace for macOS. Explore a repository's h
 
 Gtree runs on macOS 14 or later. Building from source requires Git, Swift 6 or newer, and an Xcode or Command Line Tools installation with the macOS 26 SDK for the current window and glass effects.
 
-From the repository root, build and launch the native app:
+From the repository root, build, install and launch the native app:
 
 ```sh
-./scripts/build-native.sh
-open build/Gtree.app
+./scripts/build-native.sh --install
+open /Applications/Gtree.app
 ```
 
-The build script packages the Swift executable, application icon and local document renderer into `build/Gtree.app`. No Node installation or external renderer is required. Open **More → Open sample** to explore Canopy, or use **Open repository** to select one or more of your own Git folders.
+Run the same build-and-install command for updates, then quit and reopen Gtree. The installer verifies the signed bundle, updates the existing Applications copy, and registers it with Spotlight. For development validation, `./scripts/build-native.sh` packages the Swift executable, application icon and local document renderer into `build/Gtree.app`. No Node installation or external renderer is required. Open **More → Open sample** to explore Canopy, or use **Open repository** to select one or more of your own Git folders.
 
 ## Workspace
 
