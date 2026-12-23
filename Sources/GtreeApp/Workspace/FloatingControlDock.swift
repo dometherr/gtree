@@ -19,20 +19,6 @@ struct DockPlacement {
                 y: workspace.height / 2 + (CGFloat(y.clampedUnit) - 0.5) * verticalTravel)
     }
 
-    func frame(x: Double, y: Double) -> CGRect {
-        let point = center(x: x, y: y)
-        return CGRect(x: point.x - dock.width / 2, y: point.y - dock.height / 2,
-                      width: dock.width, height: dock.height)
-    }
-
-    /// Leave only the clearance needed when the dock covers a panel header.
-    static func headerClearance(header: CGRect, dock: CGRect) -> CGFloat {
-        guard !header.isEmpty, !dock.isEmpty else { return 0 }
-        let clearance = dock.insetBy(dx: -8, dy: -8)
-        guard header.intersects(clearance) else { return 0 }
-        return max(0, clearance.maxY - header.minY)
-    }
-
     func fractions(at point: CGPoint) -> CGPoint {
         CGPoint(x: fraction(point.x, midpoint: workspace.width / 2, travel: horizontalTravel),
                 y: fraction(point.y, midpoint: workspace.height / 2, travel: verticalTravel))
@@ -63,16 +49,12 @@ struct FloatingControlDock<Content: View>: View {
     @State private var dockSize = CGSize(width: 454, height: 46)
     @State private var hoveringGrip = false
     @GestureState private var dragOffset = CGSize.zero
-    var onPositionChange: (CGRect) -> Void = { _ in }
     @ViewBuilder let content: Content
 
     var body: some View {
         GeometryReader { geometry in
             let placement = DockPlacement(workspace: geometry.size, dock: dockSize)
             let origin = placement.center(x: positionX, y: positionY)
-            let workspaceOrigin = geometry.frame(in: .named("workspaceDockLayout")).origin
-            let settledFrame = placement.frame(x: positionX, y: positionY)
-                .offsetBy(dx: workspaceOrigin.x, dy: workspaceOrigin.y)
             let center = placement.clamped(CGPoint(x: origin.x + dragOffset.width, y: origin.y + dragOffset.height))
             let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
             HStack(spacing: 3) {
@@ -88,7 +70,6 @@ struct FloatingControlDock<Content: View>: View {
             .shadow(color: .black.opacity(translucent ? 0.14 : 0.26), radius: 8, y: 3)
             .fixedSize()
             .onGeometryChange(for: CGSize.self) { $0.size } action: { dockSize = $0 }
-            .onChange(of: settledFrame, initial: true) { _, frame in onPositionChange(frame) }
             .position(center)
         }
         .coordinateSpace(name: "controlDockWorkspace")

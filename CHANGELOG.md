@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Simplify the diff preview header with a back arrow, file context and a revision badge, and keep it clear of the floating controls when the overview is collapsed.
+- Simplify the diff preview header with a back arrow, file context and a revision badge while keeping the floating controls overlaid on the workspace.
 
 - Use the same searchable, collapsible folder-based changed-file navigation in Compare, Reviews and commit history.
 
