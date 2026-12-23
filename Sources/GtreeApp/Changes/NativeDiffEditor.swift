@@ -265,7 +265,7 @@ struct NativeDiffEditor: NSViewRepresentable {
                         .font: NSFont.systemFont(ofSize: 12),
                         .foregroundColor: NSColor(Theme.text), .paragraphStyle: discussionParagraph
                     ]
-                    result.append(NSAttributedString(string: (thread.isPrivate ? "" : "Discussion · ") + thread.title + "\n", attributes: heading))
+                    result.append(NSAttributedString(string: (thread.isResolved ? "✓ " : "") + (thread.isPrivate ? "" : "Discussion · ") + thread.title + "\n", attributes: heading))
                     for comment in thread.comments {
                         result.append(NSAttributedString(string: "\(comment.author): \(comment.body)\n", attributes: body))
                     }

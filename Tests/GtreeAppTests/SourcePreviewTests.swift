@@ -94,6 +94,28 @@ struct SourcePreviewTests {
         #expect(InlineReviewDiscussion.height(for: [item], availableWidth: 280) > InlineReviewDiscussion.height(for: [item], availableWidth: 900))
     }
 
+    @Test func discussionPresentationHidesOnlyEmptyCommentedActivityAndMarksResolvedThreads() throws {
+        let anchor = HostedLineAnchor(path: "sample.swift", side: .new, line: 3)
+        func discussion(_ kind: String?, body: String, anchor: HostedLineAnchor? = nil,
+                        resolved: Bool? = nil, canReply: Bool = false) -> HostedDiscussion {
+            HostedDiscussion(id: "thread", anchor: anchor, outdated: false, resolved: resolved, canReply: canReply,
+                             comments: [HostedReviewComment(id: "comment", author: "canopy", body: body, kind: kind)])
+        }
+        #expect(discussion("COMMENTED", body: " \n").isEmptyCommentActivity)
+        #expect(!discussion("COMMENTED", body: "Actual review summary").isEmptyCommentActivity)
+        #expect(!discussion("APPROVED", body: "").isEmptyCommentActivity)
+        #expect(!discussion("CHANGES_REQUESTED", body: "").isEmptyCommentActivity)
+        #expect(!discussion("COMMENTED", body: "", canReply: true).isEmptyCommentActivity)
+        let resolved = discussion(nil, body: "Fixed", anchor: anchor, resolved: true, canReply: true)
+        #expect(!resolved.isEmptyCommentActivity)
+        let item = InlineReviewItem.discussion(resolved)
+        #expect(item.isResolved)
+        let lines = [DiffLine(id: 1, text: "before", oldNumber: 3, newNumber: 3, kind: .context)]
+        let rendered = NativeDiffEditor.render(lines, source: false, syntax: nil, reviewThreads: [1: [item]])
+        #expect(rendered.text.string.contains("✓ Discussion"))
+        #expect(rendered.text.string.contains("Resolved"))
+    }
+
     @Test func privateAIAnnotationsAreRenderedBelowCodeAndIdentifiedAsPrivate() {
         let anchor = HostedLineAnchor(path: "sample.swift", side: .new, line: 3)
         let finding = PrivateFinding(finding: AgentReviewFinding(path: anchor.path, side: "new", line: 3, severity: "high", message: "Example finding"), message: "Example finding")

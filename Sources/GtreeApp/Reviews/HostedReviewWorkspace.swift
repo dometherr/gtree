@@ -499,37 +499,21 @@ struct HostedReviewWorkspace: View {
     }
 
     private var discussionPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack { SectionTitle(text: "Discussion"); Spacer(); CountBadge(value: model.discussions.count) }
+        let visibleDiscussions = model.discussions.filter { !$0.isEmptyCommentActivity }
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack { SectionTitle(text: "Discussion"); Spacer(); CountBadge(value: visibleDiscussions.count) }
             ScrollViewReader { reader in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(model.discussions) { thread in
-                            VStack(alignment: .leading, spacing: 8) {
-                                if let anchor = thread.anchor {
-                                    Button { if !thread.outdated { navigateToAnchor(anchor, discussionID: thread.id) } } label: {
-                                        Text("\(anchor.path):\(anchor.line)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.accent).lineLimit(2)
-                                    }.buttonStyle(InteractiveStyle()).disabled(thread.outdated)
-                                }
-                                if thread.outdated { Text("Outdated revision").font(.system(size: 10)).foregroundStyle(Theme.amber) }
-                                ForEach(thread.comments) { comment in
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text("@\(comment.author)\(comment.kind.map { " · \($0)" } ?? "")").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
-                                        if !comment.body.isEmpty { Text(comment.body).font(.system(size: 13)).foregroundStyle(Theme.text).textSelection(.enabled) }
-                                    }
-                                }
-                                HStack {
-                                    if thread.canReply { Button("Reply") { model.replyingTo = thread; model.anchor = nil }.buttonStyle(SoftButton(compact: true)) }
-                                    if let resolved = thread.resolved {
-                                        Button(resolved ? "Reopen" : "Resolve") { model.resolve(thread, resolved: !resolved) }.buttonStyle(SoftButton(compact: true))
-                                    }
-                                }.disabled(model.request?.state != .open || model.writing || model.loading)
-                            }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Theme.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 10))
-                                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(focusedDiscussionID == thread.id ? Theme.accent.opacity(0.5) : .clear, lineWidth: 1))
+                        ForEach(visibleDiscussions) { thread in
+                            ReviewDiscussionCard(thread: thread, focused: focusedDiscussionID == thread.id,
+                                                 actionsEnabled: model.request?.state == .open && !model.writing && !model.loading,
+                                                 navigate: { navigateToAnchor($0, discussionID: thread.id) },
+                                                 reply: { model.replyingTo = thread; model.anchor = nil },
+                                                 resolve: { model.resolve(thread, resolved: $0) })
                                 .id(thread.id)
                         }
-                        if model.discussions.isEmpty { Text("No discussions yet").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(8) }
+                        if visibleDiscussions.isEmpty { Text("No discussions yet").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(8) }
                     }
                 }.compactScrollbars()
                     .onChange(of: focusedDiscussionID, initial: true) { _, id in

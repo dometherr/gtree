@@ -30,6 +30,11 @@ enum InlineReviewItem: Identifiable, Equatable {
         if case .discussion = self { return false }
         return true
     }
+    var isResolved: Bool {
+        if case .discussion(let thread) = self { return thread.resolved == true }
+        return false
+    }
+
     var footer: String { "Click line badge to collapse" }
 
     var comments: [Comment] {
@@ -94,7 +99,7 @@ struct InlineReviewDiscussion: View {
             ForEach(threads) { thread in
                 let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
                 VStack(alignment: .leading, spacing: 5) {
-                    Label(thread.title, systemImage: thread.isPrivate ? "sparkles" : "bubble.left.fill")
+                    Label(thread.title, systemImage: thread.isResolved ? "checkmark.circle.fill" : thread.isPrivate ? "sparkles" : "bubble.left.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Theme.accent)
                         .lineLimit(1)
