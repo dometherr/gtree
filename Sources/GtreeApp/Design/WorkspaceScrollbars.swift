@@ -36,6 +36,16 @@ final class WorkspaceScroller: NSScroller {
 @MainActor
 enum WorkspaceScrollbars {
     static let controlSize: NSControl.ControlSize = .mini
+    private static var pendingWindows = Set<ObjectIdentifier>()
+
+    static func configureWindow(_ window: NSWindow) {
+        let id = ObjectIdentifier(window)
+        guard pendingWindows.insert(id).inserted else { return }
+        DispatchQueue.main.async { [weak window] in
+            pendingWindows.remove(id)
+            if let root = window?.contentView { configureTree(root) }
+        }
+    }
 
     @discardableResult
     static func configure(_ scroller: NSScroller) -> Bool {
@@ -113,7 +123,7 @@ private struct WorkspaceScrollbarAnchor: NSViewRepresentable {
                 guard let self else { return }
                 configurationScheduled = false
                 if let scroll = enclosingScrollView { WorkspaceScrollbars.configure(scroll) }
-                else if let root = window?.contentView { WorkspaceScrollbars.configureTree(root) }
+                else if let window { WorkspaceScrollbars.configureWindow(window) }
             }
         }
     }

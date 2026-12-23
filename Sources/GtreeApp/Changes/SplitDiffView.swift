@@ -16,6 +16,7 @@ struct SplitDiffView: View {
     @State private var beforeScroll = PinnedHorizontalScroll()
     @State private var afterScroll = PinnedHorizontalScroll()
     @State private var columnViewportWidth: CGFloat = 0
+    @State private var cachedPresentation: Presentation?
     @FocusState private var focused: Bool
     private let gutterWidth: CGFloat = 68
 
@@ -26,7 +27,13 @@ struct SplitDiffView: View {
         let metadata: DiffLine?
     }
 
-    private var pairs: [Pair] {
+    private struct Presentation {
+        let source: [DiffLine]
+        let rows: [Pair]
+        let widestLine: CGFloat
+    }
+
+    private func makePresentation() -> Presentation {
         var result: [Pair] = []
         var removed: [DiffLine] = []
         var added: [DiffLine] = []
@@ -55,14 +62,15 @@ struct SplitDiffView: View {
             }
         }
         flush()
-        return result
+        let widestLine = CGFloat(lines.lazy.map { $0.text.count }.max() ?? 0) * 7.5 + 65
+        return Presentation(source: lines, rows: result, widestLine: widestLine)
     }
 
     var body: some View {
+        let presentation = cachedPresentation.flatMap { $0.source == lines ? $0 : nil } ?? makePresentation()
         GeometryReader { geometry in
-            let rows = pairs
-            let maxLine = CGFloat(lines.map { $0.text.count }.max() ?? 0) * 7.5 + 65
-            let width = wrap ? max(130, geometry.size.width / 2) : max(maxLine, geometry.size.width / 2)
+            let rows = presentation.rows
+            let width = wrap ? max(130, geometry.size.width / 2) : max(presentation.widestLine, geometry.size.width / 2)
             let contentHeight = max(0, geometry.size.height - 29)
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
@@ -113,7 +121,9 @@ struct SplitDiffView: View {
                         .allowsHitTesting(false)
                 }
             }
-        }.focusable()
+        }
+            .onChange(of: lines, initial: true) { _, _ in cachedPresentation = presentation }
+            .focusable()
             .focused($focused)
             .focusEffectDisabled()
             .onCopyCommand {
