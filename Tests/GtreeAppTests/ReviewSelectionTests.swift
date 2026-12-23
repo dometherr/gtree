@@ -93,6 +93,46 @@ struct ReviewSelectionTests {
         #expect(model.agentReview.key == model.privateReviewKey)
     }
 
+    @Test func returningToWarmRequestStatesRestoresTheListAndDiffWithoutProviderCalls() async throws {
+        let provider = DelayedReviewProvider()
+        let model = HostedReviewModel(directory: FileManager.default.temporaryDirectory, git: GitService(), service: HostingAccountService())
+        model.startSample(using: provider)
+        try await waitForRead(model)
+        let selected = try #require(model.files.last)
+        model.selectedFile = selected
+        model.chooseState(.merged)
+        try await waitForRead(model)
+        #expect(model.request?.state == .merged)
+        model.chooseState(.closed)
+        try await waitForRead(model)
+        #expect(model.request?.state == .closed)
+        let calls = await provider.counts
+        let start = ContinuousClock.now
+        for _ in 0..<4 {
+            model.chooseState(.open)
+            #expect(model.selectedFile == selected && !model.loading)
+            model.chooseState(.merged)
+            #expect(model.request?.state == .merged && !model.loading)
+            model.chooseState(.closed)
+            #expect(model.request?.state == .closed && !model.loading)
+        }
+        print("Warm request-state transitions: 12 switches in \(start.duration(to: .now))")
+        #expect(await provider.counts == calls)
+    }
+
+    @Test func coldFilesAppearBeforeSlowDiscussionsAndReviewActionsStayGated() async throws {
+        let provider = DelayedReviewProvider()
+        await provider.slowDiscussions()
+        let model = HostedReviewModel(directory: FileManager.default.temporaryDirectory, git: GitService(), service: HostingAccountService())
+        model.startSample(using: provider)
+        for _ in 0..<150 where model.files.isEmpty && model.loading { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.request != nil)
+        #expect(!model.files.isEmpty && model.selectedFile != nil)
+        #expect(model.loading && !model.reviewReady && !model.canRunAIReview)
+        try await waitForRead(model)
+        #expect(model.reviewReady && model.canRunAIReview)
+    }
+
     private func waitForRead(_ model: HostedReviewModel) async throws {
         for _ in 0..<200 where model.loading { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!model.loading)
@@ -102,6 +142,7 @@ struct ReviewSelectionTests {
 
 private actor DelayedReviewProvider: HostedReviewProvider {
     struct Counts: Equatable, Sendable {
+        var lists = 0
         var detail = 0
         var files = 0
         var discussions = 0
@@ -111,9 +152,12 @@ private actor DelayedReviewProvider: HostedReviewProvider {
     nonisolated let account = HostingAccount(provider: .github, userID: "sample", username: "canopy-reviewer")
     private var head = String(repeating: "a", count: 40)
     private var notes: [HostedDiscussion] = []
+    private var discussionDelay: Duration = .milliseconds(40)
 
     func list(state: HostedRequestState, page: Int) -> HostedRequestPage {
-        HostedRequestPage(requests: state == .open ? [request(1), request(2)] : [], hasMore: false)
+        counts.lists += 1
+        let requests = switch state { case .open: [request(1), request(2)]; case .merged: [request(3)]; case .closed: [request(4)] }
+        return HostedRequestPage(requests: requests, hasMore: false)
     }
     func detail(_ number: Int) async throws -> HostedReviewRequest {
         counts.detail += 1
@@ -137,9 +181,10 @@ private actor DelayedReviewProvider: HostedReviewProvider {
     }
     func discussions(_ request: HostedReviewRequest) async throws -> [HostedDiscussion] {
         counts.discussions += 1
-        try await Task.sleep(for: .milliseconds(40))
+        try await Task.sleep(for: discussionDelay)
         return notes
     }
+    func slowDiscussions() { discussionDelay = .milliseconds(600) }
     func addDiscussion() {
         notes = [HostedDiscussion(id: "reply", anchor: nil, outdated: false, resolved: nil, canReply: false,
                                   comments: [HostedReviewComment(id: "comment", author: "sample", body: "Local reply", kind: nil)])]
@@ -155,7 +200,7 @@ private actor DelayedReviewProvider: HostedReviewProvider {
     private func request(_ id: Int) -> HostedReviewRequest {
         HostedReviewRequest(id: id, title: "Sample request \(id)", description: "", author: "morgan", authorID: "fictional",
                             sourceBranch: "feature/\(id)", targetBranch: "main", sourceProject: repository.path, targetProject: repository.path,
-                            state: .open, draft: false, revision: HostedRevision(head: head, base: String(repeating: "b", count: 40), start: nil),
+                            state: id == 3 ? .merged : id == 4 ? .closed : .open, draft: false, revision: HostedRevision(head: head, base: String(repeating: "b", count: 40), start: nil),
                             mergeable: true, mergeStatus: "clean", changedFileCount: 2)
     }
 }

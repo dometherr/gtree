@@ -57,21 +57,31 @@ public struct GitHubReviewProvider: HostedReviewProvider {
 
     public func files(_ request: HostedReviewRequest) async throws -> [HostedReviewFile] {
         let current = try await validate(request, openOnly: false)
+        return try await files(afterDetail: current)
+    }
+
+    public func files(afterDetail request: HostedReviewRequest) async throws -> [HostedReviewFile] {
+        guard request.id > 0, request.revision?.isValid == true else { throw HostedReviewFailure.staleRevision }
         let entries: [File] = try await pages("/pulls/\(request.id)/files")
-        _ = try await validate(request, openOnly: false)
+        let current = try await validateReadSnapshot(request)
         if let expected = current.changedFileCount, expected != entries.count { throw HostedReviewFailure.incompleteResult }
         return entries.map { HostedReviewFile(path: $0.filename, previousPath: $0.previousFilename, status: $0.status,
                                              patch: $0.patch, additions: $0.additions, deletions: $0.deletions) }
     }
 
     public func discussions(_ request: HostedReviewRequest) async throws -> [HostedDiscussion] {
-        _ = try await validate(request, openOnly: false)
+        let current = try await validate(request, openOnly: false)
+        return try await discussions(afterDetail: current)
+    }
+
+    public func discussions(afterDetail request: HostedReviewRequest) async throws -> [HostedDiscussion] {
+        guard request.id > 0, request.revision?.isValid == true else { throw HostedReviewFailure.staleRevision }
         async let inline: [InlineComment] = pages("/pulls/\(request.id)/comments")
         async let general: [GeneralComment] = pages("/issues/\(request.id)/comments")
         async let reviews: [Review] = pages("/pulls/\(request.id)/reviews")
         async let threads = reviewThreads(request.id)
         let (inlineComments, generalComments, reviewComments, threadStates) = try await (inline, general, reviews, threads)
-        _ = try await validate(request, openOnly: false)
+        _ = try await validateReadSnapshot(request)
         let grouped = Dictionary(grouping: inlineComments, by: { $0.inReplyToId ?? $0.id })
         var result = grouped.keys.sorted().compactMap { id -> HostedDiscussion? in
             guard let comments = grouped[id], let root = comments.first(where: { $0.id == id }) else { return nil }

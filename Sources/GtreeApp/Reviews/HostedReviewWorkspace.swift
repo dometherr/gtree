@@ -337,10 +337,10 @@ struct HostedReviewWorkspace: View {
             .help(model.canApprove ? "Approve the reviewed revision" : "Approval is unavailable for the current account or request")
         let review = Button("Review") { decisionSheet = true }.buttonStyle(SoftButton())
             .help("Submit a change request, review summary or approval")
-            .disabled(model.loading || model.writing || request.revision == nil)
+            .disabled(!model.reviewReady || model.loading || model.writing || request.revision == nil)
         let merge = ReviewChooser(label: "Merge", symbol: "arrow.triangle.merge", options: HostedMergeMethod.allCases.filter { model.capabilities?.mergeMethods.contains($0) == true }, selection: nil, action: { pendingMerge = $0 }, compact: false) { method in
             Text(method == .merge ? "Merge commit" : method == .squash ? "Squash and merge" : "Rebase and merge").font(.system(size: 12)).foregroundStyle(Theme.text)
-        }.disabled(model.loading || model.writing || !request.mergeable || request.draft || request.revision == nil)
+        }.disabled(!model.reviewReady || model.loading || model.writing || !request.mergeable || request.draft || request.revision == nil)
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) { ai; approve; review; merge }.fixedSize(horizontal: true, vertical: false)
             VStack(alignment: .leading, spacing: 6) {
@@ -434,7 +434,8 @@ struct HostedReviewWorkspace: View {
                                      reviewThreads: oldThreads.merging(newThreads, uniquingKeysWith: +),
                                      onReviewMarker: { id in showLineDiscussion(id, side: nil, markers: markers, items: items) }, selection: $selectedLines)
                 }
-            } else { empty("Diff preview unavailable", "Select a changed file with an available text patch.", "doc.text.magnifyingglass") }
+            } else if model.loading && model.selectedFile == nil { empty("Loading changed files", "Fetching the reviewed diff…", "clock") }
+            else { empty("Diff preview unavailable", "Select a changed file with an available text patch.", "doc.text.magnifyingglass") }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(7)
     }
 
@@ -524,13 +525,13 @@ struct HostedReviewWorkspace: View {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(visibleDiscussions) { thread in
                             ReviewDiscussionCard(thread: thread, focused: focusedDiscussionID == thread.id,
-                                                 actionsEnabled: model.request?.state == .open && !model.writing && !model.loading,
+                                                 actionsEnabled: model.reviewReady && model.request?.state == .open && !model.writing && !model.loading,
                                                  navigate: { navigateToAnchor($0, discussionID: thread.id) },
                                                  reply: { model.replyingTo = thread; model.anchor = nil },
                                                  resolve: { model.resolve(thread, resolved: $0) })
                                 .id(thread.id)
                         }
-                        if visibleDiscussions.isEmpty { Text("No discussions yet").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(8) }
+                        if visibleDiscussions.isEmpty { Text(model.loading ? "Loading discussions…" : "No discussions yet").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(8) }
                     }
                 }.compactScrollbars()
                     .onChange(of: focusedDiscussionID, initial: true) { _, id in
@@ -551,7 +552,7 @@ struct HostedReviewWorkspace: View {
                     Text(model.sample ? "Local sample" : "@\(model.account?.username ?? "")").font(.system(size: 10)).foregroundStyle(Theme.muted)
                     Spacer()
                     Button(model.sample ? "Add comment" : "Publish comment", action: model.publishComment).buttonStyle(AccentButton())
-                        .disabled(model.comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.writing || model.loading)
+                        .disabled(!model.reviewReady || model.comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.writing || model.loading)
                 }
             }
         }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
