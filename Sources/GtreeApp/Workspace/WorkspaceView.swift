@@ -91,7 +91,6 @@ struct WorkspaceView: View {
         .frame(minWidth: 850, minHeight: 560)
         .sheet(item: $model.prompt) { prompt in PromptView(prompt: prompt) }
         .sheet(item: $model.branchPrompt) { prompt in BranchPromptView(prompt: prompt) }
-        .sheet(isPresented: $model.palette) { PaletteView(model: model) }
         .onChange(of: model.repo?.path, initial: true) { _, path in terminals.selectRepository(path) }
         .onChange(of: model.repositoryTabs) { _, tabs in terminals.retainRepositories(Set(tabs.map(\.path))) }
         .onDisappear { terminals.closeAll() }
@@ -120,7 +119,8 @@ struct WorkspaceView: View {
             FloatingControlDock {
                 DockIconButton(symbol: "sidebar.left", label: model.sidebarVisible ? "Collapse sidebar" : "Expand sidebar",
                                active: model.sidebarVisible) { model.sidebarVisible.toggle() }
-                DockIconButton(symbol: "magnifyingglass", label: "Quick actions") { model.palette = true }
+                DockIconButton(symbol: "magnifyingglass", label: "Quick actions", active: model.palette) { model.palette.toggle() }
+                    .popover(isPresented: $model.palette, arrowEdge: .top) { PaletteView(model: model) }
                     .keyboardShortcut("k", modifiers: .command).help("Quick actions · ⌘ K")
                 dockDivider
                 DockIconButton(symbol: "rectangle.topthird.inset.filled", label: "Toggle overview",
@@ -141,54 +141,59 @@ struct WorkspaceView: View {
 
     private var repositoryTabs: some View {
         HStack(spacing: 4) {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(model.repositoryTabs) { entry in
-                            let active = model.repo?.path == entry.path
-                            HStack(spacing: 0) {
-                                Button { model.switchRepository(entry) } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: active ? "folder.fill" : "folder")
-                                            .font(.system(size: 11, weight: .medium))
-                                            .foregroundStyle(active ? Theme.accent : Theme.muted)
-                                        Text(entry.name)
-                                            .font(.system(size: 11, weight: active ? .semibold : .medium))
-                                            .lineLimit(1).truncationMode(.middle)
-                                    }
-                                    .foregroundStyle(active ? Theme.text : Theme.secondary)
-                                    .padding(.leading, 9).padding(.trailing, 5).frame(height: 30)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(InteractiveStyle())
-                                .accessibilityLabel(entry.name)
-                                .accessibilityAddTraits(active ? .isSelected : [])
-                                .help(entry.path.path)
-                                Button { model.closeRepository(entry) } label: {
-                                    Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
-                                        .foregroundStyle(Theme.muted).frame(width: 24, height: 30)
-                                        .contentShape(Rectangle())
-                                }.buttonStyle(InteractiveStyle()).help("Close \(entry.name)").accessibilityLabel("Close \(entry.name)")
-                            }
-                            .frame(maxWidth: 148)
-                            .background(active ? Theme.panelRaised.opacity(translucent ? 0.72 : 1) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 8))
-                            .overlay(alignment: .bottom) {
-                                if active { Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 9) }
-                            }
-                            .id(entry.id)
-                            .disabled(model.busy)
+            ViewThatFits(in: .horizontal) {
+                repositoryTabItems.fixedSize(horizontal: true, vertical: false)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) { repositoryTabItems }
+                        .onChange(of: model.repo?.path, initial: true) { _, path in
+                            if let path { proxy.scrollTo(path.path, anchor: .center) }
                         }
-                    }.padding(.vertical, 3)
                 }
-                .onChange(of: model.repo?.path, initial: true) { _, path in
-                    if let path { proxy.scrollTo(path.path, anchor: .center) }
-                }
-            }.frame(maxWidth: min(440, CGFloat(max(1, model.repositoryTabs.count)) * 148))
+            }
             DockIconButton(symbol: "plus", label: "Add repository tab", action: model.chooseRepository)
                 .disabled(model.busy)
             RecentRepositoryMenu(model: model, compact: true)
         }
+    }
+
+    private var repositoryTabItems: some View {
+        HStack(spacing: 4) {
+            ForEach(model.repositoryTabs) { entry in
+                let active = model.repo?.path == entry.path
+                HStack(spacing: 0) {
+                    Button { model.switchRepository(entry) } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: active ? "folder.fill" : "folder")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(active ? Theme.accent : Theme.muted)
+                            Text(entry.name)
+                                .font(.system(size: 11, weight: active ? .semibold : .medium))
+                                .lineLimit(1).truncationMode(.middle)
+                        }
+                        .foregroundStyle(active ? Theme.text : Theme.secondary)
+                        .padding(.leading, 9).padding(.trailing, 5).frame(height: 30)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(InteractiveStyle())
+                    .accessibilityLabel(entry.name)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .help(entry.path.path)
+                    Button { model.closeRepository(entry) } label: {
+                        Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(Theme.muted).frame(width: 24, height: 30)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(InteractiveStyle()).help("Close \(entry.name)").accessibilityLabel("Close \(entry.name)")
+                }
+                .frame(maxWidth: 148)
+                .background(active ? Theme.panelRaised.opacity(translucent ? 0.72 : 1) : .clear,
+                            in: RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: .bottom) {
+                    if active { Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 9) }
+                }
+                .id(entry.id)
+                .disabled(model.busy)
+            }
+        }.padding(.vertical, 3)
     }
 
     private var gitActions: some View {
