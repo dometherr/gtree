@@ -81,14 +81,20 @@ struct KeychainHostingCredentialStore: HostingCredentialStore {
     func accounts() throws -> [HostingAccount] {
         var search = query()
         search[kSecMatchLimit as String] = kSecMatchLimitAll
-        search[kSecReturnData as String] = true
+        // The file-based Keychain rejects a match-all password data query.
+        // Enumerate metadata, then load the individual Gtree accounts.
+        search[kSecReturnAttributes as String] = true
         var value: CFTypeRef?
         let status = SecItemCopyMatching(search as CFDictionary, &value)
         if status == errSecItemNotFound { return [] }
-        guard status == errSecSuccess, let entries = value as? [Data] else { throw HostingFailure.storageUnavailable }
-        return try entries.map {
-            guard let credential = try? JSONDecoder().decode(HostingCredential.self, from: $0) else { throw HostingFailure.storageUnavailable }
-            return credential.account
+        guard status == errSecSuccess, let entries = value as? [[String: Any]] else { throw HostingFailure.storageUnavailable }
+        let ids = Set(entries.compactMap { $0[kSecAttrAccount as String] as? String })
+        return try ids.compactMap { id -> HostingAccount? in
+            let parts = id.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2, let provider = HostingProvider(rawValue: String(parts[0])),
+                  let userID = Int64(parts[1]), userID > 0 else { return nil }
+            let identity = HostingAccount(provider: provider, userID: String(userID), username: "")
+            return try load(identity)?.account
         }.sorted { ($0.provider.rawValue, $0.username) < ($1.provider.rawValue, $1.username) }
     }
 }

@@ -59,12 +59,22 @@ final class HostedReviewModel: ObservableObject {
         if sample { refresh(); return }
         performRead { token in
             let remotes = try await self.git.hostedRepositories(self.directory)
-            let accounts = try await self.service.accounts()
             guard self.isCurrent(token) else { return }
             self.initialized = true
             self.remotes = remotes
-            self.accounts = accounts
             let selectedRemote = self.remote.flatMap { remotes.contains($0) ? $0 : nil } ?? remotes.first
+            let accounts: [HostingAccount]
+            do { accounts = try await self.service.accounts() }
+            catch {
+                guard self.isCurrent(token) else { return }
+                self.clearContext(cancelPendingRead: false)
+                self.remote = selectedRemote
+                self.account = nil
+                self.accounts = []
+                throw error
+            }
+            guard self.isCurrent(token) else { return }
+            self.accounts = accounts
             let available = accounts.filter { $0.provider == selectedRemote?.provider }
             let selectedAccount = self.account.flatMap { available.contains($0) ? $0 : nil } ?? available.first
             if self.remote != selectedRemote || self.account != selectedAccount { self.clearContext(cancelPendingRead: false) }
