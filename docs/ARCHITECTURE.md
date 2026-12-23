@@ -10,6 +10,7 @@ Gtree is a native macOS Git workspace for developers. Daily review and branch ma
 | --- | --- |
 | Desktop UI | Swift 6, SwiftUI, with AppKit where precise native behavior is required |
 | Repository operations | Swift actor and Foundation Process, using Git CLI |
+| Embedded terminal | Pinned SwiftTerm package, native AppKit view and local pseudo-terminal (PTY) |
 | Build | Swift Package Manager; shell script packages and signs a macOS application bundle |
 | Validation | Swift Testing integration checks with temporary repositories |
 | Presentation | A shared charcoal and emerald design system, optional native behind-window material |
@@ -35,6 +36,7 @@ Sources/
     Design/             shared styles, materials and window controls
     Shared/             prompts and quick actions
 Tests/GtreeCoreTests/    isolated repository integration tests
+Tests/GtreeAppTests/     native AppKit behavior and security regression tests
 Resources/               PNG and ICNS artwork
 Packaging/               Info.plist
 scripts/                 build, test and artwork generation
@@ -43,6 +45,20 @@ scripts/                 build, test and artwork generation
 The UI consumes the public Git core API, and the core has no UI dependency. GitService serializes repository operations behind an actor. The command runner passes argument vectors directly to Git, normalizes command context and bounds command execution time. Native UI state and delegate callbacks remain on the main actor.
 
 Workspace state tracks the active repository and independently restores tabs and drafts. Repository inspection and mutation run asynchronously, and selected-file previews are protected from stale results. Git status, references and history are read from machine-readable Git output.
+
+The workspace persists a bounded, deduplicated recent-repository list in user defaults. The expanded sidebar and compact icon rail share the same repository navigation state.
+
+## History rewriting
+
+The core prepares a squash plan against the checked-out branch's current HEAD and verifies the same state again before execution. A clean worktree and contiguous linear segment are required. A private sequence editor validates Git's rebase plan and changes only the selected descendant commits to squash entries. Other references are left untouched. The UI presents the selected range and asks for confirmation before invoking Git.
+
+## Terminal sessions
+
+The terminal uses SwiftTerm 1.19.0 with a local login shell and a pseudo-terminal. SwiftPM locks the dependency in `Package.resolved`; the native build includes its resources and license notices in the application bundle. The shell works offline once built.
+
+Each open repository keeps its own terminal session. The launch location resolves an existing worktree for a selected local branch, otherwise it uses the active checkout. Browsing branches, tags or remote references never creates a worktree or switches the checked-out branch. Hiding the terminal preserves the shell, while closing its session or repository terminates it.
+
+The terminal output delegate forwards PTY input and resize events while denying programmatic clipboard reads and writes. Normal user-initiated clipboard operations use the native terminal view. Terminal links are limited to web and email URL schemes. See the [security review](SECURITY.md) for the local Git and shell trust boundary.
 
 ## Branch file browsing
 

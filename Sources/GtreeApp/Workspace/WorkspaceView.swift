@@ -6,6 +6,7 @@ struct WorkspaceView: View {
     @ObservedObject var model: WorkspaceModel
     @State private var previewMode: PreviewMode = .unified
     @State private var diffScrollCache = DiffScrollCache()
+    @StateObject private var terminals = TerminalSessions()
     @AppStorage("sidebarWidth") private var sidebarWidth = 224.0
     @AppStorage("inspectorWidth") private var inspectorWidth = 354.0
     @AppStorage("translucentWindow") private var translucentWindow = true
@@ -21,12 +22,14 @@ struct WorkspaceView: View {
                 if let repo = model.repo {
                     GeometryReader { geometry in
                         let width = geometry.size.width
-                        let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 0
+                        let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
                         let right = model.inspectorVisible && model.tab != .files ? min(max(250, inspectorWidth), max(250, width - left - 340)) : 0
                         HStack(alignment: .top, spacing: 0) {
                             if model.sidebarVisible {
                                 Sidebar(model: model, repo: repo).frame(width: left).transition(.move(edge: .leading).combined(with: .opacity))
                                 PaneDivider(width: $sidebarWidth, renderedWidth: left, direction: 1, minimum: 180, maximum: min(380, width * 0.31), defaultWidth: 224)
+                            } else {
+                                SidebarRail(model: model, repo: repo).frame(width: left).transition(.opacity)
                             }
                             VStack(spacing: 9) {
                                 if model.overviewVisible { RepositoryHeader(repo: repo).transition(.opacity.combined(with: .move(edge: .top))) }
@@ -47,8 +50,17 @@ struct WorkspaceView: View {
                         ProgressView().controlSize(.large).opacity(model.busy ? 1 : 0)
                         Text("Open a repository").font(.system(size: 25, weight: .semibold)).foregroundStyle(Theme.text)
                         Button("Choose repository…", action: model.chooseRepository).buttonStyle(AccentButton())
+                        RecentRepositoryMenu(model: model)
                         Button("Explore sample repository", action: model.openDemo).buttonStyle(SoftButton())
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if terminals.visible, let repo = model.repo {
+                    TerminalPanel(sessions: terminals, repository: repo) {
+                        terminals.restart(repository: repo, reference: model.ref, git: model.git)
+                    }
+                    .frame(height: 238)
+                    .padding(.horizontal, 10).padding(.bottom, 7)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 statusbar
             }
@@ -75,11 +87,15 @@ struct WorkspaceView: View {
         .animation(motion, value: model.tab)
         .animation(motion, value: model.repo?.path)
         .animation(motion, value: model.notice)
+        .animation(motion, value: terminals.visible)
         .preferredColorScheme(.dark)
         .frame(minWidth: 850, minHeight: 560)
         .sheet(item: $model.prompt) { prompt in PromptView(prompt: prompt) }
         .sheet(item: $model.branchPrompt) { prompt in BranchPromptView(prompt: prompt) }
         .sheet(isPresented: $model.palette) { PaletteView(model: model) }
+        .onChange(of: model.repo?.path, initial: true) { _, path in terminals.selectRepository(path) }
+        .onChange(of: model.repositoryTabs) { _, tabs in terminals.retainRepositories(Set(tabs.map(\.path))) }
+        .onDisappear { terminals.closeAll() }
         .task { await model.start() }
         .task {
             while !Task.isCancelled {
@@ -111,7 +127,7 @@ struct WorkspaceView: View {
                     .font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.accent)
                 Text("gtree").font(.system(size: 21, weight: .semibold)).tracking(-0.8).foregroundStyle(Theme.text)
             }
-            GlyphButton(symbol: "sidebar.left", label: "Toggle sidebar") { model.sidebarVisible.toggle() }
+            GlyphButton(symbol: "sidebar.left", label: model.sidebarVisible ? "Collapse sidebar" : "Expand sidebar") { model.sidebarVisible.toggle() }
             Rectangle().fill(Theme.border).frame(width: 1, height: 22)
             HStack(spacing: 3) {
                 toolbarAction("arrow.clockwise", "Fetch", compact: compact) { model.run(.fetch) }
@@ -154,6 +170,9 @@ struct WorkspaceView: View {
                 .accessibilityLabel("Quick actions").help("Quick actions · ⌘ K")
             GlyphButton(symbol: model.overviewVisible ? "rectangle.topthird.inset.filled" : "rectangle.topthird.inset", label: "Toggle overview") { model.overviewVisible.toggle() }
             GlyphButton(symbol: "sidebar.right", label: "Toggle inspector") { model.inspectorVisible.toggle() }.disabled(model.tab == .files)
+            GlyphButton(symbol: terminals.visible ? "terminal.fill" : "terminal", label: "Toggle terminal") {
+                if let repo = model.repo { terminals.toggle(repository: repo, reference: model.ref, git: model.git) }
+            }.disabled(model.repo == nil).keyboardShortcut("j", modifiers: .command)
         }
         .frame(height: 44)
         .padding(.horizontal, 15)
@@ -190,6 +209,7 @@ struct WorkspaceView: View {
             .fixedSize(horizontal: false, vertical: true)
             GlyphButton(symbol: "plus", label: "Add repository tab", action: model.chooseRepository)
                 .disabled(model.busy)
+            RecentRepositoryMenu(model: model, compact: true)
             Spacer(minLength: 0)
         }.padding(.horizontal, 12).frame(height: 38)
             .background(Theme.canvas.opacity(translucent ? 0.42 : 1))

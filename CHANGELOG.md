@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.5.0
+
+- Merge contiguous commits on the checked-out branch directly from the history graph, with a confirmation before rewriting history.
+- Open an embedded native terminal from the repository toolbar or Command-J. Each repository keeps its own shell session, and existing branch worktrees are supported.
+- Reopen recently visited repositories from the toolbar, File menu or welcome screen.
+- Keep navigation and repository actions accessible when the sidebar collapses into a compact icon rail.
+- Document the local release and independent feature branch process.
+- Protect the clipboard against terminal escape-sequence requests, limit terminal links to web and email schemes, and prevent repository filesystem-monitor hooks from running during Gtree operations.
+- Require local dependency, secret and source security scans before release review.
+
 ## 0.4.0
 
 First GitHub source release of Gtree, a native macOS Git workspace.

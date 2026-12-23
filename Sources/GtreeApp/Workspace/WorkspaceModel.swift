@@ -65,6 +65,7 @@ final class WorkspaceModel: ObservableObject {
     let git = GitService()
     @Published var repo: Repository?
     @Published private(set) var repositoryTabs: [RepositoryTab] = []
+    @Published private(set) var recentRepositories = RecentRepositoryHistory(data: UserDefaults.standard.data(forKey: "recentRepositoriesV1"))
     @Published var sidebarVisible = true
     @Published var overviewVisible = true
     @Published var commitFile: CommitFile?
@@ -160,6 +161,7 @@ final class WorkspaceModel: ObservableObject {
 
     private func install(_ repository: Repository, activate shouldActivate: Bool = true) {
         let entry = RepositoryTab(path: repository.path, name: repository.name)
+        recordRecent(entry)
         if !repositoryTabs.contains(entry) { repositoryTabs.append(entry) }
         if sessions[entry.id] == nil {
             sessions[entry.id] = RepositorySession(repository: repository, tab: .history, commit: nil,
@@ -169,6 +171,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     private func activate(_ entry: RepositoryTab) {
+        recordRecent(entry)
         if repo?.path == entry.path { return }
         saveSession()
         guard let session = sessions[entry.id] else { return }
@@ -230,6 +233,23 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func open(_ url: URL) { openRepositories([url]) }
+
+    func openRecent(_ entry: RecentRepository) { openRepositories([entry.path]) }
+
+    func clearRecentRepositories() {
+        recentRepositories.clear()
+        persistRecentRepositories()
+    }
+
+    private func recordRecent(_ entry: RepositoryTab) {
+        if recentRepositories.entries.first?.id == entry.id && recentRepositories.entries.first?.name == entry.name { return }
+        recentRepositories.record(path: entry.path, name: entry.name)
+        persistRecentRepositories()
+    }
+
+    private func persistRecentRepositories() {
+        UserDefaults.standard.set(recentRepositories.encoded(), forKey: "recentRepositoriesV1")
+    }
 
     func openRepositories(_ urls: [URL]) {
         guard !busy else { return }
@@ -562,5 +582,34 @@ final class WorkspaceModel: ObservableObject {
     func confirm(_ title: String, _ description: String, action: GitAction) {
         guard let path = repo?.path else { return }
         prompt = Prompt(title: title, description: description, placeholder: "", button: title, confirms: true) { [weak self] _ in self?.run(action, in: path) }
+    }
+
+    func confirmSquash(_ plan: CommitSquashPlan, count: Int) {
+        guard let path = repo?.path, !busy else { return }
+        prompt = Prompt(title: "Merge \(count + 1) commits?",
+            description: "Combine the selected commits on \(plan.branch) into one commit, preserving their combined changes. This rewrites the selected commits and any newer commits on this branch. Published history may need a force-with-lease push.",
+            placeholder: "", button: "Merge commits", confirms: true) { [weak self] _ in
+            self?.executeSquash(plan, count: count, path: path)
+        }
+    }
+
+    private func executeSquash(_ plan: CommitSquashPlan, count: Int, path: URL) {
+        guard !busy, repo?.path == path else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let result = try await git.squashCommits(path, plan: plan, count: count)
+                activity.insert(ActivityEntry(command: result.command, output: result.output, success: true), at: 0)
+                repo = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
+                clearChangePreview()
+                ref = nil; query = ""
+                show("\(count + 1) commits merged")
+            } catch {
+                activity.insert(ActivityEntry(command: "Merge commits", output: error.localizedDescription, success: false), at: 0)
+                if let updated = try? await git.overview(path, historyLimit: historyLimits[path.path] ?? 180) { repo = updated }
+                show(error.localizedDescription, error: true)
+            }
+        }
     }
 }

@@ -1,0 +1,21 @@
+rules:
+  - id: gtree.swift.shell-process
+    message: Review shell execution in native process code. Pass Git arguments directly and keep shell programs independent of repository input.
+    severity: ERROR
+    languages: [swift]
+    pattern-either:
+      - pattern: '$PROCESS.executableURL = URL(fileURLWithPath: "/bin/sh")'
+      - pattern: '$PROCESS.executableURL = URL(fileURLWithPath: "/bin/bash")'
+      - pattern: '$PROCESS.executableURL = URL(fileURLWithPath: "/bin/zsh")'
+  - id: gtree.swift.webkit-file-access
+    message: Do not grant WebKit unrestricted file-origin access to repository content.
+    severity: ERROR
+    languages: [swift]
+    pattern-either:
+      - pattern: '$CONFIG.setValue(true, forKey: "allowUniversalAccessFromFileURLs")'
+      - pattern: '$CONFIG.setValue(true, forKey: "allowFileAccessFromFileURLs")'
+  - id: gtree.swift.tls-trust
+    message: Review custom TLS trust handling for proper certificate validation.
+    severity: ERROR
+    languages: [swift]
+    pattern: 'URLCredential(trust: $TRUST)'

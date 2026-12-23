@@ -3,6 +3,33 @@ import Testing
 @testable import GtreeCore
 
 extension GitServiceTests {
+    @Test func repositoryInspectionDoesNotRunFilesystemMonitorHooks() async throws {
+        let git = GitService()
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent("gtree-fsmonitor-review-" + UUID().uuidString)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: directory) }
+        _ = try await git.git(directory, ["init", "-b", "main"])
+        _ = try await git.git(directory, ["config", "user.name", "Gtree Tests"])
+        _ = try await git.git(directory, ["config", "user.email", "test@example.test"])
+        try "sample\n".write(to: directory.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        _ = try await git.perform(directory, .stageAll)
+        _ = try await git.perform(directory, .commit("Base"))
+
+        let marker = directory.appendingPathComponent("monitor-ran")
+        let hook = directory.appendingPathComponent(".git/fsmonitor-test")
+        try "#!/bin/sh\ntouch monitor-ran\n".write(to: hook, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hook.path)
+        _ = try await git.git(directory, ["config", "core.fsmonitor", hook.path])
+
+        #expect(try await git.overview(directory).changes.isEmpty)
+        #expect(!fm.fileExists(atPath: marker.path))
+
+        // Prove the harmless hook would execute if the override were removed.
+        _ = try await git.git(directory, ["-c", "core.fsmonitor=\(hook.path)", "status", "--porcelain=v1"])
+        #expect(fm.fileExists(atPath: marker.path))
+    }
+
     @Test func supportsUnbornBranchesAndUnusualPaths() async throws {
         let git = GitService()
         let fm = FileManager.default

@@ -1,0 +1,15 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "Two JavaScript expressions in the verified Mermaid 13.0.0 distribution, not credentials."
+condition = "AND"
+regexTarget = "match"
+paths = ['''(^|/)Sources/GtreeApp/Markdown/Renderer/vendor/mermaid\.min\.js$''']
+regexes = [
+  '''^this\.lexed\.tokens,a=this\.probe=new\s*$''',
+  '''^t\.tokens,o=r\.length-1;$'''
+]

@@ -8,6 +8,7 @@ Gtree uses [Semantic Versioning](https://semver.org/) and annotated `vMAJOR.MINO
 - Create `release/<version>` from the latest release on `main`. Update `CFBundleShortVersionString` and increment `CFBundleVersion` in `Packaging/Info.plist`.
 - Start each independent feature, fix or documentation branch from the release branch. For parallel work, use its common release preparation commit as the base. Validate each branch and squash merge it into the release branch after review. Resolve any integration conflicts on the release branch and repeat the affected checks.
 - Record user-facing changes in the changelog. Once the release is complete, move those entries under its version and run the full native tests and build, signature verification and UI smoke checks.
+- Run the local [security scan and review](SECURITY.md) on the integrated release branch before requesting maintainer review. Fix actionable findings, rerun the relevant tests and scans, and include the results and remaining risks in the pull request.
 - Create an annotated version tag on the final, tested release commit. A local tag is a release candidate until authorized for publication. Do not push the tag until `main` includes its commit.
 
 ```mermaid
@@ -22,7 +23,9 @@ flowchart TD
     F3 -->|Reviewed squash| C
     F4 -->|Reviewed squash| C
     C --> D[Native tests and UI validation]
-    D --> E[Annotated version tag]
+    D --> S[Local security scan and review]
+    S -->|Findings to resolve| C
+    S -->|Reviewed| E[Annotated version tag]
     E -->|Approved fast-forward| G[main · next release]
     G --> H[Publish source release manually]
 ```

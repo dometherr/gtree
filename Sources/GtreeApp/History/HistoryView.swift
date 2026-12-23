@@ -5,6 +5,9 @@ struct HistoryView: View {
     @ObservedObject var model: WorkspaceModel
     let repo: Repository
     @FocusState private var searchFocused: Bool
+    @State private var squashPlan: CommitSquashPlan?
+    @State private var squashCount = 0
+    @State private var loadingSquash = false
     private let rowHeight: CGFloat = 48
     var body: some View {
         Panel {
@@ -26,6 +29,7 @@ struct HistoryView: View {
                     TextField("Search commits, authors, hashes", text: $model.query)
                         .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.text)
                         .focused($searchFocused)
+                        .disabled(squashPlan != nil)
                     if !model.query.isEmpty {
                         GlyphButton(symbol: "xmark.circle.fill", label: "Clear search") { model.query = "" }.frame(width: 21, height: 21)
                     } else {
@@ -39,6 +43,7 @@ struct HistoryView: View {
                 .background {
                     Button("Search") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden()
                 }
+                if let plan = squashPlan { squashBar(plan) }
                 GeometryReader { geometry in
                     let graphWidth: CGFloat = 94
                     let showAuthor = geometry.size.width > 590
@@ -46,7 +51,7 @@ struct HistoryView: View {
                         tableHeader(graphWidth: graphWidth, showAuthor: showAuthor)
                         ScrollView(showsIndicators: true) {
                             LazyVStack(spacing: 0) {
-                                if model.ref == nil && model.query.isEmpty { workingRow(graphWidth: graphWidth, showAuthor: showAuthor) }
+                                if squashPlan == nil && model.ref == nil && model.query.isEmpty { workingRow(graphWidth: graphWidth, showAuthor: showAuthor) }
                                 let commits = model.visibleCommits
                                 let rows = graphRows(commits)
                                 ForEach(Array(commits.enumerated()), id: \.element.id) { index, commit in
@@ -82,6 +87,47 @@ struct HistoryView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .onChange(of: repo.path) { _, _ in cancelSquash() }
+        .onChange(of: repo.headCommit) { _, _ in cancelSquash() }
+        .onChange(of: repo.changes) { _, changes in if !changes.isEmpty { cancelSquash() } }
+        .onChange(of: model.ref?.id) { _, reference in if reference != nil { cancelSquash() } }
+    }
+
+    private func startSquash(_ anchor: Commit) {
+        let path = repo.path
+        loadingSquash = true
+        Task { @MainActor in
+            defer { loadingSquash = false }
+            do {
+                let plan = try await model.git.squashPlan(path, anchor: anchor.id)
+                guard model.repo?.path == path, model.repo?.headCommit == plan.head, model.tab == .history else { return }
+                model.ref = nil; model.query = ""
+                squashPlan = plan
+                squashCount = 0
+            } catch { if model.repo?.path == path { model.show(error.localizedDescription, error: true) } }
+        }
+    }
+
+    private func cancelSquash() {
+        squashPlan = nil
+        squashCount = 0
+    }
+
+    private func squashBar(_ plan: CommitSquashPlan) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.triangle.merge").foregroundStyle(Theme.accent)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Merge commits · \(squashCount + 1) selected").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                Text("Select the newest commit to include on \(plan.branch).")
+                    .font(.system(size: 10)).foregroundStyle(Theme.muted).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button("Cancel", action: cancelSquash).buttonStyle(SoftButton(compact: true))
+            Button("Merge commits") {
+                model.confirmSquash(plan, count: squashCount)
+            }.buttonStyle(AccentButton()).disabled(squashCount == 0 || model.busy)
+        }.padding(12).background(Theme.accent.opacity(0.06))
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1) }
     }
 
     private func tableHeader(graphWidth: CGFloat, showAuthor: Bool) -> some View {
@@ -125,12 +171,23 @@ struct HistoryView: View {
     }
 
     private func commitRow(_ commit: Commit, graph: GraphRow, graphWidth: CGFloat, showAuthor: Bool) -> some View {
-        let selected = model.commit?.id == commit.id
-        return Button { model.select(commit) } label: {
+        let descendantIndex = squashPlan?.descendants.firstIndex(of: commit.id)
+        let anchor = squashPlan?.anchor == commit.id
+        let selectedForSquash = anchor || (descendantIndex.map { $0 < squashCount } ?? false)
+        let selected = squashPlan == nil ? model.commit?.id == commit.id : selectedForSquash
+        return Button {
+            if squashPlan != nil {
+                if let descendantIndex { squashCount = squashCount == descendantIndex + 1 ? descendantIndex : descendantIndex + 1 }
+            } else { model.select(commit) }
+        } label: {
             HStack(spacing: 9) {
                 GraphCell(row: graph, selected: selected).frame(width: graphWidth - 5, height: rowHeight)
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
+                        if squashPlan != nil && (anchor || descendantIndex != nil) {
+                            Image(systemName: selectedForSquash ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 12)).foregroundStyle(selectedForSquash ? Theme.accent : Theme.muted)
+                        }
                         Text(commit.subject).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
                         Spacer(minLength: 0)
                     }
@@ -151,13 +208,16 @@ struct HistoryView: View {
                     .frame(width: 65, alignment: .trailing)
             }.padding(.horizontal, 14)
                 .frame(height: rowHeight)
-                .background(selected ? Theme.panelRaised.opacity(0.88) : Theme.canvas.opacity(0.35))
+                .background(selectedForSquash ? Theme.accent.opacity(0.12) : selected ? Theme.panelRaised.opacity(0.88) : Theme.canvas.opacity(0.35))
                 .overlay(alignment: .leading) { if selected { RoundedRectangle(cornerRadius: 2).fill(Theme.accent).frame(width: 2, height: 25).padding(.leading, 1) } }
                 .overlay(alignment: .bottom) { Rectangle().fill(Theme.border.opacity(0.65)).frame(height: 0.5) }
                 .contentShape(Rectangle())
         }.buttonStyle(InteractiveStyle())
             .help(commit.subject)
             .contextMenu {
+                Button("Merge with…") { startSquash(commit) }
+                    .disabled(model.busy || loadingSquash)
+                Divider()
                 Button("Copy commit hash") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(commit.id, forType: .string) }
                 Button("Cherry-pick") { model.confirm("Cherry-pick commit", "Apply \(commit.short) to \(repo.branch).", action: .cherryPick(commit.id)) }
                 Button("Revert") { model.confirm("Revert commit", "Create a new commit reversing \(commit.short).", action: .revert(commit.id)) }

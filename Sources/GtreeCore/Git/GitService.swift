@@ -45,7 +45,7 @@ public actor GitService {
     }
 
     private func status(_ directory: URL) throws -> [Change] {
-        let data = try runner.runData(directory, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+        let data = try runner.runData(directory, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"])
         guard let output = String(data: data, encoding: .utf8) else {
             throw GitFailure(message: "This repository contains changed paths that cannot be represented as UTF-8.")
         }
@@ -118,7 +118,7 @@ public actor GitService {
             }
             files.append(CommitFile(path: path, status: status, original: original))
         }
-        let stats = try git(directory, ["show", "--format=", "--shortstat", "--diff-merges=first-parent", "--find-renames", id]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let stats = try git(directory, ["show", "--format=", "--shortstat", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", id]).trimmingCharacters(in: .whitespacesAndNewlines)
         return CommitDetail(message: message, files: files, stats: stats)
     }
 
