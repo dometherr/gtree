@@ -7,6 +7,11 @@ final class DiffScrollCache {
     var positions: [String: NSPoint] = [:]
 }
 
+struct DiffRevealRequest: Equatable {
+    let lineID: Int
+    let id = UUID()
+}
+
 /// AppKit text editing infrastructure provides native drag selection, keyboard
 /// navigation, contextual copy and accessibility for multi-line code.
 struct NativeDiffEditor: NSViewRepresentable {
@@ -16,6 +21,7 @@ struct NativeDiffEditor: NSViewRepresentable {
     let scrollKey: String
     let scrollCache: DiffScrollCache
     var syntax: SourceSyntax? = nil
+    var reveal: DiffRevealRequest? = nil
     @Binding var selection: Set<Int>
     @Environment(\.translucentWorkspace) private var translucent
 
@@ -103,6 +109,14 @@ struct NativeDiffEditor: NSViewRepresentable {
             editor.selectLines(selection)
             coordinator.isUpdating = false
         }
+        if let reveal, coordinator.previousReveal != reveal {
+            coordinator.previousReveal = reveal
+            DispatchQueue.main.async { [weak editor] in
+                guard let editor, coordinator.parent.reveal == reveal, coordinator.previousKey == scrollKey,
+                      let row = editor.lineRanges.first(where: { $0.line.id == reveal.lineID }) else { return }
+                editor.scrollRangeToVisible(row.range)
+            }
+        }
     }
 
     static func dismantleNSView(_ view: DiffEditorContainer, coordinator: Coordinator) {
@@ -117,6 +131,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         var previousWrap: Bool?
         var previousKey: String?
         var previousSyntax: SourceSyntax?
+        var previousReveal: DiffRevealRequest?
         var isUpdating = false
         init(_ parent: NativeDiffEditor) { self.parent = parent }
 

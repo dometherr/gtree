@@ -1,0 +1,138 @@
+import GtreeCore
+import SwiftUI
+
+struct AgentReviewPanel: View {
+    @ObservedObject var model: HostedReviewModel
+    @ObservedObject var agent: PrivateAgentReview
+    let localRevision: String?
+    @State private var scope = AgentScope.changedFiles
+    @State private var preparing = false
+    @State private var localError: String?
+    @State private var pending: Pending?
+    @State private var confirmPublication = false
+
+    private struct Pending {
+        let context: AgentReviewContext
+        let purpose: AgentReviewPurpose
+        let question: String
+        let key: String
+    }
+
+    private var contextKey: String { localRevision.map { "local|\($0)" } ?? model.privateReviewKey }
+    private var selected: [PrivateFinding] { agent.findings.filter { $0.selected && $0.publication == .privateDraft } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                Image(systemName: "sparkle.magnifyingglass").foregroundStyle(Theme.accent)
+                Text("ChatGPT").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                Spacer()
+                if agent.connected { Label("Connected", systemImage: "circle.fill").font(.system(size: 9)).foregroundStyle(Theme.accent) }
+                else { Button("Connect", action: agent.connect).buttonStyle(SoftButton(compact: true)).disabled(agent.running) }
+            }
+            Text("Private review · Uses your local Codex sign-in").font(.system(size: 10)).foregroundStyle(Theme.muted)
+            if agent.running || preparing {
+                HStack { ProgressView().controlSize(.small); Text(preparing ? "Preparing review scope…" : "Waiting for ChatGPT…").font(.system(size: 11)); Spacer(); if agent.running { Button("Cancel", action: agent.cancel).buttonStyle(SoftButton(compact: true)) } }
+                    .foregroundStyle(Theme.secondary)
+            }
+            if localRevision == nil {
+                Picker("Review scope", selection: $scope) {
+                    ForEach(AgentScope.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.disabled(agent.running || preparing)
+            }
+            Button { prepare(.review) } label: { Label("Run automated review", systemImage: "sparkles").frame(maxWidth: .infinity) }
+                .buttonStyle(AccentButton()).disabled(!agent.connected || contextKey.isEmpty || agent.running || preparing || model.loading)
+            if let localError { Text(localError).font(.system(size: 11)).foregroundStyle(Theme.red) }
+            if let notice = agent.notice { Text(notice).font(.system(size: 11)).foregroundStyle(agent.failed ? Theme.red : Theme.secondary) }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    if !agent.summary.isEmpty {
+                        SectionTitle(text: "Summary")
+                        Text(agent.summary).font(.system(size: 12)).foregroundStyle(Theme.text).textSelection(.enabled)
+                    }
+                    if !agent.findings.isEmpty {
+                        HStack { SectionTitle(text: "Private findings"); Spacer(); CountBadge(value: agent.findings.count) }
+                        ForEach($agent.findings) { $item in findingCard($item) }
+                    }
+                    if !agent.messages.isEmpty {
+                        SectionTitle(text: "Conversation")
+                        ForEach(Array(agent.messages.enumerated()), id: \.offset) { _, message in
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(message.role == "user" ? "You" : "ChatGPT").font(.system(size: 10, weight: .medium)).foregroundStyle(message.role == "user" ? Theme.secondary : Theme.accent)
+                                Text(message.text).font(.system(size: 12)).foregroundStyle(Theme.text).textSelection(.enabled)
+                            }.padding(9).frame(maxWidth: .infinity, alignment: .leading).background(Theme.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 9))
+                        }
+                    }
+                    if agent.findings.isEmpty && agent.summary.isEmpty && agent.messages.isEmpty {
+                        VStack(spacing: 8) {
+                            Image(systemName: "sparkle.magnifyingglass").font(.system(size: 26, weight: .light)).foregroundStyle(Theme.accent.opacity(0.7))
+                            Text("Review the selected changes or ask a question.").font(.system(size: 12)).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
+                        }.frame(maxWidth: .infinity).padding(20)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+            }.compactScrollbars()
+            if localRevision == nil && !selected.isEmpty {
+                Button(model.sample ? "Add \(selected.count) selected to sample" : "Publish \(selected.count) selected findings") { confirmPublication = true }
+                    .buttonStyle(AccentButton()).disabled(model.writing || model.loading || agent.running || model.request?.state != .open)
+            }
+            TextEditor(text: $agent.question).font(.system(size: 12)).scrollContentBackground(.hidden).frame(height: 55)
+                .padding(6).background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9)).accessibilityLabel("Ask ChatGPT")
+            HStack {
+                Button("Clear private review", action: agent.clear).buttonStyle(SoftButton(compact: true)).disabled(agent.running)
+                Spacer()
+                Button { prepare(.question) } label: { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)) }
+                    .buttonStyle(AccentButton()).accessibilityLabel("Ask ChatGPT").disabled(!agent.connected || agent.running || preparing || agent.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: contextKey, initial: true) { _, key in agent.use(key); if localRevision != nil { scope = .repository } }
+        .confirmationDialog("Send review context to ChatGPT?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
+            if let pending {
+                Button("Send to ChatGPT") {
+                    if pending.key == contextKey { agent.run(context: pending.context, purpose: pending.purpose, question: pending.question) }
+                    self.pending = nil
+                }
+            }
+        } message: {
+            if let pending { Text("Send \(pending.context.files.count) selected text files and omit \(pending.context.omittedFileCount) unavailable, sensitive or oversized files. Follow-up questions include previous conversation for the same file scope. Responses remain in your private review session.") }
+        }
+        .confirmationDialog("Publish selected review comments?", isPresented: $confirmPublication, titleVisibility: .visible) {
+            Button(model.sample ? "Add selected comments" : "Publish selected comments") { model.publishSelectedFindings(selected, expectedKey: contextKey) }
+        } message: { Text(model.sample ? "Add the selected findings to the local Canopy simulation." : "Publish \(selected.count) comments on the reviewed revision as @\(model.account?.username ?? "").") }
+    }
+
+    private func findingCard(_ binding: Binding<PrivateFinding>) -> some View {
+        let item = binding.wrappedValue
+        let valid = localRevision == nil && item.finding.anchor(in: model.files) != nil
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Text(item.finding.severity.uppercased()).font(.system(size: 9, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(["high", "critical"].contains(item.finding.severity) ? Theme.red : Theme.amber)
+                Spacer()
+                if valid && item.publication == .privateDraft { Toggle("Select finding", isOn: binding.selected).labelsHidden().toggleStyle(.checkbox) }
+                else if item.publication == .published { Label(model.sample ? "Added" : "Published", systemImage: "checkmark").font(.system(size: 10)).foregroundStyle(Theme.accent) }
+                else if item.publication == .uncertain { Text("Check discussion").font(.system(size: 9)).foregroundStyle(Theme.amber) }
+            }
+            Text("\(item.finding.path):\(item.finding.line)").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.secondary).lineLimit(2)
+            if valid && item.publication == .privateDraft {
+                TextEditor(text: binding.message).font(.system(size: 12)).scrollContentBackground(.hidden).frame(minHeight: 48, maxHeight: 100)
+                    .accessibilityLabel("Edit finding")
+            } else { Text(item.message).font(.system(size: 12)).foregroundStyle(Theme.text).textSelection(.enabled) }
+            if localRevision == nil && !valid { Text("No matching diff line · Private only").font(.system(size: 10)).foregroundStyle(Theme.muted) }
+        }.padding(9).frame(maxWidth: .infinity, alignment: .leading).background(Theme.canvas.opacity(0.62), in: RoundedRectangle(cornerRadius: 9))
+    }
+
+    private func prepare(_ purpose: AgentReviewPurpose) {
+        guard !preparing, !agent.running else { return }
+        let key = contextKey, question = agent.question, selectedScope = scope
+        preparing = true; localError = nil
+        Task {
+            defer { preparing = false }
+            do {
+                let context = try await model.reviewContext(scope: selectedScope, localRevision: localRevision)
+                guard contextKey == key, agent.key == key else { return }
+                pending = Pending(context: context, purpose: purpose, question: purpose == .question ? question : "", key: key)
+            } catch { localError = error.localizedDescription }
+        }
+    }
+}
