@@ -108,7 +108,7 @@ struct Panel<Content: View>: View {
     var body: some View {
         content.clipShape(RoundedRectangle(cornerRadius: 13))
             .background {
-                RoundedRectangle(cornerRadius: 13).fill(Theme.panel.opacity(translucent ? 0.46 : 1))
+                RoundedRectangle(cornerRadius: 13).fill(Theme.panel.opacity(translucent ? 0.54 : 1))
                 if translucent {
                     RoundedRectangle(cornerRadius: 13).fill(LinearGradient(colors: [Color.white.opacity(0.035), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
                 }
@@ -130,7 +130,7 @@ struct DocumentSurface: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         content
             .clipShape(shape)
-            .background(Theme.document.opacity(translucent ? 0.56 : 1), in: shape)
+            .background(Theme.document.opacity(translucent ? 0.64 : 1), in: shape)
             .overlay {
                 shape.strokeBorder(
                     LinearGradient(colors: [Color.white.opacity(translucent ? 0.14 : 0.07), Theme.border.opacity(0.55)],
