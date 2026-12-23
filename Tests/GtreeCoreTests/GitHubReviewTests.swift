@@ -12,7 +12,9 @@ struct GitHubReviewTests {
         #expect(try await provider.capabilities().mergeMethods == [.merge, .squash])
         let files = try await provider.files(request)
         #expect(files.count == 1 && files[0].lines.filter(\.isChange).count == 2)
+        #expect(try await provider.files(afterDetail: request) == files)
         let discussions = try await provider.discussions(request)
+        #expect(try await provider.discussions(afterDetail: request) == discussions)
         let thread = try #require(discussions.first { $0.id == "inline:101" })
         #expect(thread.resolved == false && thread.comments.count == 2 && thread.anchor?.line == 1)
         let anchor = HostedLineAnchor(path: "README.md", side: .new, line: 1)
@@ -37,6 +39,8 @@ struct GitHubReviewTests {
             targetProject: current.targetProject, state: current.state, draft: current.draft,
             revision: HostedRevision(head: String(repeating: "f", count: 40), base: String(repeating: "b", count: 40), start: nil), mergeable: true, mergeStatus: "clean")
         await #expect(throws: HostedReviewFailure.staleRevision) { try await provider.review(stale, decision: .approve, body: "") }
+        await #expect(throws: HostedReviewFailure.staleRevision) { try await provider.files(afterDetail: stale) }
+        await #expect(throws: HostedReviewFailure.staleRevision) { try await provider.discussions(afterDetail: stale) }
         await #expect(throws: HostedReviewFailure.blockedMerge) { try await provider.merge(current, method: .rebase) }
         await #expect(throws: HostedReviewFailure.unavailablePatch) {
             try await provider.comment(current, body: "Invalid line", anchor: HostedLineAnchor(path: "README.md", side: .new, line: 600))

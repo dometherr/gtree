@@ -11,7 +11,9 @@ struct GitLabReviewTests {
         #expect(try await provider.capabilities().mergeMethods == [.merge, .squash])
         let files = try await provider.files(request)
         #expect(files.count == 1 && files[0].previousPath == "old.md")
+        #expect(try await provider.files(afterDetail: request) == files)
         let discussions = try await provider.discussions(request)
+        #expect(try await provider.discussions(afterDetail: request) == discussions)
         let discussion = try #require(discussions.first)
         #expect(discussion.resolved == false && discussion.anchor?.line == 2)
         try await provider.comment(request, body: "Review context", anchor: HostedLineAnchor(path: "README.md", side: .new, line: 1))
@@ -42,6 +44,8 @@ struct GitLabReviewTests {
             targetProject: request.targetProject, state: request.state, draft: request.draft,
             revision: HostedRevision(head: old.head, base: old.base, start: old.start, targetHead: String(repeating: "f", count: 40)), mergeable: true, mergeStatus: "mergeable")
         await #expect(throws: HostedReviewFailure.staleRevision) { try await provider.review(request, decision: .approve, body: "") }
+        await #expect(throws: HostedReviewFailure.staleRevision) { try await provider.files(afterDetail: request) }
+        await #expect(throws: HostedReviewFailure.staleRevision) { try await provider.discussions(afterDetail: request) }
     }
 
     private func makeProvider() throws -> GitLabReviewProvider {

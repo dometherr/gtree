@@ -54,9 +54,15 @@ public struct GitLabReviewProvider: HostedReviewProvider {
 
     public func files(_ request: HostedReviewRequest) async throws -> [HostedReviewFile] {
         let current = try await validate(request, openOnly: false)
-        guard !current.filesMayBeTruncated else { throw HostedReviewFailure.incompleteResult }
+        return try await files(afterDetail: current)
+    }
+
+    public func files(afterDetail request: HostedReviewRequest) async throws -> [HostedReviewFile] {
+        guard request.id > 0, request.revision?.isValid == true else { throw HostedReviewFailure.staleRevision }
+        guard !request.filesMayBeTruncated else { throw HostedReviewFailure.incompleteResult }
         let entries: [File] = try await pages("/merge_requests/\(request.id)/diffs")
-        _ = try await validate(request, openOnly: false)
+        let current = try await validateReadSnapshot(request)
+        guard !current.filesMayBeTruncated else { throw HostedReviewFailure.incompleteResult }
         if let expected = current.changedFileCount, expected != entries.count { throw HostedReviewFailure.incompleteResult }
         return entries.map { file in
             let status = file.newFile ? "added" : file.deletedFile ? "removed" : file.renamedFile ? "renamed" : "modified"
@@ -66,9 +72,14 @@ public struct GitLabReviewProvider: HostedReviewProvider {
     }
 
     public func discussions(_ request: HostedReviewRequest) async throws -> [HostedDiscussion] {
-        _ = try await validate(request, openOnly: false)
+        let current = try await validate(request, openOnly: false)
+        return try await discussions(afterDetail: current)
+    }
+
+    public func discussions(afterDetail request: HostedReviewRequest) async throws -> [HostedDiscussion] {
+        guard request.id > 0, request.revision?.isValid == true else { throw HostedReviewFailure.staleRevision }
         let entries: [Discussion] = try await pages("/merge_requests/\(request.id)/discussions")
-        _ = try await validate(request, openOnly: false)
+        _ = try await validateReadSnapshot(request)
         return entries.compactMap { entry in
             guard let first = entry.notes.first else { return nil }
             let position = first.position

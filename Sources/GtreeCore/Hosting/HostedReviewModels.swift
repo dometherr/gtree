@@ -156,6 +156,10 @@ public protocol HostedReviewProvider: Sendable {
     func branchRevision(source: String, target: String) async throws -> HostedRevision
     func files(_ request: HostedReviewRequest) async throws -> [HostedReviewFile]
     func discussions(_ request: HostedReviewRequest) async throws -> [HostedDiscussion]
+    /// For read-only presentation immediately after obtaining fresh `detail`.
+    /// Implementations must revalidate the returned snapshot before exposing it.
+    func files(afterDetail request: HostedReviewRequest) async throws -> [HostedReviewFile]
+    func discussions(afterDetail request: HostedReviewRequest) async throws -> [HostedDiscussion]
     func create(_ draft: HostedRequestDraft) async throws -> HostedReviewRequest
     func comment(_ request: HostedReviewRequest, body: String, anchor: HostedLineAnchor?) async throws
     func reply(_ request: HostedReviewRequest, discussion: HostedDiscussion, body: String) async throws
@@ -165,6 +169,15 @@ public protocol HostedReviewProvider: Sendable {
 }
 
 extension HostedReviewProvider {
+    public func files(afterDetail request: HostedReviewRequest) async throws -> [HostedReviewFile] { try await files(request) }
+    public func discussions(afterDetail request: HostedReviewRequest) async throws -> [HostedDiscussion] { try await discussions(request) }
+
+    func validateReadSnapshot(_ expected: HostedReviewRequest) async throws -> HostedReviewRequest {
+        let current = try await validate(expected, openOnly: false)
+        guard current.state == expected.state else { throw HostedReviewFailure.staleRevision }
+        return current
+    }
+
     func validate(_ expected: HostedReviewRequest, openOnly: Bool = true) async throws -> HostedReviewRequest {
         let current = try await detail(expected.id)
         guard let revision = expected.revision, revision.isValid, current.revision == revision,
