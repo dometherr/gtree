@@ -4,7 +4,7 @@
 
 ## 0.6.0
 
-- Reclaim workspace space with compact repository tabs, floating view controls at the top and Git actions at the bottom.
+- Reclaim workspace space with compact repository tabs and a single draggable floating palette for Git actions and view controls. Its location is remembered across launches.
 - Dismiss Quick Actions by clicking outside the popover or pressing Escape.
 - Give full-file previews a rounded, softly translucent document surface and separate, fixed line-number gutter. Native selection and copying contain only source text.
 - Add spring feedback and subtle emerald highlights to floating controls, plus a keyboard shortcut for the sidebar.
