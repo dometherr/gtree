@@ -44,5 +44,8 @@ struct GtreeApp: App {
                 Button("Push…") { model.confirm("Push changes", "Push to the configured upstream remote.", action: .push) }
             }
         }
+        Settings {
+            HostingAccountsView(service: model.hosting)
+        }
     }
 }

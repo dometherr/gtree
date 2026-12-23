@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Delete local or remote branches with confirmation, protected-branch checks, and verification of the branch revision.
+- Configure GitHub and GitLab account connections through native settings with OAuth and macOS Keychain storage.
 
 ## 0.6.0
 
