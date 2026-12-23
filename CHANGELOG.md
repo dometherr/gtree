@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Restrict automated AI review and follow-up questions to open pull and merge requests, recheck the reviewed revision before sending, and show expandable private findings and line conversations directly in the diff.
+
 - Simplify the diff preview header with a back arrow, file context and a revision badge while keeping the floating controls overlaid on the workspace.
 
 - Use the same searchable, collapsible folder-based changed-file navigation in Compare, Reviews and commit history.

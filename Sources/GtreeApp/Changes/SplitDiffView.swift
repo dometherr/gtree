@@ -8,8 +8,8 @@ struct SplitDiffView: View {
     @Binding var selection: Set<Int>
     var oldReviewMarkers: [Int: Int] = [:]
     var newReviewMarkers: [Int: Int] = [:]
-    var oldReviewThreads: [Int: [HostedDiscussion]] = [:]
-    var newReviewThreads: [Int: [HostedDiscussion]] = [:]
+    var oldReviewThreads: [Int: [InlineReviewItem]] = [:]
+    var newReviewThreads: [Int: [InlineReviewItem]] = [:]
     var onReviewMarker: ((Int, Bool) -> Void)? = nil
     var onSelectSide: ((Bool) -> Void)? = nil
     @State private var anchor: Int?
@@ -226,7 +226,7 @@ struct SplitDiffView: View {
 
     private func rowHeight(_ pair: Pair) -> CGFloat { pair.metadata == nil ? 25 : 29 }
 
-    private func threads(_ pair: Pair, old: Bool) -> [HostedDiscussion] {
+    private func threads(_ pair: Pair, old: Bool) -> [InlineReviewItem] {
         guard let line = old ? pair.old : pair.new else { return [] }
         return (old ? oldReviewThreads : newReviewThreads)[line.id] ?? []
     }

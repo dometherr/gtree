@@ -34,6 +34,54 @@ struct PrivateAgentReviewTests {
         }
     }
 
+    @Test func onlyOpenRequestsCanPrepareAIReviewContext() async throws {
+        let model = HostedReviewModel(directory: FileManager.default.temporaryDirectory, git: GitService(), service: HostingAccountService())
+        #expect(!model.canRunAIReview)
+        await #expect(throws: AgentReviewFailure.noReviewableContent) { try await model.reviewContext(scope: .changedFiles) }
+        model.startSample()
+        for _ in 0..<100 where model.loading { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.canRunAIReview)
+        #expect(model.agentReview.key == model.privateReviewKey)
+        try await model.validateAIReview(expectedKey: model.privateReviewKey)
+        let context = try await model.reviewContext(scope: .changedFiles)
+        #expect(!context.files.isEmpty)
+        model.merge(.squash) { _ in }
+        for _ in 0..<100 where model.writing { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.request?.state == .merged)
+        #expect(!model.canRunAIReview)
+        await #expect(throws: HostedReviewFailure.staleRevision) { try await model.validateAIReview(expectedKey: model.privateReviewKey) }
+        await #expect(throws: AgentReviewFailure.noReviewableContent) { try await model.reviewContext(scope: .changedFiles) }
+        model.chooseState(.closed)
+        for _ in 0..<100 where model.loading { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.agentReview.key.isEmpty)
+        #expect(!model.canRunAIReview)
+    }
+
+    @Test func privateLineConversationsStayScopedAcrossRequestSwitches() async throws {
+        let agent = RecordingAgent()
+        let review = PrivateAgentReview(agent: agent)
+        let first = HostedLineAnchor(path: "README.md", side: .new, line: 1)
+        let second = HostedLineAnchor(path: "README.md", side: .new, line: 2)
+        let context = try AgentReviewContext(revision: "head", files: [AgentReviewFile(path: "README.md", content: "selected line")])
+        review.use("sample|request|head")
+        review.run(context: context, purpose: .question, question: "First question", lineAnchor: first)
+        for _ in 0..<100 where review.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(review.lineConversations[first]?.count == 2)
+        review.run(context: context, purpose: .question, question: "Second question", lineAnchor: second)
+        for _ in 0..<100 where review.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await agent.lastInput?.conversation.isEmpty == true)
+        #expect(review.lineConversations[second]?.count == 2)
+        review.use("sample|other|head")
+        #expect(review.lineConversations.isEmpty)
+        review.use("sample|request|head")
+        #expect(review.lineConversations[first]?.count == 2)
+        review.run(context: context, purpose: .question, question: "Follow up", lineAnchor: first)
+        for _ in 0..<100 where review.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await agent.lastInput?.conversation.first?.text == "First question")
+        #expect(review.lineConversations[first]?.count == 4)
+        #expect(review.lineConversations[second]?.count == 2)
+    }
+
     @Test func changedLineSelectionDoesNotReusePreviousConversation() async throws {
         let agent = RecordingAgent()
         let review = PrivateAgentReview(agent: agent)

@@ -50,6 +50,7 @@ final class HostedReviewModel: ObservableObject {
     var connected: Bool { provider != nil }
     var providerTitle: String { remote?.provider.title ?? "Hosting" }
     var requestName: String { remote?.provider.requestName ?? "Review request" }
+    var canRunAIReview: Bool { request?.state == .open && request?.revision != nil && !loading && !writing }
     var privateReviewKey: String {
         guard let request, let revision = request.revision else { return "" }
         return [account?.id ?? "", remote?.path ?? "", String(request.id), revision.head, revision.base, revision.targetHead ?? ""].joined(separator: "|")
@@ -251,9 +252,8 @@ final class HostedReviewModel: ObservableObject {
         }
     }
 
-    func reviewContext(scope: AgentScope, localRevision: String? = nil, selectedLineIDs: Set<Int> = []) async throws -> AgentReviewContext {
-        if let localRevision { return try await git.agentRepositoryContext(directory, revision: localRevision) }
-        guard let revision = request?.revision else { throw AgentReviewFailure.noReviewableContent }
+    func reviewContext(scope: AgentScope, selectedLineIDs: Set<Int> = []) async throws -> AgentReviewContext {
+        guard canRunAIReview, let revision = request?.revision else { throw AgentReviewFailure.noReviewableContent }
         switch scope {
         case .changedFiles: return try AgentReviewContext.fromHosted(revision: revision.head, files: files)
         case .currentFile: return try AgentReviewContext.fromHosted(revision: revision.head, files: selectedFile.map { [$0] } ?? [])
@@ -273,6 +273,17 @@ final class HostedReviewModel: ObservableObject {
         }
     }
 
+    func validateAIReview(expectedKey: String) async throws {
+        guard canRunAIReview, expectedKey == privateReviewKey, let request, let provider else {
+            throw HostedReviewFailure.staleRevision
+        }
+        let current = try await provider.detail(request.id)
+        guard canRunAIReview, expectedKey == privateReviewKey,
+              current.id == request.id, current.state == .open, current.revision == request.revision else {
+            throw HostedReviewFailure.staleRevision
+        }
+    }
+
     func draftContext() async throws -> AgentReviewContext {
         guard let revision = draftRevision else { throw HostedReviewFailure.staleRevision }
         if sample, let provider {
@@ -283,7 +294,7 @@ final class HostedReviewModel: ObservableObject {
     }
 
     func publishSelectedFindings(_ selected: [PrivateFinding], expectedKey: String) {
-        guard expectedKey == privateReviewKey, agentReview.key == expectedKey, let provider, let request else { return }
+        guard canRunAIReview, expectedKey == privateReviewKey, agentReview.key == expectedKey, let provider, let request else { return }
         let entries = selected.compactMap { finding -> (PrivateFinding, HostedLineAnchor)? in
             guard finding.publication == .privateDraft, let anchor = finding.finding.anchor(in: files),
                   !finding.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
@@ -376,6 +387,8 @@ final class HostedReviewModel: ObservableObject {
             anchor = nil; replyingTo = nil; files = []; discussions = []; selectedFile = nil
         }
         request = detail
+        agentReview.use(privateReviewKey)
+        if detail.state != .open { agentReview.cancel() }
         guard detail.revision != nil else { files = []; discussions = []; selectedFile = nil; return }
         async let files = provider.files(detail)
         async let discussions = provider.discussions(detail)
@@ -406,6 +419,7 @@ final class HostedReviewModel: ObservableObject {
     }
 
     private func clearSelection() {
+        agentReview.use("")
         request = nil; files = []; discussions = []; selectedFile = nil; comment = ""; anchor = nil; replyingTo = nil
     }
 

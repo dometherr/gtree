@@ -23,7 +23,7 @@ struct NativeDiffEditor: NSViewRepresentable {
     var syntax: SourceSyntax? = nil
     var reveal: DiffRevealRequest? = nil
     var reviewMarkers: [Int: Int] = [:]
-    var reviewThreads: [Int: [HostedDiscussion]] = [:]
+    var reviewThreads: [Int: [InlineReviewItem]] = [:]
     var onReviewMarker: ((Int) -> Void)? = nil
     @Binding var selection: Set<Int>
     @Environment(\.translucentWorkspace) private var translucent
@@ -148,7 +148,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         var previousKey: String?
         var previousSyntax: SourceSyntax?
         var previousReveal: DiffRevealRequest?
-        var previousThreads: [Int: [HostedDiscussion]] = [:]
+        var previousThreads: [Int: [InlineReviewItem]] = [:]
         var isUpdating = false
         init(_ parent: NativeDiffEditor) { self.parent = parent }
 
@@ -169,7 +169,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         let range: NSRange
     }
 
-    static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?, reviewMarkers: [Int: Int] = [:], showReviewGutter: Bool = false, reviewThreads: [Int: [HostedDiscussion]] = [:]) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat, discussionRanges: [NSRange]) {
+    static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?, reviewMarkers: [Int: Int] = [:], showReviewGutter: Bool = false, reviewThreads: [Int: [InlineReviewItem]] = [:]) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat, discussionRanges: [NSRange]) {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 5
@@ -263,16 +263,16 @@ struct NativeDiffEditor: NSViewRepresentable {
                         .font: NSFont.systemFont(ofSize: 12),
                         .foregroundColor: NSColor(Theme.text), .paragraphStyle: discussionParagraph
                     ]
-                    result.append(NSAttributedString(string: "Discussion · " + InlineReviewDiscussion.title(for: thread) + "\n", attributes: heading))
-                    for comment in InlineReviewDiscussion.comments(for: thread) {
+                    result.append(NSAttributedString(string: (thread.isPrivate ? "" : "Discussion · ") + thread.title + "\n", attributes: heading))
+                    for comment in thread.comments {
                         let preview = String(comment.body.prefix(400)) + (comment.body.count > 400 ? "…" : "")
-                        result.append(NSAttributedString(string: "@\(comment.author): \(preview)\n", attributes: body))
+                        result.append(NSAttributedString(string: "\(comment.author): \(preview)\n", attributes: body))
                     }
                     let footer: [NSAttributedString.Key: Any] = [
                         .font: NSFont.systemFont(ofSize: 11),
                         .foregroundColor: muted, .paragraphStyle: discussionFooter
                     ]
-                    result.append(NSAttributedString(string: "Full thread in Discussion\n", attributes: footer))
+                    result.append(NSAttributedString(string: thread.footer + "\n", attributes: footer))
                     discussionRanges.append(NSRange(location: discussionStart, length: result.length - discussionStart))
                 }
             }

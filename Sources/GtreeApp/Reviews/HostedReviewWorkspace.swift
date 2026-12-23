@@ -4,6 +4,7 @@ import SwiftUI
 
 struct HostedReviewWorkspace: View {
     @ObservedObject var model: HostedReviewModel
+    @ObservedObject private var agent: PrivateAgentReview
     let repository: Repository
     @Binding var inspectorVisible: Bool
     let refreshLocal: (String) -> Void
@@ -12,15 +13,14 @@ struct HostedReviewWorkspace: View {
     @State private var pendingMerge: HostedMergeMethod?
     @State private var compactDiscussion = false
     @State private var showAI = false
-    @State private var localAgent = false
     @State private var split = false
     @State private var wrap = true
     @State private var selectedLines: Set<Int> = []
     @State private var selectedSide: HostedLineAnchor.Side?
-    @State private var inlineThreadIDs: Set<String> = []
+    @State private var inlineThreadIDs: Set<InlineReviewItem.ID> = []
     @State private var selectedLineReview: UUID?
     @State private var lines: [DiffLine] = []
-    @State private var pendingAnchor: HostedLineAnchor?
+    @State private var pendingLineNavigation: PendingLineNavigation?
     @State private var reveal: DiffRevealRequest?
     @State private var scrollCache = DiffScrollCache()
     @State private var navigationWidth = UserDefaults.standard.object(forKey: "reviewNavigationWidth") as? Double ?? 228.0
@@ -33,6 +33,19 @@ struct HostedReviewWorkspace: View {
     @State private var groupFilesByFolder = true
     @State private var collapsedFileFolders: Set<String> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct PendingLineNavigation {
+        let anchor: HostedLineAnchor
+        let id: InlineReviewItem.ID
+    }
+
+    init(model: HostedReviewModel, repository: Repository, inspectorVisible: Binding<Bool>, refreshLocal: @escaping (String) -> Void) {
+        self.model = model
+        self.agent = model.agentReview
+        self.repository = repository
+        self._inspectorVisible = inspectorVisible
+        self.refreshLocal = refreshLocal
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -89,21 +102,24 @@ struct HostedReviewWorkspace: View {
         .tint(Theme.accent)
         .onAppear(perform: model.start)
         .onDisappear(perform: model.cancelRead)
+        .onChange(of: model.privateReviewKey) { _, _ in
+            pendingLineNavigation = nil; inlineThreadIDs = []; selectedLineReview = nil; reveal = nil
+        }
+        .onChange(of: agent.lineConversations) { old, new in
+            if let file = model.selectedFile, let anchor = selectionAnchor(file), old[anchor] != new[anchor], new[anchor] != nil {
+                inlineThreadIDs.insert(.conversation(anchor))
+            }
+        }
         .onChange(of: model.selectedFile, initial: true) { _, file in
             lines = file?.lines ?? []; selectedLines = []; reveal = nil
             selectedSide = nil; inlineThreadIDs = []; selectedLineReview = nil; focusedDiscussionID = nil
-            if let anchor = pendingAnchor, file?.path == anchor.path {
-                inlineThreadIDs = Set(lineDiscussions.filter { $0.anchor == anchor }.map(\.id))
-                revealAnchor(anchor)
-                pendingAnchor = nil
+            if let pending = pendingLineNavigation, file?.path == pending.anchor.path {
+                openLineItem(pending.id, anchor: pending.anchor)
+                pendingLineNavigation = nil
             }
         }
         .sheet(isPresented: $composer) { HostedRequestComposer(model: model, agent: model.agentReview, branch: repository.branch) }
         .sheet(isPresented: $decisionSheet) { HostedDecisionComposer(model: model) }
-        .sheet(isPresented: $localAgent) {
-            AgentReviewPanel(model: model, agent: model.agentReview, localRevision: repository.headCommit)
-                .frame(width: 510, height: 620).background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent)
-        }
         .confirmationDialog("Merge \(model.requestName.lowercased())?", isPresented: Binding(get: { pendingMerge != nil }, set: { if !$0 { pendingMerge = nil } }), titleVisibility: .visible) {
             if let method = pendingMerge {
                 Button("Confirm \(method.rawValue) merge", role: .destructive) { model.merge(method, refreshLocal: refreshLocal); pendingMerge = nil }
@@ -160,7 +176,6 @@ struct HostedReviewWorkspace: View {
                 SetupSettingsButton(section: .hosting, provider: model.remote?.provider) { Label("Connect account", systemImage: "person.crop.circle.badge.plus") }.buttonStyle(AccentButton())
                 Button("Explore sample", action: model.startSample).buttonStyle(SoftButton())
             }.padding(.top, 5)
-            Button("Review local repository with AI") { localAgent = true }.buttonStyle(SoftButton()).disabled(repository.headCommit == nil)
         }.padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -253,7 +268,7 @@ struct HostedReviewWorkspace: View {
                 }
                 Spacer(minLength: 4)
                 if request.state == .open {
-                Button { showAI = true; inspectorVisible = true; compactDiscussion = true } label: { Label("AI review", systemImage: "sparkles") }.buttonStyle(SoftButton(active: showAI)).disabled(request.revision == nil)
+                Button { showAI = true; inspectorVisible = true; compactDiscussion = true } label: { Label("AI review", systemImage: "sparkles") }.buttonStyle(SoftButton(active: showAI)).disabled(!model.canRunAIReview)
                 Button("Submit review") { decisionSheet = true }.buttonStyle(SoftButton(compact: true)).help("Submit an approval, change request, or review summary for the entire request").disabled(model.loading || model.writing || request.revision == nil)
                     ReviewChooser(label: "Merge", symbol: "arrow.triangle.merge", options: HostedMergeMethod.allCases.filter { model.capabilities?.mergeMethods.contains($0) == true }, selection: nil, action: { pendingMerge = $0 }) { method in
                         Text(method == .merge ? "Merge commit" : method == .squash ? "Squash and merge" : "Rebase and merge").font(.system(size: 12)).foregroundStyle(Theme.text)
@@ -273,7 +288,10 @@ struct HostedReviewWorkspace: View {
         VStack(spacing: 0) {
             ReviewTabs(options: [false, true], selection: $showAI) { $0 ? "AI Review" : "Discussion" }
                 .padding(.horizontal, 12).padding(.top, 11)
-            if showAI { AgentReviewPanel(model: model, agent: model.agentReview, localRevision: nil, selectedLineIDs: selectedLines, selectionRequest: selectedLineReview) }
+            if showAI {
+                AgentReviewPanel(model: model, agent: agent, selectedLineIDs: selectedLines, selectionRequest: selectedLineReview, selectedAnchor: model.selectedFile.flatMap(selectionAnchor), onNavigateFinding: navigateToFinding)
+                    .id(model.privateReviewKey)
+            }
             else { discussionPanel }
         }
     }
@@ -301,22 +319,22 @@ struct HostedReviewWorkspace: View {
                 }.frame(width: 25).disabled(model.selectedFile?.patch == nil)
             }.padding(9).background(Theme.canvas.opacity(0.5))
             if let file = model.selectedFile, !lines.isEmpty, file.patch != nil {
+                let items = lineItems
                 HStack {
                     Text(selectedLines.isEmpty ? "Select line numbers to review" : "\(selectedLines.count) selected").font(.system(size: 11)).foregroundStyle(Theme.secondary)
                     Spacer(minLength: 3)
-                    if !lineDiscussions.isEmpty {
-                        ReviewChooser(label: "\(lineDiscussions.count) \(lineDiscussions.count == 1 ? "discussion" : "discussions")", symbol: "bubble.left", options: lineDiscussions.map(\.id), selection: nil, action: { id in
-                            if let thread = lineDiscussions.first(where: { $0.id == id }), let anchor = thread.anchor {
-                                split = false
-                                inlineThreadIDs = [id]
-                                focusedDiscussionID = id
-                                revealAnchor(anchor)
+                    if !items.isEmpty {
+                        let hasAI = items.contains(where: \.isPrivate)
+                        ReviewChooser(label: "\(items.count) \(hasAI ? "line notes" : items.count == 1 ? "discussion" : "discussions")",
+                                      symbol: "bubble.left", options: items.map(\.id), selection: nil, action: { id in
+                            if let item = items.first(where: { $0.id == id }), let anchor = item.anchor {
+                                navigateToLine(anchor, id: id)
                             }
                         }) { id in
-                            if let thread = lineDiscussions.first(where: { $0.id == id }), let anchor = thread.anchor {
+                            if let item = items.first(where: { $0.id == id }) {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text("\(anchor.side == .old ? "Before" : "After") · Line \(anchor.line)").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
-                                    Text(thread.comments.first?.body ?? "Discussion").font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
+                                    Text(item.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
+                                    Text(item.comments.first?.body ?? "Discussion").font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
                                 }
                             }
                         }
@@ -324,26 +342,26 @@ struct HostedReviewWorkspace: View {
                     Button {
                         selectedLineReview = UUID(); showAI = true; inspectorVisible = true; compactDiscussion = true
                     } label: { Label("Review selection", systemImage: "sparkles") }
-                        .buttonStyle(SoftButton(compact: true)).disabled(!hasReviewableSelection || model.request?.revision == nil)
+                        .buttonStyle(SoftButton(compact: true)).disabled(!hasReviewableSelection || !model.canRunAIReview)
                     Button("Comment on line") {
                         if let anchor = selectionAnchor(file) { model.anchor = anchor; model.replyingTo = nil; inspectorVisible = true; compactDiscussion = true; showAI = false }
                     }.buttonStyle(SoftButton(compact: true)).disabled(selectionAnchor(file) == nil || model.request?.state != .open || model.writing)
                 }.padding(.horizontal, 10).padding(.vertical, 5)
-                let markers = lineMarkers
-                let oldThreads = openedThreads(markers.old)
-                let newThreads = openedThreads(markers.new)
+                let markers = lineMarkers(items)
+                let oldThreads = openedThreads(markers.old, items: items)
+                let newThreads = openedThreads(markers.new, items: items)
                 if split {
                     SplitDiffView(lines: lines, wrap: wrap, selection: $selectedLines,
                                   oldReviewMarkers: markers.old.mapValues(\.count), newReviewMarkers: markers.new.mapValues(\.count),
                                   oldReviewThreads: oldThreads, newReviewThreads: newThreads,
-                                  onReviewMarker: { id, old in showLineDiscussion(id, side: old ? .old : .new, markers: markers) },
+                                  onReviewMarker: { id, old in showLineDiscussion(id, side: old ? .old : .new, markers: markers, items: items) },
                                   onSelectSide: { selectedSide = $0 ? .old : .new })
                 } else {
                     NativeDiffEditor(lines: lines, source: false, wrap: wrap, scrollKey: "review|\(model.request?.revision?.head ?? "")|\(file.path)",
                                      scrollCache: scrollCache, reveal: reveal,
                                      reviewMarkers: markers.old.merging(markers.new, uniquingKeysWith: +).mapValues(\.count),
                                      reviewThreads: oldThreads.merging(newThreads, uniquingKeysWith: +),
-                                     onReviewMarker: { id in showLineDiscussion(id, side: nil, markers: markers) }, selection: $selectedLines)
+                                     onReviewMarker: { id in showLineDiscussion(id, side: nil, markers: markers, items: items) }, selection: $selectedLines)
                 }
             } else { empty("Diff preview unavailable", "Select a changed file with an available text patch.", "doc.text.magnifyingglass") }
         }.frame(maxWidth: .infinity, maxHeight: .infinity).padding(7)
@@ -358,17 +376,33 @@ struct HostedReviewWorkspace: View {
         return model.discussions.filter { !$0.outdated && $0.anchor?.path == file.path }
     }
 
-    private typealias LineMarkers = (old: [Int: [String]], new: [Int: [String]])
+    private var lineItems: [InlineReviewItem] {
+        guard let file = model.selectedFile else { return [] }
+        let hosted = lineDiscussions.map(InlineReviewItem.discussion)
+        guard agent.key == model.privateReviewKey, !agent.key.isEmpty else { return hosted }
+        let findings = agent.findings.compactMap { item -> InlineReviewItem? in
+            guard item.publication == .privateDraft, item.finding.path == file.path,
+                  let anchor = item.finding.anchor(in: [file]) else { return nil }
+            return .finding(item, anchor)
+        }
+        let conversations = agent.lineConversations.compactMap { anchor, messages -> InlineReviewItem? in
+            guard anchor.path == file.path, !messages.isEmpty,
+                  lines.contains(where: { anchor.side == .old ? $0.oldNumber == anchor.line : $0.newNumber == anchor.line }) else { return nil }
+            return .conversation(anchor, messages)
+        }.sorted { ($0.anchor?.line ?? 0) < ($1.anchor?.line ?? 0) }
+        return hosted + findings + conversations
+    }
 
-    private var lineMarkers: LineMarkers {
-        let discussions = lineDiscussions
+    private typealias LineMarkers = (old: [Int: [InlineReviewItem.ID]], new: [Int: [InlineReviewItem.ID]])
+
+    private func lineMarkers(_ discussions: [InlineReviewItem]) -> LineMarkers {
         guard !discussions.isEmpty else { return ([:], [:]) }
         var oldIDs: [Int: Int] = [:], newIDs: [Int: Int] = [:]
         for line in lines {
             if let number = line.oldNumber { oldIDs[number] = line.id }
             if let number = line.newNumber { newIDs[number] = line.id }
         }
-        var old: [Int: [String]] = [:], new: [Int: [String]] = [:]
+        var old: [Int: [InlineReviewItem.ID]] = [:], new: [Int: [InlineReviewItem.ID]] = [:]
         for thread in discussions {
             guard let anchor = thread.anchor else { continue }
             if anchor.side == .old, let id = oldIDs[anchor.line] { old[id, default: []].append(thread.id) }
@@ -377,7 +411,7 @@ struct HostedReviewWorkspace: View {
         return (old, new)
     }
 
-    private func showLineDiscussion(_ id: Int, side: HostedLineAnchor.Side?, markers: LineMarkers) {
+    private func showLineDiscussion(_ id: Int, side: HostedLineAnchor.Side?, markers: LineMarkers, items: [InlineReviewItem]) {
         selectedLines = [id]
         selectedSide = side
         let ids = Set((side == .new ? [] : markers.old[id] ?? []) + (side == .old ? [] : markers.new[id] ?? []))
@@ -385,14 +419,20 @@ struct HostedReviewWorkspace: View {
             inlineThreadIDs.subtract(ids)
         } else {
             inlineThreadIDs.formUnion(ids)
-            focusedDiscussionID = ids.sorted().first
-            showAI = false
+            if let privateItem = items.first(where: { $0.isPrivate && ids.contains($0.id) }) {
+                selectedSide = side ?? privateItem.anchor?.side
+                showAI = true
+                selectedLineReview = UUID()
+            } else {
+                focusedDiscussionID = ids.compactMap { if case .discussion(let id) = $0 { return id }; return nil }.sorted().first
+                showAI = false
+            }
             inspectorVisible = true
         }
     }
 
-    private func openedThreads(_ markers: [Int: [String]]) -> [Int: [HostedDiscussion]] {
-        let threads = Dictionary(uniqueKeysWithValues: lineDiscussions.filter { inlineThreadIDs.contains($0.id) }.map { ($0.id, $0) })
+    private func openedThreads(_ markers: [Int: [InlineReviewItem.ID]], items: [InlineReviewItem]) -> [Int: [InlineReviewItem]] {
+        let threads = Dictionary(uniqueKeysWithValues: items.filter { inlineThreadIDs.contains($0.id) }.map { ($0.id, $0) })
         return markers.compactMapValues { ids in
             let opened = ids.compactMap { threads[$0] }
             return opened.isEmpty ? nil : opened
@@ -466,15 +506,31 @@ struct HostedReviewWorkspace: View {
     }
 
     private func navigateToAnchor(_ anchor: HostedLineAnchor, discussionID: String) {
+        navigateToLine(anchor, id: .discussion(discussionID))
+    }
+
+    private func navigateToFinding(_ finding: PrivateFinding) {
+        guard agent.key == model.privateReviewKey, let anchor = finding.finding.anchor(in: model.files) else { return }
+        navigateToLine(anchor, id: .finding(finding.id))
+    }
+
+    private func navigateToLine(_ anchor: HostedLineAnchor, id: InlineReviewItem.ID) {
         guard let file = model.files.first(where: { $0.path == anchor.path }) else { return }
         split = false; compactDiscussion = false
         if model.selectedFile?.id == file.id {
-            inlineThreadIDs.insert(discussionID)
-            focusedDiscussionID = discussionID
-            revealAnchor(anchor)
+            openLineItem(id, anchor: anchor)
         } else {
-            pendingAnchor = anchor
+            pendingLineNavigation = PendingLineNavigation(anchor: anchor, id: id)
             model.selectedFile = file
+        }
+    }
+
+    private func openLineItem(_ id: InlineReviewItem.ID, anchor: HostedLineAnchor) {
+        inlineThreadIDs.insert(id)
+        revealAnchor(anchor)
+        switch id {
+        case .discussion(let discussionID): focusedDiscussionID = discussionID; showAI = false; inspectorVisible = true
+        case .finding, .conversation: showAI = true; inspectorVisible = true; selectedLineReview = UUID()
         }
     }
 
