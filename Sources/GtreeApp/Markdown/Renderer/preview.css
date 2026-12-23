@@ -9,7 +9,10 @@
     color: var(--text);
     background: transparent;
 }
-* { box-sizing: border-box; scrollbar-width: thin; }
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: rgba(71, 77, 87, 0.92) transparent; }
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(71, 77, 87, 0.92); border-radius: 3px; }
 body { margin: 0; background: transparent; overflow-wrap: anywhere; }
 main { max-width: 1080px; margin: auto; padding: 30px clamp(20px, 4vw, 50px) 56px; }
 h1, h2, h3, h4, h5, h6 { color: #f1f2f5; line-height: 1.25; font-weight: 650; margin: 1.65em 0 .6em; scroll-margin: 24px; }

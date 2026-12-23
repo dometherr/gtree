@@ -27,6 +27,7 @@ struct WorkspaceView: View {
         .animation(motion, value: model.notice)
         .animation(motion, value: terminals.visible)
         .preferredColorScheme(.dark)
+        .compactScrollbars()
         .frame(minWidth: 850, minHeight: 560)
         .sheet(item: $model.prompt) { prompt in PromptView(prompt: prompt) }
         .sheet(item: $model.branchPrompt) { prompt in BranchPromptView(prompt: prompt) }

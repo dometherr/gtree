@@ -146,19 +146,17 @@ final class WorkspaceModel: ObservableObject {
         defer { busy = false }
         let defaults = UserDefaults.standard
         let saved = defaults.stringArray(forKey: "repositoryTabs") ?? defaults.string(forKey: "lastRepository").map { [$0] } ?? []
-        do {
-            for path in saved {
-                if let url = try? await git.repository(URL(fileURLWithPath: path)),
-                   let repository = try? await git.overview(url) {
-                    install(repository, activate: false)
-                }
+        for path in saved {
+            if let url = try? await git.repository(URL(fileURLWithPath: path)),
+               let repository = try? await git.overview(url) {
+                install(repository, activate: false)
             }
-            if let path = defaults.string(forKey: "lastRepository"), let tab = repositoryTabs.first(where: { $0.id == path }) {
-                activate(tab)
-            } else if let tab = repositoryTabs.first {
-                activate(tab)
-            }
-        } catch { show(error.localizedDescription, error: true) }
+        }
+        if let path = defaults.string(forKey: "lastRepository"), let tab = repositoryTabs.first(where: { $0.id == path }) {
+            activate(tab)
+        } else if let tab = repositoryTabs.first {
+            activate(tab)
+        }
     }
 
     private func saveSession() {

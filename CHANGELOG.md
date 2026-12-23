@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Apply a thinner, darker native scrollbar thumb throughout workspace lists and previews, including pinned split-diff horizontal scrollbars, and match the Markdown scrollbar styling.
+
 - Guide GitHub sign-in through verified account and repository-access stages, opening repository selection automatically when needed and rechecking access when Gtree regains focus.
 
 - Sign in to GitHub using Gtree Desktop’s publisher registration and choose repository access through GitHub, without manually registering an application.
