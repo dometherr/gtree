@@ -43,6 +43,8 @@ git diff --check
 
 Use isolated Git fixtures or the sample repository for tests that mutate repository state. Exercise the normal app entry points for functionality changes, and keep any real repository inspection read-only unless the user authorizes changes.
 
+Use mock agent responses and fictional review fixtures for routine AI and integration tests. A live inference smoke test consumes the account holder’s usage and should only run when the maintainer explicitly requests it. Once the integration is verified, exercise consent, scope isolation, rendering, and publication locally without starting live AI turns.
+
 Run the validation scripts locally on the feature branch and repeat them on the integrated release branch. Record the results with the review before integrating. GitHub Actions are not used for this project. Allow merge commits for feature pull requests and squash merging for release pull requests. Disallow force pushes on the published `main` branch in the repository settings.
 
 Every release candidate requires a local security scan and manual review before maintainer review. Follow the [security review](SECURITY.md), resolve actionable findings, and record the checked commit, tool results, and residual risks in the release pull request. Recheck any subsequent changes to the candidate.
