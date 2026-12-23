@@ -23,6 +23,7 @@ struct NativeDiffEditor: NSViewRepresentable {
     var syntax: SourceSyntax? = nil
     var reveal: DiffRevealRequest? = nil
     var reviewMarkers: [Int: Int] = [:]
+    var markerStyles: [Int: ReviewLineMarker] = [:]
     var reviewThreads: [Int: [InlineReviewItem]] = [:]
     var onReviewMarker: ((Int) -> Void)? = nil
     @Binding var selection: Set<Int>
@@ -65,9 +66,12 @@ struct NativeDiffEditor: NSViewRepresentable {
         editor.onReviewMarker = onReviewMarker
         let markersChanged = editor.reviewMarkers != reviewMarkers || editor.hasReviewGutter != (onReviewMarker != nil)
         editor.reviewMarkers = reviewMarkers
+        if editor.markerStyles != markerStyles { editor.markerStyles = markerStyles; editor.needsDisplay = true }
         let threadsChanged = coordinator.previousThreads != reviewThreads
         coordinator.previousThreads = reviewThreads
         editor.hasReviewGutter = onReviewMarker != nil
+        view.deferReviewReflow = editor.hasReviewGutter
+        view.reviewWrap = wrap
         view.gutter.translucent = translucent
         if editor.translucentDiscussions != translucent {
             editor.translucentDiscussions = translucent
@@ -113,11 +117,12 @@ struct NativeDiffEditor: NSViewRepresentable {
             scroll.hasHorizontalScroller = !wrap
             WorkspaceScrollbars.configure(scroll)
             editor.isHorizontallyResizable = !wrap
-            editor.autoresizingMask = wrap ? [.width] : []
-            editor.textContainer?.widthTracksTextView = wrap
+            editor.autoresizingMask = wrap && !view.deferReviewReflow ? [.width] : []
+            editor.textContainer?.widthTracksTextView = wrap && !view.deferReviewReflow
             editor.textContainer?.containerSize = NSSize(width: wrap ? max(80, scroll.contentSize.width - 2 * editor.textContainerInset.width) : CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
             editor.frame.size.width = max(200, scroll.contentSize.width)
+            view.applyReviewWidth()
             view.gutter.needsDisplay = true
         }
         let selected = editor.selectedLineIDs()
@@ -182,7 +187,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         var ranges: [RenderedLine] = []
         var discussionRanges: [NSRange] = []
         let digits = max(3, String(lines.reduce(0) { max($0, max($1.oldNumber ?? 0, $1.newNumber ?? 0)) }).count)
-        let markerWidth = showReviewGutter ? 2 : 0
+        let markerWidth = showReviewGutter ? 4 : 0
         let diffParagraph = NSMutableParagraphStyle()
         diffParagraph.setParagraphStyle(paragraph)
         diffParagraph.headIndent = CGFloat(2 * digits + 5 + markerWidth) * ("0" as NSString).size(withAttributes: [.font: font]).width
@@ -216,8 +221,7 @@ struct NativeDiffEditor: NSViewRepresentable {
             let start = result.length
             let metadata = line.kind == .hunk || line.kind == .note
             let mark = line.kind == .addition ? "+" : line.kind == .deletion ? "−" : " "
-            let count = reviewMarkers[line.id] ?? 0
-            let badge = showReviewGutter ? (count > 0 ? (count > 9 ? "+ " : "\(count) ") : "  ") : ""
+            let badge = showReviewGutter ? "    " : ""
             let prefix = metadata || source ? "" : badge + number(line.oldNumber) + " " + number(line.newNumber) + "  " + mark + " "
             let newline = !source || index < lines.count - 1 ? "\n" : ""
             let row = NSMutableAttributedString(string: prefix + line.text + newline,
@@ -233,9 +237,6 @@ struct NativeDiffEditor: NSViewRepresentable {
                 row.addAttribute(.foregroundColor, value: tint, range: marker)
             } else if metadata {
                 row.addAttribute(.foregroundColor, value: NSColor(srgbRed: 0.68, green: 0.60, blue: 0.95, alpha: 1), range: NSRange(location: 0, length: row.length))
-            }
-            if count > 0 && showReviewGutter && !prefix.isEmpty {
-                row.addAttributes([.foregroundColor: NSColor.black, .backgroundColor: green], range: NSRange(location: 0, length: 1))
             }
             // Tokens refer to the original file, before line-number prefixes.
             let contentRange = NSRange(location: sourceOffset, length: line.text.utf16.count)
@@ -295,6 +296,7 @@ final class DiffTextView: NSTextView {
     private var gutterSelection = false
     var fixedGutter = false
     var reviewMarkers: [Int: Int] = [:]
+    var markerStyles: [Int: ReviewLineMarker] = [:]
     var hasReviewGutter = false
     var onReviewMarker: ((Int) -> Void)?
 
@@ -343,38 +345,66 @@ final class DiffTextView: NSTextView {
         super.draw(dirtyRect)
         if source { return }
         let visible = visibleRect
-        guard fixedGutter, visible.minX > 0, let layout = layoutManager, let container = textContainer, let storage = textStorage else { return }
+        let drawFixedGutter = fixedGutter && visible.minX > 0
+        guard drawFixedGutter || !reviewMarkers.isEmpty, let layout = layoutManager, let container = textContainer, let storage = textStorage else { return }
         let gutter = NSRect(x: visible.minX, y: visible.minY, width: gutterWidth, height: visible.height)
-        NSColor(srgbRed: 0.055, green: 0.065, blue: 0.08, alpha: 1).setFill()
-        gutter.fill()
+        if drawFixedGutter {
+            NSColor(srgbRed: 0.055, green: 0.065, blue: 0.08, alpha: 1).setFill()
+            gutter.fill()
+        }
         let textRect = NSRect(x: 0, y: max(0, visible.minY - textContainerOrigin.y), width: max(visible.maxX, 1), height: visible.height)
         let glyphs = layout.glyphRange(forBoundingRect: textRect, in: container)
         let characters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
-        let selected = selectedLineIDs()
+        let selected = drawFixedGutter ? selectedLineIDs() : []
         for row in rows(intersecting: characters) {
             let glyph = layout.glyphIndexForCharacter(at: row.range.location)
             let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
             let y = fragment.minY + textContainerOrigin.y
             let rowRect = NSRect(x: visible.minX, y: y, width: gutterWidth, height: fragment.height)
-            if row.line.isChange {
+            if drawFixedGutter && row.line.isChange {
                 let tint = row.line.kind == .addition ? Theme.diffAdded : Theme.diffRemoved
                 NSColor(tint).withAlphaComponent(Theme.diffBackgroundOpacity).setFill()
                 rowRect.fill()
             }
-            if selected.contains(row.line.id) {
+            if drawFixedGutter && selected.contains(row.line.id) {
                 NSColor(row.line.isChange ? .white : Theme.accent).withAlphaComponent(0.17).setFill()
                 rowRect.fill()
             }
-            let prefixLength = max(0, row.range.length - (row.line.text as NSString).length - 1)
-            guard prefixLength > 0 else { continue }
-            let prefix = NSMutableAttributedString(attributedString:
-                storage.attributedSubstring(from: NSRange(location: row.range.location, length: prefixLength)))
-            prefix.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: prefix.length))
-            if reviewMarkers[row.line.id] != nil { prefix.addAttribute(.backgroundColor, value: NSColor(Theme.accent), range: NSRange(location: 0, length: 1)) }
-            prefix.draw(at: NSPoint(x: visible.minX + textContainerOrigin.x + container.lineFragmentPadding, y: y))
-
+            let x = (drawFixedGutter ? visible.minX : 0) + textContainerOrigin.x + container.lineFragmentPadding
+            if drawFixedGutter {
+                let prefixLength = max(0, row.range.length - (row.line.text as NSString).length - 1)
+                if prefixLength > 0 {
+                    let prefix = NSMutableAttributedString(attributedString:
+                        storage.attributedSubstring(from: NSRange(location: row.range.location, length: prefixLength)))
+                    prefix.removeAttribute(.backgroundColor, range: NSRange(location: 0, length: prefix.length))
+                    prefix.draw(at: NSPoint(x: x, y: y))
+                }
+            }
+            if let count = reviewMarkers[row.line.id] {
+                let marker = markerStyles[row.line.id] ?? ReviewLineMarker(count: count)
+                drawMarker(marker, x: x, y: y, height: fragment.height)
+            }
         }
     }
+
+    private func drawMarker(_ marker: ReviewLineMarker, x: CGFloat, y: CGFloat, height: CGFloat) {
+        let color = NSColor(marker.color)
+        let width: CGFloat = marker.count > 1 ? 27 : 17
+        let badge = NSRect(x: x - 2, y: y + (height - 16) / 2, width: width, height: 16)
+        color.withAlphaComponent(0.12).setFill()
+        NSBezierPath(roundedRect: badge, xRadius: 5, yRadius: 5).fill()
+        if let image = NSImage(systemSymbolName: marker.symbol, accessibilityDescription: marker.label)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold).applying(.init(paletteColors: [color]))) {
+            image.draw(in: NSRect(x: badge.minX + 3, y: badge.midY - 5.5, width: 11, height: 11),
+                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+        if marker.count > 1 {
+            ((marker.count > 9 ? "9+" : String(marker.count)) as NSString)
+                .draw(at: NSPoint(x: badge.minX + 15, y: badge.midY - 5),
+                      withAttributes: [.font: NSFont.systemFont(ofSize: 8, weight: .semibold), .foregroundColor: color])
+        }
+    }
+
     private func drawDiscussionBubbles(in dirtyRect: NSRect) {
         guard !discussionRanges.isEmpty, let layout = layoutManager, let container = textContainer else { return }
         let origin = textContainerOrigin
@@ -441,7 +471,7 @@ final class DiffTextView: NSTextView {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if !source, point.x <= (fixedGutter ? visibleRect.minX : 0) + gutterWidth && !lineRanges.isEmpty {
-            let markerX = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 17
+            let markerX = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 30
             if point.x <= markerX, !reviewMarkers.isEmpty {
                 let markerCharacter = characterIndexForInsertion(at: NSPoint(x: textContainerOrigin.x + 5, y: point.y))
                 if markerCharacter >= 0, let row = rows(intersecting: NSRange(location: markerCharacter, length: 1)).first,

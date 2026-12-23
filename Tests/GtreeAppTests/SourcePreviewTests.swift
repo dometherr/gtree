@@ -23,6 +23,43 @@ struct SourcePreviewTests {
         let noTrailingNewline = Array(lines.dropLast())
         #expect(NativeDiffEditor.render(noTrailingNewline, source: true, syntax: .swift).text.string == String(contents.dropLast()))
     }
+    @Test func reviewViewportDefersWrappedTextReflowUntilWidthSettles() async throws {
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
+        let editor = DiffTextView(frame: scroll.bounds)
+        scroll.documentView = editor
+        let container = DiffEditorContainer(scroll: scroll, editor: editor)
+        let textContainer = try #require(editor.textContainer)
+        textContainer.widthTracksTextView = false
+        editor.autoresizingMask = []
+        container.deferReviewReflow = true
+        container.reviewWrap = true
+        container.frame.size = NSSize(width: 500, height: 400)
+        container.layout()
+        let original = textContainer.containerSize.width
+        container.frame.size.width = 380
+        container.layout()
+        #expect(textContainer.containerSize.width == original)
+        try await Task.sleep(for: .milliseconds(120))
+        #expect(textContainer.containerSize.width < original)
+        #expect(textContainer.containerSize.width == max(80, scroll.contentSize.width - 2 * editor.textContainerInset.width))
+    }
+
+    @Test func lineMarkerDistinguishesOpenResolvedAndPrivateNotes() {
+        let anchor = HostedLineAnchor(path: "sample.swift", side: .new, line: 3)
+        func thread(_ resolved: Bool) -> InlineReviewItem {
+            .discussion(HostedDiscussion(id: "thread", anchor: anchor, outdated: false,
+                                        resolved: resolved, canReply: true, comments: []))
+        }
+        let note = InlineReviewItem.conversation(anchor, [])
+        #expect(ReviewLineMarker(items: [thread(false)]).symbol == "bubble.left.fill")
+        #expect(ReviewLineMarker(items: [thread(true)]).symbol == "checkmark.circle.fill")
+        #expect(ReviewLineMarker(items: [note]).symbol == "sparkles")
+        let mixed = ReviewLineMarker(items: [thread(false), note])
+        #expect(mixed.count == 2)
+        #expect(mixed.status == .open)
+        #expect(ReviewLineMarker(items: [thread(true), note]).status == .privateNote)
+    }
+
     @Test func inlineDiscussionFollowsAnchorWithoutBecomingCode() {
         let lines = [
             DiffLine(id: 1, text: "before", oldNumber: 3, newNumber: 3, kind: .context),

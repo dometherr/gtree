@@ -13,7 +13,7 @@ struct HostedReviewWorkspace: View {
     @State private var pendingApproval: HostedReviewRequest?
     @State private var pendingMerge: HostedMergeMethod?
     @State private var compactDiscussion = false
-    @State private var showAI = false
+    @State private var inspectorMode = ReviewInspectorMode()
     @State private var split = false
     @State private var wrap = true
     @State private var selectedLines: Set<Int> = []
@@ -23,6 +23,9 @@ struct HostedReviewWorkspace: View {
     @State private var lines: [DiffLine] = []
     @State private var lineItems: [InlineReviewItem] = []
     @State private var cachedLineMarkers: LineMarkers = ([:], [:])
+    @State private var oldMarkerStyles: [Int: ReviewLineMarker] = [:]
+    @State private var newMarkerStyles: [Int: ReviewLineMarker] = [:]
+    @State private var unifiedMarkerStyles: [Int: ReviewLineMarker] = [:]
     @State private var pendingLineNavigation: PendingLineNavigation?
     @State private var reveal: DiffRevealRequest?
     @State private var scrollCache = DiffScrollCache()
@@ -328,9 +331,9 @@ struct HostedReviewWorkspace: View {
     }
 
     private func requestActions(_ request: HostedReviewRequest) -> some View {
-        let ai = Button { showAI = true; inspectorVisible = true; compactDiscussion = true } label: {
-            Label("AI review", systemImage: "sparkles")
-        }.buttonStyle(SoftButton(active: showAI)).disabled(!model.canRunAIReview)
+        let ai = ReviewInspectorAIButton(mode: inspectorMode) {
+            inspectorVisible = true; compactDiscussion = true
+        }.disabled(!model.canRunAIReview)
         let approve = Button { pendingApproval = request } label: {
             Label("Approve", systemImage: "checkmark.circle")
         }.buttonStyle(SoftButton()).disabled(!model.canApprove)
@@ -356,15 +359,11 @@ struct HostedReviewWorkspace: View {
     }
 
     private var reviewInspector: some View {
-        VStack(spacing: 0) {
-            ReviewTabs(options: [false, true], selection: $showAI) { $0 ? "AI Review" : "Discussion" }
-                .padding(.horizontal, 12).padding(.top, 11)
-            if showAI {
-                AgentReviewPanel(model: model, agent: agent, selectedLineIDs: selectedLines, selectionRequest: selectedLineReview, selectedAnchor: model.selectedFile.flatMap(selectionAnchor), onNavigateFinding: navigateToFinding)
-                    .id(model.privateReviewKey)
-            }
-            else { discussionPanel }
-        }
+        ReviewInspectorSwitch(mode: inspectorMode, discussion: discussionPanel,
+                              ai: AgentReviewPanel(model: model, agent: agent, selectedLineIDs: selectedLines,
+                                                   selectionRequest: selectedLineReview, selectedAnchor: model.selectedFile.flatMap(selectionAnchor),
+                                                   onNavigateFinding: navigateToFinding))
+            .id(model.privateReviewKey)
     }
 
     private func filePanel(inlineFileChooser: Bool) -> some View {
@@ -411,11 +410,11 @@ struct HostedReviewWorkspace: View {
                         }
                     }
                     Button {
-                        selectedLineReview = UUID(); showAI = true; inspectorVisible = true; compactDiscussion = true
+                        selectedLineReview = UUID(); inspectorMode.showAI = true; inspectorVisible = true; compactDiscussion = true
                     } label: { Label("Review selection", systemImage: "sparkles") }
                         .buttonStyle(SoftButton(compact: true)).disabled(!hasReviewableSelection || !model.canRunAIReview)
                     Button("Comment on line") {
-                        if let anchor = selectionAnchor(file) { model.anchor = anchor; model.replyingTo = nil; inspectorVisible = true; compactDiscussion = true; showAI = false }
+                        if let anchor = selectionAnchor(file) { model.anchor = anchor; model.replyingTo = nil; inspectorVisible = true; compactDiscussion = true; inspectorMode.showAI = false }
                     }.buttonStyle(SoftButton(compact: true)).disabled(selectionAnchor(file) == nil || model.request?.state != .open || model.writing)
                 }.padding(.horizontal, 10).padding(.vertical, 5)
                 let markers = cachedLineMarkers
@@ -424,6 +423,7 @@ struct HostedReviewWorkspace: View {
                 if split {
                     SplitDiffView(lines: lines, wrap: wrap, selection: $selectedLines,
                                   oldReviewMarkers: markers.old.mapValues(\.count), newReviewMarkers: markers.new.mapValues(\.count),
+                                  oldMarkerStyles: oldMarkerStyles, newMarkerStyles: newMarkerStyles,
                                   oldReviewThreads: oldThreads, newReviewThreads: newThreads,
                                   onReviewMarker: { id, old in showLineDiscussion(id, side: old ? .old : .new, markers: markers, items: items) },
                                   onSelectSide: { selectedSide = $0 ? .old : .new })
@@ -431,6 +431,7 @@ struct HostedReviewWorkspace: View {
                     NativeDiffEditor(lines: lines, source: false, wrap: wrap, scrollKey: "review|\(model.privateReviewKey)|\(file.path)",
                                      scrollCache: scrollCache, reveal: reveal,
                                      reviewMarkers: markers.old.merging(markers.new, uniquingKeysWith: +).mapValues(\.count),
+                                     markerStyles: unifiedMarkerStyles,
                                      reviewThreads: oldThreads.merging(newThreads, uniquingKeysWith: +),
                                      onReviewMarker: { id in showLineDiscussion(id, side: nil, markers: markers, items: items) }, selection: $selectedLines)
                 }
@@ -467,7 +468,15 @@ struct HostedReviewWorkspace: View {
         }
         guard forceMarkers || lineItems != items else { return }
         if lineItems != items { lineItems = items }
-        cachedLineMarkers = lineMarkers(items)
+        let markers = lineMarkers(items)
+        cachedLineMarkers = markers
+        let byID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        func styles(_ markers: [Int: [InlineReviewItem.ID]]) -> [Int: ReviewLineMarker] {
+            markers.mapValues { ReviewLineMarker(items: $0.compactMap { byID[$0] }) }
+        }
+        oldMarkerStyles = styles(markers.old)
+        newMarkerStyles = styles(markers.new)
+        unifiedMarkerStyles = styles(markers.old.merging(markers.new, uniquingKeysWith: +))
     }
 
     private typealias LineMarkers = (old: [Int: [InlineReviewItem.ID]], new: [Int: [InlineReviewItem.ID]])
@@ -498,11 +507,11 @@ struct HostedReviewWorkspace: View {
             inlineThreadIDs.formUnion(ids)
             if let privateItem = items.first(where: { $0.isPrivate && ids.contains($0.id) }) {
                 selectedSide = side ?? privateItem.anchor?.side
-                showAI = true
+                inspectorMode.showAI = true
                 selectedLineReview = UUID()
             } else {
                 focusedDiscussionID = ids.compactMap { if case .discussion(let id) = $0 { return id }; return nil }.sorted().first
-                showAI = false
+                inspectorMode.showAI = false
             }
             inspectorVisible = true
         }
@@ -590,8 +599,8 @@ struct HostedReviewWorkspace: View {
         inlineThreadIDs.insert(id)
         revealAnchor(anchor)
         switch id {
-        case .discussion(let discussionID): focusedDiscussionID = discussionID; showAI = false; inspectorVisible = true
-        case .finding, .conversation: showAI = true; inspectorVisible = true; selectedLineReview = UUID()
+        case .discussion(let discussionID): focusedDiscussionID = discussionID; inspectorMode.showAI = false; inspectorVisible = true
+        case .finding, .conversation: inspectorMode.showAI = true; inspectorVisible = true; selectedLineReview = UUID()
         }
     }
 
@@ -771,5 +780,57 @@ private struct HostedDecisionComposer: View {
                     .disabled((decision == .approve && !model.canApprove) || (decision != .approve && bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
         }.padding(24).frame(width: 470).background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent)
+    }
+}
+
+
+/// The inspector selection is observed only by the tab content and its toolbar
+/// button. A tab click therefore does not invalidate the diff or sidebar.
+@MainActor @Observable
+private final class ReviewInspectorMode {
+    var showAI = false
+}
+
+private struct ReviewInspectorAIButton: View {
+    let mode: ReviewInspectorMode
+    let showInspector: () -> Void
+
+    var body: some View {
+        Button {
+            mode.showAI = true
+            showInspector()
+        } label: {
+            Label("AI review", systemImage: "sparkles")
+        }.buttonStyle(SoftButton(active: mode.showAI))
+    }
+}
+
+private struct ReviewInspectorSwitch<Discussion: View, AI: View>: View {
+    @Bindable var mode: ReviewInspectorMode
+    let discussion: Discussion
+    let ai: AI
+    @State private var aiMounted = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ReviewTabs(options: [false, true], selection: $mode.showAI) { $0 ? "AI Review" : "Discussion" }
+                .padding(.horizontal, 12).padding(.top, 11)
+            ZStack {
+                discussion
+                    .opacity(mode.showAI ? 0 : 1)
+                    .allowsHitTesting(!mode.showAI)
+                    .disabled(mode.showAI)
+                    .accessibilityHidden(mode.showAI)
+                if mode.showAI || aiMounted {
+                    ai.opacity(mode.showAI ? 1 : 0)
+                        .allowsHitTesting(mode.showAI)
+                        .disabled(!mode.showAI)
+                        .accessibilityHidden(!mode.showAI)
+                }
+            }
+        }
+        .onChange(of: mode.showAI, initial: true) { _, visible in
+            if visible { aiMounted = true }
+        }
     }
 }

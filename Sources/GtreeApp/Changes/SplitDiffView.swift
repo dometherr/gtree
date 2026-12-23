@@ -8,6 +8,8 @@ struct SplitDiffView: View {
     @Binding var selection: Set<Int>
     var oldReviewMarkers: [Int: Int] = [:]
     var newReviewMarkers: [Int: Int] = [:]
+    var oldMarkerStyles: [Int: ReviewLineMarker] = [:]
+    var newMarkerStyles: [Int: ReviewLineMarker] = [:]
     var oldReviewThreads: [Int: [InlineReviewItem]] = [:]
     var newReviewThreads: [Int: [InlineReviewItem]] = [:]
     var onReviewMarker: ((Int, Bool) -> Void)? = nil
@@ -18,7 +20,7 @@ struct SplitDiffView: View {
     @State private var columnViewportWidth: CGFloat = 0
     @State private var cachedPresentation: Presentation?
     @FocusState private var focused: Bool
-    private let gutterWidth: CGFloat = 68
+    private var gutterWidth: CGFloat { onReviewMarker == nil ? 68 : 86 }
 
     private struct Pair: Identifiable {
         let id: Int
@@ -282,7 +284,7 @@ struct SplitDiffView: View {
                 if showGutter {
                     Text((old ? line.oldNumber : line.newNumber).map(String.init) ?? "")
                         .font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.muted)
-                        .frame(width: 32, alignment: .trailing)
+                        .frame(width: onReviewMarker == nil ? 32 : 50, alignment: .trailing)
                     Text(line.kind == .addition ? "+" : line.kind == .deletion ? "-" : " ")
                         .font(.system(size: 12, design: .monospaced)).foregroundStyle(tint).frame(width: 10)
                 }
@@ -308,12 +310,17 @@ struct SplitDiffView: View {
             .onTapGesture { if let line { onSelectSide?(old); choose(line) } }
             .overlay(alignment: .topLeading) {
                 if showGutter, let line, let count = (old ? oldReviewMarkers : newReviewMarkers)[line.id], let onReviewMarker {
+                    let marker = (old ? oldMarkerStyles : newMarkerStyles)[line.id] ?? ReviewLineMarker(count: count)
                     Button { onReviewMarker(line.id, old) } label: {
-                        Text(count > 9 ? "+" : String(count)).font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.black).frame(width: 13, height: 14)
-                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: 4))
-                    }.buttonStyle(InteractiveStyle(radius: 4)).padding(.top, 5).padding(.leading, 3)
-                        .help("Expand or collapse line discussions").accessibilityLabel("\(count) line discussions")
+                        HStack(spacing: 2) {
+                            Image(systemName: marker.symbol).font(.system(size: 11, weight: .semibold))
+                            if count > 1 { Text(count > 9 ? "9+" : String(count)).font(.system(size: 8, weight: .semibold)) }
+                        }
+                        .foregroundStyle(marker.color)
+                        .frame(width: 28, height: 17)
+                        .background(marker.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                    }.buttonStyle(InteractiveStyle(radius: 5)).padding(.top, 4).padding(.leading, 2)
+                        .help("Expand or collapse line discussions").accessibilityLabel(marker.label)
                 }
             }
             .contextMenu {

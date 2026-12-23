@@ -71,8 +71,13 @@ struct ChangedFileRows<File: Identifiable>: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
             } else if groupByFolder {
                 let folders = ChangedFileNavigation.folders(files, path: path)
-                ForEach(folders.keys.sorted(), id: \.self) { folder in
-                    folderGroup(folder, files: folders[folder] ?? [])
+                ForEach(groupedRows(folders)) { row in
+                    switch row {
+                    case .folder(let name, let count):
+                        folderHeader(name, count: count)
+                    case .file(let file):
+                        fileRow(file, grouped: true)
+                    }
                 }
             } else {
                 ForEach(files) { file in fileRow(file, grouped: false) }
@@ -80,30 +85,46 @@ struct ChangedFileRows<File: Identifiable>: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func folderGroup(_ folder: String, files: [File]) -> some View {
-        let expanded = filtering || !collapsedFolders.contains(folder)
-        return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                if collapsedFolders.contains(folder) { collapsedFolders.remove(folder) }
-                else { collapsedFolders.insert(folder) }
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    Image(systemName: "folder")
-                    Text(folder == "/" ? "Repository root" : folder).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 3)
-                    Text("\(files.count)").monospacedDigit()
-                }
-                .font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.muted)
-                .padding(.horizontal, 10).padding(.vertical, 7).contentShape(Rectangle())
-            }
-            .buttonStyle(InteractiveStyle())
-            .help(folder)
-            .accessibilityLabel("\(expanded ? "Collapse" : "Expand") \(folder == "/" ? "Repository root" : folder)")
-            if expanded {
-                ForEach(files) { file in fileRow(file, grouped: true) }
+    private enum GroupedRow: Identifiable {
+        enum ID: Hashable { case folder(String), file(File.ID) }
+        case folder(String, Int)
+        case file(File)
+
+        var id: ID {
+            switch self {
+            case .folder(let name, _): .folder(name)
+            case .file(let file): .file(file.id)
             }
         }
+    }
+
+    private func groupedRows(_ folders: [String: [File]]) -> [GroupedRow] {
+        folders.keys.sorted().flatMap { folder -> [GroupedRow] in
+            let files = folders[folder] ?? []
+            let header = GroupedRow.folder(folder, files.count)
+            return filtering || !collapsedFolders.contains(folder) ? [header] + files.map(GroupedRow.file) : [header]
+        }
+    }
+
+    private func folderHeader(_ folder: String, count: Int) -> some View {
+        let expanded = filtering || !collapsedFolders.contains(folder)
+        return Button {
+            if collapsedFolders.contains(folder) { collapsedFolders.remove(folder) }
+            else { collapsedFolders.insert(folder) }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                Image(systemName: "folder")
+                Text(folder == "/" ? "Repository root" : folder).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 3)
+                Text("\(count)").monospacedDigit()
+            }
+            .font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.muted)
+            .padding(.horizontal, 10).padding(.vertical, 7).contentShape(Rectangle())
+        }
+        .buttonStyle(InteractiveStyle())
+        .help(folder)
+        .accessibilityLabel("\(expanded ? "Collapse" : "Expand") \(folder == "/" ? "Repository root" : folder)")
     }
 
     private func fileRow(_ file: File, grouped: Bool) -> some View {

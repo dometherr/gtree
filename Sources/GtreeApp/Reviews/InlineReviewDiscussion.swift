@@ -2,6 +2,45 @@ import AppKit
 import GtreeCore
 import SwiftUI
 
+/// A line can contain both hosted discussion threads and private findings.
+struct ReviewLineMarker: Equatable {
+    enum Status: Equatable { case open, resolved, privateNote }
+    let count: Int
+    let status: Status
+
+    init(count: Int, status: Status = .open) {
+        self.count = count
+        self.status = status
+    }
+
+    init(items: [InlineReviewItem]) {
+        count = items.count
+        if items.contains(where: { !$0.isPrivate && !$0.isResolved }) { status = .open }
+        else if items.contains(where: \.isPrivate) { status = .privateNote }
+        else { status = .resolved }
+    }
+
+    var symbol: String {
+        switch status {
+        case .open: "bubble.left.fill"
+        case .resolved: "checkmark.circle.fill"
+        case .privateNote: "sparkles"
+        }
+    }
+
+    var color: Color {
+        status == .privateNote ? Color(red: 0.73, green: 0.64, blue: 0.98) : Theme.accent
+    }
+
+    var label: String {
+        switch status {
+        case .open: "\(count) line discussions, open"
+        case .resolved: "\(count) resolved discussions"
+        case .privateNote: "\(count) line notes, private AI"
+        }
+    }
+}
+
 /// Presentation-only data for the diff. Private AI findings never enter the
 /// hosted discussion model or its reply, resolve and publication actions.
 enum InlineReviewItem: Identifiable, Equatable {

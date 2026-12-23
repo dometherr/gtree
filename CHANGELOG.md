@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the Discussion and AI Review panels ready for instant local switching, virtualize grouped changed-file rows, and defer wrapped review diff reflow until resizing settles. Show open, resolved and private AI line markers with distinct icons.
+
 - Preserve recently visited Open, Merged and Closed request lists and diffs, and show the verified file preview while discussions continue loading.
 
 - Make the AI review inspector more responsive by indexing review anchors once, isolating diff updates from the AI composer, and preparing review context off the main thread.

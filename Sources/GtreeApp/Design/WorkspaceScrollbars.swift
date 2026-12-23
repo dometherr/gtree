@@ -41,7 +41,7 @@ enum WorkspaceScrollbars {
     static func configureWindow(_ window: NSWindow) {
         let id = ObjectIdentifier(window)
         guard pendingWindows.insert(id).inserted else { return }
-        DispatchQueue.main.async { [weak window] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(40)) { [weak window] in
             pendingWindows.remove(id)
             if let root = window?.contentView { configureTree(root) }
         }
