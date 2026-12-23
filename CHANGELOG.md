@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an explicit, revision-checked approval control, balance review toolbar actions, and present dismissible feedback without shrinking the file workspace.
+
 - Prevent private AI line follow-ups from reusing findings or conversation history generated from a different approved code scope.
 
 - Limit inline discussion cards to a readable width and expand the complete thread beneath the affected diff line.

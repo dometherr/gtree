@@ -57,6 +57,25 @@ struct PrivateAgentReviewTests {
         #expect(!model.canRunAIReview)
     }
 
+    @Test func explicitApprovalIsRestrictedToTheReviewedOpenRequest() async throws {
+        let model = HostedReviewModel(directory: FileManager.default.temporaryDirectory, git: GitService(), service: HostingAccountService())
+        #expect(!model.canApprove)
+        model.startSample()
+        for _ in 0..<100 where model.loading { try await Task.sleep(for: .milliseconds(10)) }
+        let reviewed = try #require(model.request)
+        #expect(model.canApprove)
+        model.approve(expected: reviewed)
+        for _ in 0..<100 where model.writing { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.discussions.contains { $0.comments.contains { $0.kind == "approve" } })
+        model.merge(.squash) { _ in }
+        for _ in 0..<100 where model.writing { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!model.canApprove)
+        let discussions = model.discussions
+        model.approve(expected: reviewed)
+        #expect(model.failed)
+        #expect(model.discussions == discussions)
+    }
+
     @Test func privateLineConversationsStayScopedAcrossRequestSwitches() async throws {
         let agent = RecordingAgent()
         let review = PrivateAgentReview(agent: agent)
