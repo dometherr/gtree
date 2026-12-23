@@ -1,3 +1,4 @@
+import Combine
 import CryptoKit
 import GtreeCore
 import SwiftUI
@@ -13,6 +14,11 @@ struct PrivateFinding: Identifiable, Equatable {
 }
 
 @MainActor
+final class AgentConnectionStatus: ObservableObject {
+    @Published fileprivate(set) var connected = false
+}
+
+@MainActor
 final class PrivateAgentReview: ObservableObject {
     @Published private(set) var connected = false
     @Published private(set) var running = false
@@ -24,6 +30,8 @@ final class PrivateAgentReview: ObservableObject {
     @Published private(set) var failed = false
     private(set) var key = ""
     private let agent: any ReviewAgent
+    private let connection: AgentConnectionStatus?
+    private var connectionObservation: AnyCancellable?
     private var task: Task<Void, Never>?
     private var generation = UUID()
     private var drafts: [String: Draft] = [:]
@@ -39,7 +47,16 @@ final class PrivateAgentReview: ObservableObject {
         let chatScope: [String]
     }
 
-    init(agent: any ReviewAgent = CodexReviewAgent()) { self.agent = agent }
+    init(agent: any ReviewAgent = CodexReviewAgent(), connection: AgentConnectionStatus? = nil) {
+        self.agent = agent
+        self.connection = connection
+        connectionObservation = connection?.$connected.sink { [weak self] connected in self?.connected = connected }
+    }
+
+    private func markConnected(_ value: Bool) {
+        connected = value
+        connection?.connected = value
+    }
 
     func use(_ newKey: String) {
         guard key != newKey else { return }
@@ -57,10 +74,12 @@ final class PrivateAgentReview: ObservableObject {
     }
 
     func connect() {
+        guard !running else { return }
+        markConnected(false)
         perform {
             try await self.agent.verifyConnection()
             try Task.checkCancellation()
-            self.connected = true
+            self.markConnected(true)
             self.report("Connected to the local ChatGPT account.")
         }
     }
@@ -80,7 +99,7 @@ final class PrivateAgentReview: ObservableObject {
             let response = try await self.agent.respond(to: input)
             try Task.checkCancellation()
             guard self.key == contextKey else { return }
-            self.connected = true
+            self.markConnected(true)
             if purpose == .review {
                 self.summary = response.summary
                 self.reviewScope = scope
@@ -106,7 +125,7 @@ final class PrivateAgentReview: ObservableObject {
             let input = try AgentReviewInput(purpose: .draft, context: context)
             let output = try await self.agent.respond(to: input)
             try Task.checkCancellation()
-            self.connected = true
+            self.markConnected(true)
             guard output.title != nil, output.description != nil else { throw AgentReviewFailure.malformedResponse }
             completed(output)
             self.report("Draft generated. Review and edit it before creating your request.")

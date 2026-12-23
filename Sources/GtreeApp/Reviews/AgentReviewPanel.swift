@@ -18,6 +18,9 @@ struct AgentReviewPanel: View {
         let purpose: AgentReviewPurpose
         let question: String
         let key: String
+        let scope: AgentScope
+        let fileID: String?
+        let lineIDs: Set<Int>
     }
 
     private var contextKey: String { localRevision.map { "local|\($0)" } ?? model.privateReviewKey }
@@ -31,6 +34,7 @@ struct AgentReviewPanel: View {
                 Spacer()
                 if agent.connected { Label("Connected", systemImage: "circle.fill").font(.system(size: 9)).foregroundStyle(Theme.accent) }
                 else { Button("Connect", action: agent.connect).buttonStyle(SoftButton(compact: true)).disabled(agent.running) }
+                SetupSettingsButton(section: .agent) { Image(systemName: "gearshape").font(.system(size: 12)) }.buttonStyle(SoftButton(compact: true)).help("Configure ChatGPT")
             }
             Text("Private review · Uses your local Codex sign-in").font(.system(size: 10)).foregroundStyle(Theme.muted)
             if agent.running || preparing {
@@ -97,12 +101,17 @@ struct AgentReviewPanel: View {
         .confirmationDialog("Send review context to ChatGPT?", isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }), titleVisibility: .visible) {
             if let pending {
                 Button("Send to ChatGPT") {
-                    if pending.key == contextKey { agent.run(context: pending.context, purpose: pending.purpose, question: pending.question) }
+                    if pending.key == contextKey && selectionMatches(scope: pending.scope, fileID: pending.fileID, lineIDs: pending.lineIDs) {
+                        agent.run(context: pending.context, purpose: pending.purpose, question: pending.question)
+                    } else { localError = "The selection changed. Prepare the review again." }
                     self.pending = nil
                 }
             }
         } message: {
-            if let pending { Text("Send \(pending.context.files.count) selected text files and omit \(pending.context.omittedFileCount) unavailable, sensitive or oversized files. Follow-up questions include previous conversation for the same file scope. Responses remain in your private review session.") }
+            if let pending {
+                let description = pending.scope == .selectedLines ? "Selected lines from \(pending.context.files.first?.path ?? "the selected file")" : "\(pending.context.files.count) selected text files"
+                Text("Send \(description) and omit \(pending.context.omittedFileCount) unavailable, sensitive or oversized files. Follow-up questions include previous conversation for the same review scope. Responses remain in your private review session.")
+            }
         }
         .confirmationDialog("Publish selected review comments?", isPresented: $confirmPublication, titleVisibility: .visible) {
             Button(model.sample ? "Add selected comments" : "Publish selected comments") { model.publishSelectedFindings(selected, expectedKey: contextKey) }
@@ -135,16 +144,22 @@ struct AgentReviewPanel: View {
         }.padding(9).frame(maxWidth: .infinity, alignment: .leading).background(Theme.canvas.opacity(0.62), in: RoundedRectangle(cornerRadius: 9))
     }
 
+    private func selectionMatches(scope: AgentScope, fileID: String?, lineIDs: Set<Int>) -> Bool {
+        guard scope == .currentFile || scope == .selectedLines else { return true }
+        return model.selectedFile?.id == fileID && (scope != .selectedLines || selectedLineIDs == lineIDs)
+    }
+
     private func prepare(_ purpose: AgentReviewPurpose) {
         guard !preparing, !agent.running else { return }
-        let key = contextKey, question = agent.question, selectedScope = scope, lineIDs = selectedLineIDs
+        let key = contextKey, question = agent.question, selectedScope = scope, lineIDs = selectedLineIDs, fileID = model.selectedFile?.id
         preparing = true; localError = nil
         Task {
             defer { preparing = false }
             do {
+                guard selectionMatches(scope: selectedScope, fileID: fileID, lineIDs: lineIDs) else { return }
                 let context = try await model.reviewContext(scope: selectedScope, localRevision: localRevision, selectedLineIDs: lineIDs)
-                guard contextKey == key, agent.key == key else { return }
-                pending = Pending(context: context, purpose: purpose, question: purpose == .question ? question : "", key: key)
+                guard contextKey == key, agent.key == key, selectionMatches(scope: selectedScope, fileID: fileID, lineIDs: lineIDs) else { return }
+                pending = Pending(context: context, purpose: purpose, question: purpose == .question ? question : "", key: key, scope: selectedScope, fileID: fileID, lineIDs: lineIDs)
             } catch { localError = error.localizedDescription }
         }
     }

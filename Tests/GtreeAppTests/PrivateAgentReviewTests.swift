@@ -5,6 +5,20 @@ import Testing
 
 @MainActor
 struct PrivateAgentReviewTests {
+    @Test func sharesVerifiedConnectionWithoutSharingPrivateReviewData() async throws {
+        let connection = AgentConnectionStatus()
+        let settings = PrivateAgentReview(agent: FixtureReviewAgent(), connection: connection)
+        let session = PrivateAgentReview(agent: FixtureReviewAgent(), connection: connection)
+        settings.connect()
+        for _ in 0..<100 where settings.running { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(settings.connected && session.connected)
+        settings.question = "Private draft"
+        #expect(session.question.isEmpty)
+        let laterSession = PrivateAgentReview(agent: FixtureReviewAgent(), connection: connection)
+        #expect(laterSession.connected)
+        #expect(laterSession.question.isEmpty)
+    }
+
     @Test func selectedLineContextContainsOnlySelectedText() async throws {
         let model = HostedReviewModel(directory: FileManager.default.temporaryDirectory, git: GitService(), service: HostingAccountService())
         model.startSample()

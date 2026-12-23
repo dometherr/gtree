@@ -120,12 +120,12 @@ struct HostedReviewWorkspace: View {
                 }.disabled(model.writing)
                 let available = model.accounts.filter { $0.provider == model.remote?.provider }
                 if available.isEmpty {
-                    SettingsLink { Label("Connect", systemImage: "person.crop.circle") }.buttonStyle(SoftButton(compact: true))
+                    SetupSettingsButton(section: .hosting, provider: model.remote?.provider) { Label("Connect", systemImage: "person.crop.circle") }.buttonStyle(SoftButton(compact: true))
                 } else {
                     ReviewChooser(label: model.account.map { "@\($0.username)" } ?? "Account", symbol: "person.crop.circle", options: available, selection: model.account, action: model.chooseAccount) { account in
                         Text("@\(account.username)").font(.system(size: 12)).foregroundStyle(Theme.text)
                     }.disabled(model.writing)
-                    SettingsLink { Image(systemName: "gearshape").font(.system(size: 12)) }.buttonStyle(SoftButton(compact: true)).help("Manage hosting accounts")
+                    SetupSettingsButton(section: .hosting, provider: model.remote?.provider) { Image(systemName: "gearshape").font(.system(size: 12)) }.buttonStyle(SoftButton(compact: true)).help("Manage hosting accounts")
                 }
             }
             if model.loading || model.writing { ProgressView().controlSize(.small) }
@@ -144,7 +144,7 @@ struct HostedReviewWorkspace: View {
             Text(model.remotes.isEmpty ? "Add a GitHub or GitLab remote, or explore a fictional Canopy review." : "Connect an authorized \(model.providerTitle) account to browse requests and review code.")
                 .font(.system(size: 13)).foregroundStyle(Theme.secondary).multilineTextAlignment(.center).frame(maxWidth: 370)
             HStack(spacing: 10) {
-                SettingsLink { Label("Connect account", systemImage: "person.crop.circle.badge.plus") }.buttonStyle(AccentButton())
+                SetupSettingsButton(section: .hosting, provider: model.remote?.provider) { Label("Connect account", systemImage: "person.crop.circle.badge.plus") }.buttonStyle(AccentButton())
                 Button("Explore sample", action: model.startSample).buttonStyle(SoftButton())
             }.padding(.top, 5)
             Button("Review local repository with AI") { localAgent = true }.buttonStyle(SoftButton()).disabled(repository.headCommit == nil)

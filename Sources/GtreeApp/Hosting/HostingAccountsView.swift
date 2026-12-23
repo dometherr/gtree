@@ -125,6 +125,7 @@ private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthe
 
 struct HostingAccountsView: View {
     @StateObject private var model: HostingAccountsModel
+    @AppStorage("gtreeHostingProvider") private var requestedProvider = HostingProvider.github
     @State private var provider = HostingProvider.github
     @State private var clientID = ""
     @State private var pendingDisconnect: HostingAccount?
@@ -165,9 +166,8 @@ struct HostingAccountsView: View {
                 }
                 VStack(alignment: .leading, spacing: 11) {
                     Text("Connect account").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                    Picker("Provider", selection: $provider) {
-                        ForEach(HostingProvider.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }.pickerStyle(.segmented).disabled(model.busy)
+                    ReviewTabs(options: HostingProvider.allCases, selection: $provider) { $0.title }
+                        .disabled(model.busy)
                         .onChange(of: provider) { _, _ in clientID = "" }
                     TextField("Registered application client ID", text: $clientID).textFieldStyle(.plain).padding(10)
                         .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8))
@@ -207,8 +207,9 @@ struct HostingAccountsView: View {
                     .font(.system(size: 11)).foregroundStyle(Theme.muted)
             }.padding(24)
         }
-        .frame(width: 540, height: 540).background(Theme.panel).preferredColorScheme(.dark)
-        .task { await model.reload() }
+        .background(Theme.panel).preferredColorScheme(.dark).tint(Theme.accent)
+        .task { provider = requestedProvider; await model.reload() }
+        .onChange(of: requestedProvider) { _, value in if !model.busy { provider = value } }
         .onDisappear { model.cancel(provider: provider) }
         .confirmationDialog("Disconnect account?", isPresented: Binding(get: { pendingDisconnect != nil }, set: { if !$0 { pendingDisconnect = nil } })) {
             if let account = pendingDisconnect { Button("Disconnect @\(account.username)", role: .destructive) { model.disconnect(account); pendingDisconnect = nil } }
