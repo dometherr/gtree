@@ -57,6 +57,7 @@ public struct UnifiedDiff: Sendable {
     public let raw: String
     public let lines: [DiffLine]
     public let supportsLineActions: Bool
+    public let hasCompleteHunks: Bool
     let fileHeader: String?
     let oldHeader: String?
     let newHeader: String?
@@ -131,6 +132,7 @@ public struct UnifiedDiff: Sendable {
         self.oldHeader = oldHeader
         self.newHeader = newHeader
         self.mode = mode
+        hasCompleteHunks = !unsupported && !hunks.isEmpty && validCounts
         supportsLineActions = !unsupported && fileCount == 1 && validCounts && oldHeader != nil && newHeader != nil && parsed.contains(where: \.isChange)
     }
 
@@ -141,7 +143,7 @@ public struct UnifiedDiff: Sendable {
             let fields = raw.dropFirst().split(separator: ",", omittingEmptySubsequences: false)
             guard let first = fields.first, let start = Int(first) else { return nil }
             let count = fields.count > 1 ? Int(fields[1]) : 1
-            guard let count, start >= 0, count >= 0 else { return nil }
+            guard let count, start >= 0, start <= Int(Int32.max), count >= 0, count <= Int(Int32.max) else { return nil }
             return (start, count)
         }
         guard let old = range(parts[1]), let new = range(parts[2]) else { return nil }
