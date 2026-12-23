@@ -49,6 +49,7 @@ struct RepositorySession {
     let file: SelectedFile?
     let commitFile: CommitFile?
     let diff: String
+    let fileContents: String?
     let query: String
     let ref: Ref?
     let message: String
@@ -73,12 +74,16 @@ final class WorkspaceModel: ObservableObject {
     @Published var fileContents: String?
     @Published var fileContentsError: String?
     private var sessions: [String: RepositorySession] = [:]
+    private var historyPresentations: [URL: HistoryPresentation] = [:]
+    private var branchFileSessions: [URL: BranchFileSession] = [:]
     private var lastWorkingFiles: [String: SelectedFile] = [:]
     private var previewGeneration = UUID()
     private var fileContentsGeneration = UUID()
     private var fileContentsLoading = false
     private var historyLimits: [String: Int] = [:]
     private var automaticRefreshRunning = false
+    private var refreshRequestedOnSwitch = false
+    private var repositoryGeneration = UUID()
     private var drafts: [String: String] = UserDefaults.standard.dictionary(forKey: "commitDrafts") as? [String: String] ?? [:]
     @Published var tab: WorkspaceTab = .history
     @Published var commit: Commit?
@@ -104,23 +109,29 @@ final class WorkspaceModel: ObservableObject {
     @Published var inspectorVisible = true
     private var noticeTask: Task<Void, Never>?
 
-    var visibleCommits: [Commit] {
-        guard let repo else { return [] }
-        var commits = repo.commits
-        if let ref {
-            let actualRef = repo.refs.first { $0.id == ref.id } ?? ref
-            let map = Dictionary(uniqueKeysWithValues: repo.commits.map { ($0.id, $0) })
-            var pending = [actualRef.commit], visited = Set<String>()
-            while let next = pending.popLast() {
-                if visited.insert(next).inserted { pending += map[next]?.parents ?? [] }
-            }
-            commits = commits.filter { visited.contains($0.id) }
+    func historyPresentation(for repository: Repository) -> HistoryPresentation {
+        let referenceCommit = ref.map { selected in
+            repository.refs.first { $0.id == selected.id }?.commit ?? selected.commit
         }
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            commits = commits.filter { ([$0.subject, $0.author, $0.id] + $0.refs).joined(separator: " ").localizedCaseInsensitiveContains(trimmed) }
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let cached = historyPresentations[repository.path],
+           cached.matches(commits: repository.commits, referenceCommit: referenceCommit, query: term) {
+            return cached
         }
-        return commits
+        let presentation = HistoryPresentation(commits: repository.commits, referenceCommit: referenceCommit, query: term)
+        historyPresentations[repository.path] = presentation
+        return presentation
+    }
+
+    func branchFileSession(for snapshot: BranchSnapshot) -> BranchFileSession? {
+        guard let cached = branchFileSessions[snapshot.repository], cached.snapshot == snapshot else { return nil }
+        return cached
+    }
+
+    func saveBranchFileSession(_ session: BranchFileSession) {
+        let path = session.snapshot.repository
+        guard repositoryTabs.contains(where: { $0.path == path }) else { return }
+        branchFileSessions[path] = session
     }
 
     func start() async {
@@ -150,7 +161,8 @@ final class WorkspaceModel: ObservableObject {
     private func saveSession() {
         guard let repo else { return }
         sessions[repo.path.path] = RepositorySession(repository: repo, tab: tab, commit: commit,
-            commitDetail: commitDetail, file: selectedFile, commitFile: commitFile, diff: diff, query: query, ref: ref,
+            commitDetail: commitDetail, file: selectedFile, commitFile: commitFile, diff: diff,
+            fileContents: fileContents, query: query, ref: ref,
             message: message, activity: activity)
     }
 
@@ -165,7 +177,8 @@ final class WorkspaceModel: ObservableObject {
         if !repositoryTabs.contains(entry) { repositoryTabs.append(entry) }
         if sessions[entry.id] == nil {
             sessions[entry.id] = RepositorySession(repository: repository, tab: .history, commit: nil,
-                commitDetail: nil, file: nil, commitFile: nil, diff: "", query: "", ref: nil, message: drafts[entry.id] ?? "", activity: [])
+                commitDetail: nil, file: nil, commitFile: nil, diff: "", fileContents: nil,
+                query: "", ref: nil, message: drafts[entry.id] ?? "", activity: [])
         }
         if shouldActivate { activate(entry) }
     }
@@ -175,9 +188,11 @@ final class WorkspaceModel: ObservableObject {
         if repo?.path == entry.path { return }
         saveSession()
         guard let session = sessions[entry.id] else { return }
+        repositoryGeneration = UUID()
         invalidatePreview()
         repo = session.repository; tab = session.tab; commit = session.commit; commitDetail = session.commitDetail
         selectedFile = session.file; diff = session.diff; query = session.query; ref = session.ref
+        fileContents = session.fileContents
         message = session.message; activity = session.activity; commitFile = session.commitFile
         if diff.isEmpty, tab == .changes {
             if let selectedFile { selectFile(selectedFile.change, staged: selectedFile.staged) }
@@ -188,19 +203,22 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func switchRepository(_ entry: RepositoryTab) {
-        guard !busy else { return }
+        guard !busy, repo?.path != entry.path else { return }
         activate(entry)
-        refresh()
+        refreshRequestedOnSwitch = true
+        Task { await refreshIfIdle() }
     }
 
     func closeRepository(_ entry: RepositoryTab) {
         guard !busy, let index = repositoryTabs.firstIndex(of: entry) else { return }
         repositoryTabs.remove(at: index)
         if repo?.path == entry.path {
-            if repositoryTabs.isEmpty { repo = nil; resetSelection(); activity = [] }
+            if repositoryTabs.isEmpty { repositoryGeneration = UUID(); repo = nil; resetSelection(); activity = [] }
             else { activate(repositoryTabs[min(index, repositoryTabs.count - 1)]) }
         }
         sessions.removeValue(forKey: entry.id)
+        historyPresentations.removeValue(forKey: entry.path)
+        branchFileSessions.removeValue(forKey: entry.path)
         lastWorkingFiles.removeValue(forKey: entry.id)
         historyLimits.removeValue(forKey: entry.id)
         persistTabs()
@@ -301,17 +319,26 @@ final class WorkspaceModel: ObservableObject {
         guard NSApp.isActive, !busy, !automaticRefreshRunning, !previewLoading,
               prompt == nil, !palette, let path = repo?.path else { return }
         automaticRefreshRunning = true
-        defer { automaticRefreshRunning = false }
+        refreshRequestedOnSwitch = false
+        let activeGeneration = repositoryGeneration
+        defer {
+            automaticRefreshRunning = false
+            if refreshRequestedOnSwitch {
+                Task { await refreshIfIdle() }
+            }
+        }
         do {
             let updated = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
-            guard repo?.path == path, !busy else { return }
+            guard repositoryGeneration == activeGeneration, repo?.path == path, !busy else { return }
             if updated != repo { repo = updated }
+            if let commit, !updated.commits.contains(where: { $0.id == commit.id }) { selectWorktree() }
             if let selected = selectedFile, !previewLoading {
                 let generation = previewGeneration
                 if let current = updated.changes.first(where: { $0.path == selected.change.path }),
                     selected.staged ? current.isStaged : current.isUnstaged {
                     let latest = try await git.fileDiff(path, current, staged: selected.staged)
-                    guard repo?.path == path, previewGeneration == generation, selectedFile == selected, !busy else { return }
+                    guard repositoryGeneration == activeGeneration, repo?.path == path,
+                          previewGeneration == generation, selectedFile == selected, !busy else { return }
                     if current != selected.change { selectedFile = SelectedFile(change: current, staged: selected.staged) }
                     if latest != diff {
                         invalidateFileContents()
@@ -358,6 +385,14 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func navigate(_ destination: WorkspaceTab) {
+        if destination == tab {
+            switch destination {
+            case .history where ref == nil && query.isEmpty: return
+            case .changes where selectedFile != nil: return
+            case .files, .activity: return
+            default: break
+            }
+        }
         tab = destination
         if destination == .history {
             ref = nil; query = ""; selectedFile = nil; commitFile = nil

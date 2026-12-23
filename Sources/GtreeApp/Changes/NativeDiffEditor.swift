@@ -146,6 +146,11 @@ struct NativeDiffEditor: NSViewRepresentable {
         let result = NSMutableAttributedString(string: "")
         var ranges: [RenderedLine] = []
         let digits = max(3, String(lines.reduce(0) { max($0, max($1.oldNumber ?? 0, $1.newNumber ?? 0)) }).count)
+        let diffParagraph = NSMutableParagraphStyle()
+        diffParagraph.setParagraphStyle(paragraph)
+        diffParagraph.headIndent = CGFloat(2 * digits + 5) * ("0" as NSString).size(withAttributes: [.font: font]).width
+        var diffAttributes = base
+        diffAttributes[.paragraphStyle] = diffParagraph
         func number(_ value: Int?) -> String {
             let s = value.map(String.init) ?? ""
             return String(repeating: " ", count: max(0, digits - s.count)) + s
@@ -162,11 +167,8 @@ struct NativeDiffEditor: NSViewRepresentable {
             let mark = line.kind == .addition ? "+" : line.kind == .deletion ? "−" : " "
             let prefix = metadata || source ? "" : number(line.oldNumber) + " " + number(line.newNumber) + "  " + mark + " "
             let newline = !source || index < lines.count - 1 ? "\n" : ""
-            let row = NSMutableAttributedString(string: prefix + line.text + newline, attributes: base)
-            let layout = NSMutableParagraphStyle()
-            layout.setParagraphStyle(paragraph)
-            layout.headIndent = CGFloat(prefix.utf16.count) * ("0" as NSString).size(withAttributes: [.font: font]).width
-            row.addAttribute(.paragraphStyle, value: layout, range: NSRange(location: 0, length: row.length))
+            let row = NSMutableAttributedString(string: prefix + line.text + newline,
+                                                attributes: prefix.isEmpty ? base : diffAttributes)
             if !prefix.isEmpty {
                 row.addAttribute(.foregroundColor, value: muted, range: NSRange(location: 0, length: prefix.utf16.count))
             }

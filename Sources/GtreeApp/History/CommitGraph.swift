@@ -18,6 +18,42 @@ struct GraphRow {
     let links: [GraphLink]
 }
 
+/// Reuse the filtered history and graph until their actual inputs change.
+struct HistoryPresentation {
+    let sourceCommits: [Commit]
+    let referenceCommit: String?
+    let query: String
+    let commits: [Commit]
+    let rows: [GraphRow]
+
+    init(commits: [Commit], referenceCommit: String?, query: String) {
+        self.sourceCommits = commits
+        self.referenceCommit = referenceCommit
+        self.query = query
+        var visible = commits
+        if let referenceCommit {
+            let parents = Dictionary(uniqueKeysWithValues: commits.map { ($0.id, $0.parents) })
+            var pending = [referenceCommit]
+            var visited = Set<String>()
+            while let next = pending.popLast() {
+                if visited.insert(next).inserted { pending += parents[next] ?? [] }
+            }
+            visible = visible.filter { visited.contains($0.id) }
+        }
+        if !query.isEmpty {
+            visible = visible.filter {
+                ([$0.subject, $0.author, $0.id] + $0.refs).joined(separator: " ").localizedCaseInsensitiveContains(query)
+            }
+        }
+        self.commits = visible
+        self.rows = graphRows(visible)
+    }
+
+    func matches(commits: [Commit], referenceCommit: String?, query: String) -> Bool {
+        self.referenceCommit == referenceCommit && self.query == query && sourceCommits == commits
+    }
+}
+
 func graphRows(_ commits: [Commit]) -> [GraphRow] {
     var lanes = [GraphLane?](), nextColor = 0
     return commits.map { commit in

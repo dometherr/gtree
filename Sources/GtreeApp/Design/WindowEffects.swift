@@ -59,12 +59,14 @@ private struct WindowMaterialView: NSViewRepresentable {
         }
 
         func configureWindow() {
-            state = enabled ? .active : .followsWindowActiveState
+            let desiredState: NSVisualEffectView.State = enabled ? .active : .followsWindowActiveState
+            if state != desiredState { state = desiredState }
             guard let window else { return }
-            window.isOpaque = !enabled
-            window.backgroundColor = enabled ? .clear : NSColor(srgbRed: 0.047, green: 0.051, blue: 0.063, alpha: 1)
-            window.titlebarAppearsTransparent = enabled
-            window.hasShadow = true
+            let background: NSColor = enabled ? .clear : NSColor(srgbRed: 0.047, green: 0.051, blue: 0.063, alpha: 1)
+            if window.isOpaque != !enabled { window.isOpaque = !enabled }
+            if window.backgroundColor != background { window.backgroundColor = background }
+            if window.titlebarAppearsTransparent != enabled { window.titlebarAppearsTransparent = enabled }
+            if !window.hasShadow { window.hasShadow = true }
         }
     }
 }

@@ -24,8 +24,6 @@ struct WorkspaceView: View {
         .animation(motion, value: model.sidebarVisible)
         .animation(motion, value: model.inspectorVisible)
         .animation(motion, value: model.overviewVisible)
-        .animation(motion, value: model.tab)
-        .animation(motion, value: model.repo?.path)
         .animation(motion, value: model.notice)
         .animation(motion, value: terminals.visible)
         .preferredColorScheme(.dark)
@@ -65,7 +63,7 @@ struct WorkspaceView: View {
                                 GeometryReader { content in
                                     HStack(alignment: .top, spacing: 0) {
                                         center(repo).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
-                                            .transition(.opacity)
+                                            .transition(.identity)
                                         if model.inspectorVisible && model.tab != .files {
                                             PaneDivider(width: $inspectorWidth, renderedWidth: right, direction: -1, minimum: 250, maximum: max(250, min(600, width - left - 340)), defaultWidth: 354)
                                             Inspector(model: model, repo: repo).frame(width: right, height: content.size.height)
@@ -131,7 +129,7 @@ struct WorkspaceView: View {
         case .history: HistoryView(model: model, repo: repo)
         case .changes: DiffWorkspace(model: model, mode: $previewMode, scrollCache: diffScrollCache)
         case .activity: ActivityView(model: model)
-        case .files: BranchFilesView(model: model, repo: repo)
+        case .files: BranchFilesView(model: model, repo: repo).id(repo.path)
         }
     }
 
