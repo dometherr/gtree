@@ -10,12 +10,13 @@ struct HistoryView: View {
     @State private var loadingSquash = false
     private let rowHeight: CGFloat = 48
     var body: some View {
+        let presentation = model.historyPresentation(for: repo)
         Panel {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 5) {
                         Text("Commit history").font(.system(size: 19, weight: .semibold)).tracking(-0.5).foregroundStyle(Theme.text)
-                        Text("\(model.visibleCommits.count) commits · " + (model.ref?.name ?? "All references"))
+                        Text("\(presentation.commits.count) commits · " + (model.ref?.name ?? "All references"))
                             .font(.system(size: 11)).foregroundStyle(Theme.muted)
                     }
                     Spacer()
@@ -52,8 +53,8 @@ struct HistoryView: View {
                         ScrollView(showsIndicators: true) {
                             LazyVStack(spacing: 0) {
                                 if squashPlan == nil && model.ref == nil && model.query.isEmpty { workingRow(graphWidth: graphWidth, showAuthor: showAuthor) }
-                                let commits = model.visibleCommits
-                                let rows = graphRows(commits)
+                                let commits = presentation.commits
+                                let rows = presentation.rows
                                 ForEach(Array(commits.enumerated()), id: \.element.id) { index, commit in
                                     commitRow(commit, graph: rows[index], graphWidth: graphWidth, showAuthor: showAuthor)
                                 }

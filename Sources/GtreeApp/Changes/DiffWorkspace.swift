@@ -6,6 +6,26 @@ enum PreviewMode: String, CaseIterable {
     case unified = "Unified", split = "Split", file = "File"
 }
 
+private struct DiffPresentation {
+    let document: UnifiedDiff
+    let changeIDs: Set<Int>
+    let additions: Int
+    let deletions: Int
+
+    init(_ patch: String) {
+        document = UnifiedDiff(patch)
+        var ids = Set<Int>()
+        var added = 0, removed = 0
+        for line in document.lines where line.isChange {
+            ids.insert(line.id)
+            if line.kind == .addition { added += 1 } else { removed += 1 }
+        }
+        changeIDs = ids
+        additions = added
+        deletions = removed
+    }
+}
+
 struct DiffWorkspace: View {
     @ObservedObject var model: WorkspaceModel
     @Binding var mode: PreviewMode
@@ -14,17 +34,16 @@ struct DiffWorkspace: View {
     @State private var renderedMarkdown = true
     @State private var selection: Set<Int> = []
     @State private var sourceSelection: Set<Int> = []
-    @State private var document = UnifiedDiff("")
+    @State private var presentation = DiffPresentation("")
     @State private var sourceLines: [DiffLine] = []
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
+    private var document: UnifiedDiff { presentation.document }
     private var path: String? { model.selectedFile?.change.path ?? model.commitFile?.path }
     private var isMarkdown: Bool { path.flatMap { SourceSyntax(path: $0) } == .markdown }
     private var previewKey: String {
         "\(model.repo?.path.path ?? "")|\(model.selectedFile?.staged ?? false)|\(model.commit?.id ?? "")|\(path ?? "")"
     }
     private var selectedChanges: Set<Int> {
-        Set(document.lines.filter { $0.isChange && selection.contains($0.id) }.map(\.id))
+        selection.intersection(presentation.changeIDs)
     }
     private var canEdit: Bool {
         guard let file = model.selectedFile else { return false }
@@ -65,7 +84,7 @@ struct DiffWorkspace: View {
             if !loading && mode == .file && path != nil { model.loadFileContents() }
         }
         .onChange(of: model.diff, initial: true) { _, patch in
-            document = UnifiedDiff(patch)
+            presentation = DiffPresentation(patch)
             selection = []
             if mode == .file && path != nil && !model.previewLoading { model.loadFileContents() }
         }
@@ -75,7 +94,6 @@ struct DiffWorkspace: View {
             }
             sourceSelection = []
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selectedChanges.count)
     }
 
     private func header(_ path: String) -> some View {
@@ -97,7 +115,7 @@ struct DiffWorkspace: View {
                 HStack(spacing: 3) {
                     ForEach(PreviewMode.allCases, id: \.self) { item in
                         Button {
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { mode = item }
+                            mode = item
                         } label: {
                             Text(item.rawValue).font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(mode == item ? Theme.text : Theme.secondary)
@@ -107,8 +125,8 @@ struct DiffWorkspace: View {
                     }
                 }.padding(3).background(Theme.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
                 Spacer(minLength: 0)
-                Text("+\(document.lines.filter { $0.kind == .addition }.count)").foregroundStyle(Theme.accent)
-                Text("−\(document.lines.filter { $0.kind == .deletion }.count)").foregroundStyle(Theme.red)
+                Text("+\(presentation.additions)").foregroundStyle(Theme.accent)
+                Text("−\(presentation.deletions)").foregroundStyle(Theme.red)
                 if mode != .file || !isMarkdown || !renderedMarkdown {
                     GlyphButton(symbol: wrap ? "text.alignleft" : "arrow.left.and.right", label: "Toggle line wrapping") { wrap.toggle() }
                 }

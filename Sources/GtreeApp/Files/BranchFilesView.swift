@@ -2,10 +2,30 @@ import SwiftUI
 import AppKit
 import GtreeCore
 
-private struct BranchSnapshot: Equatable {
+struct BranchSnapshot: Equatable {
     let repository: URL
     let reference: String
     let commit: String?
+
+    init(repository: Repository, reference: Ref?) {
+        self.repository = repository.path
+        self.reference = reference?.id ?? "HEAD"
+        self.commit = reference == nil ? repository.headCommit : repository.refs.first { $0.id == reference?.id }?.commit
+    }
+}
+
+/// Keep the last immutable branch document available when returning to Files.
+struct BranchFileSession {
+    let snapshot: BranchSnapshot
+    let entries: [RepositoryTreeEntry]
+    let expanded: Set<String>
+    let selected: RepositoryTreeEntry?
+    let preview: RepositoryFilePreview?
+    let previewLines: [DiffLine]
+    let search: String
+    let wrap: Bool
+    let renderedMarkdown: Bool
+    let scrollCache: DiffScrollCache
 }
 
 struct BranchFilesView: View {
@@ -29,6 +49,24 @@ struct BranchFilesView: View {
     @Environment(\.translucentWorkspace) private var translucent
     @AppStorage("branchFilesWidth") private var treeWidth = 300.0
 
+    init(model: WorkspaceModel, repo: Repository) {
+        self.model = model
+        self.repo = repo
+        let target = BranchSnapshot(repository: repo, reference: model.ref)
+        if let cached = model.branchFileSession(for: target) {
+            _loadedSnapshot = State(initialValue: cached.snapshot)
+            _entries = State(initialValue: cached.entries)
+            _expanded = State(initialValue: cached.expanded)
+            _selected = State(initialValue: cached.selected)
+            _preview = State(initialValue: cached.preview)
+            _previewLines = State(initialValue: cached.previewLines)
+            _search = State(initialValue: cached.search)
+            _wrap = State(initialValue: cached.wrap)
+            _renderedMarkdown = State(initialValue: cached.renderedMarkdown)
+            _scrollCache = State(initialValue: cached.scrollCache)
+        }
+    }
+
     private var activeRef: Ref? {
         guard let id = model.ref?.id else { return nil }
         return repo.refs.first { $0.id == id }
@@ -36,8 +74,7 @@ struct BranchFilesView: View {
 
     private var branchName: String { activeRef?.name ?? model.ref?.name ?? repo.branch }
     private var snapshot: BranchSnapshot {
-        BranchSnapshot(repository: repo.path, reference: model.ref?.id ?? "HEAD",
-            commit: model.ref == nil ? repo.headCommit : activeRef?.commit)
+        BranchSnapshot(repository: repo, reference: model.ref)
     }
 
     private var previewKey: String? {
@@ -71,6 +108,12 @@ struct BranchFilesView: View {
         }
         .task(id: snapshot) { await loadTree(snapshot) }
         .task(id: previewKey) { await loadPreview(key: previewKey, entry: selected) }
+        .onDisappear {
+            guard let loadedSnapshot, treeError == nil else { return }
+            model.saveBranchFileSession(BranchFileSession(snapshot: loadedSnapshot, entries: entries,
+                expanded: expanded, selected: selected, preview: preview, previewLines: previewLines,
+                search: search, wrap: wrap, renderedMarkdown: renderedMarkdown, scrollCache: scrollCache))
+        }
         .onChange(of: search) { previous, current in
             if !previous.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let selected {
@@ -123,7 +166,8 @@ struct BranchFilesView: View {
     }
 
     private func tree(width: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+        let rows = loadedSnapshot == snapshot ? visibleRows : []
+        return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 7) {
                 Text("FILES").font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(Theme.muted)
                 if loadedSnapshot == snapshot { CountBadge(value: fileCount) }
@@ -145,13 +189,13 @@ struct BranchFilesView: View {
                 statusMessage(treeError, symbol: "exclamationmark.circle")
             } else if snapshot.commit == nil {
                 statusMessage("No committed files at this reference.", symbol: "folder")
-            } else if visibleRows.isEmpty {
+            } else if rows.isEmpty {
                 statusMessage(search.isEmpty ? "This tree is empty." : "No matching files.", symbol: "folder")
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 2) {
-                            ForEach(visibleRows) { row in
+                            ForEach(rows) { row in
                                 treeRow(row.entry, depth: row.depth, width: width)
                                     .id(row.entry.path)
                             }
@@ -355,6 +399,7 @@ struct BranchFilesView: View {
     }
 
     private func loadTree(_ target: BranchSnapshot) async {
+        guard loadedSnapshot != target || treeError != nil else { return }
         let previous = loadedSnapshot
         let sameReference = previous?.repository == target.repository && previous?.reference == target.reference
         let previousPath = sameReference ? selected?.path : nil
@@ -376,7 +421,7 @@ struct BranchFilesView: View {
     }
 
     private func loadPreview(key: String?, entry: RepositoryTreeEntry?) async {
-        guard let key, let entry else { return }
+        guard let key, let entry, preview == nil else { return }
         preview = nil; previewError = nil; lineSelection = []
         do {
             let result = try await model.git.repositoryFilePreview(repo.path, entry: entry)
