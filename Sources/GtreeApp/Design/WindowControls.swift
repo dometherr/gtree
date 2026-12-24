@@ -56,7 +56,7 @@ struct PaneDivider: View {
     var body: some View {
         NativePaneHandle(renderedSize: renderedWidth, resize: { change($0) },
             finishResize: { change($0, persist: true) }, direction: direction,
-            reset: { change(CGFloat(defaultWidth), persist: true) }, axis: axis)
+            reset: { width = defaultWidth; onCommit(defaultWidth) }, axis: axis)
             .frame(width: axis == .horizontal ? 10 : nil, height: axis == .vertical ? 10 : nil)
             .help("Drag to resize · double-click to reset")
             .accessibilityElement(children: .ignore)
