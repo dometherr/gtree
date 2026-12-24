@@ -44,8 +44,9 @@ public actor GitService {
         return changes
     }
 
-    private func status(_ directory: URL) throws -> [Change] {
-        let data = try runner.runData(directory, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"])
+    func status(_ directory: URL, outputLimit: Int? = nil) throws -> [Change] {
+        let data = try runner.runData(directory, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                                      outputLimit: outputLimit)
         guard let output = String(data: data, encoding: .utf8) else {
             throw GitFailure(message: "This repository contains changed paths that cannot be represented as UTF-8.")
         }

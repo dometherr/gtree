@@ -72,7 +72,7 @@ struct SelectedFile: Equatable {
 final class WorkspaceModel: ObservableObject {
     let git = GitService()
     let hosting = HostingAccountService()
-    private let agentConnection = AgentConnectionStatus()
+    let agentConnection = AgentConnectionStatus()
     lazy var setupAgent = PrivateAgentReview(connection: agentConnection)
     @Published var repo: Repository?
     @Published var showingWelcome = false

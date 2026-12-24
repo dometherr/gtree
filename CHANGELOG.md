@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Review staged, unstaged and untracked local changes privately from the Changes sidebar, with an exact consent preview.
+
 - Reorder and edit a linear range from History with interactive rebase, including native commit-message and conflict stops.
 
 - Inspect and resolve text conflicts in Changes, with separate Save Result and Mark Resolved actions and native merge continuation or abort.
