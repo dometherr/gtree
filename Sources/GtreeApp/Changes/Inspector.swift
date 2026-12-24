@@ -8,6 +8,7 @@ struct Inspector: View {
     @State private var unstagedExpanded = true
     @State private var stagedExpanded = true
     @State private var composerExpanded = true
+    @State private var amendTarget: RepositoryTab?
     @State private var fileQuery = ""
     @State private var commitFileQuery = ""
     @State private var commitGroupByFolder = false
@@ -194,6 +195,16 @@ struct Inspector: View {
                 }.frame(maxWidth: .infinity)
             }.buttonStyle(AccentButton())
                 .disabled(repo.staged.isEmpty || model.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
+            Button("Amend Last Commit") {
+                amendTarget = RepositoryTab(path: repo.path, name: repo.name)
+            }
+            .buttonStyle(SoftButton())
+            .disabled(repo.headCommit == nil || model.busy)
+            .sheet(item: $amendTarget) { target in
+                AmendLastCommitView(repository: target.path, git: model.git) { plan, includeStaged, message in
+                    model.run(.amend(plan, includeStaged: includeStaged, message: message), in: target.path)
+                }
+            }
             HStack(spacing: 5) {
                 Image(systemName: "lock").font(.system(size: 9))
                 Text("Commits stay local until pushed.")
