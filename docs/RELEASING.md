@@ -30,6 +30,10 @@ flowchart TD
     T --> H[Publish source release manually]
 ```
 
+## Hotfix releases
+
+For a regression found after publication, create a patch release from the current published `main`, for example `release/0.7.1` after `v0.7.0`. Keep its brief focused on the defect and regression coverage. Isolate the fix in a short-lived branch, merge it into the patch release with `--no-ff`, and bump the bundle version and changelog. Run the same local native, UI and security checks as a minor release. Open a release pull request for maintainer review, squash merge after approval, verify the merged tree, and publish the new annotated tag. Preserve existing published tags. Bring the patch into any active newer release before further integration.
+
 ## Tag and publish
 
 After maintainer approval, squash merge the reviewed release pull request into `main`. Fetch the result, verify its tree is identical to the tested candidate, and create the annotated version tag on the merged release commit. Keep published tags immutable. For example:
