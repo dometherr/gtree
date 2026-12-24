@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.7.1
+
+- Restore opening new local repositories with a native folder chooser that works independently of the macOS Open and Save Panel service, including path entry, multi-folder selection, and recoverable directory errors.
+
 ## 0.7.0
 
 - Make AI reviews context-aware with the patch and bounded full committed after-file when available. Review the exact diff and supplemental source in a resizable consent sheet, with explicit coverage and omission information.

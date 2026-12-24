@@ -76,6 +76,7 @@ final class WorkspaceModel: ObservableObject {
     lazy var setupAgent = PrivateAgentReview(connection: agentConnection)
     @Published var repo: Repository?
     @Published var showingWelcome = false
+    @Published var showingRepositoryPicker = false
     @Published private(set) var repositoryTabs: [RepositoryTab] = []
     @Published private(set) var recentRepositories = RecentRepositoryHistory(data: UserDefaults.standard.data(forKey: "recentRepositoriesV1"))
     @Published var sidebarVisible = true
@@ -238,16 +239,12 @@ final class WorkspaceModel: ObservableObject {
 
     func chooseRepository() {
         guard !busy else { return }
-        let panel = NSOpenPanel()
-        panel.title = "Open Repositories"
-        panel.message = "Choose one or more local Git repository folders."
-        panel.prompt = "Open"
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = true
-        panel.begin { [weak self] result in
-            if result == .OK { Task { @MainActor in self?.openRepositories(panel.urls) } }
-        }
+        showingRepositoryPicker = true
+    }
+
+    var repositoryPickerStart: URL {
+        repo?.path.deletingLastPathComponent() ?? recentRepositories.entries.first?.path.deletingLastPathComponent()
+            ?? FileManager.default.homeDirectoryForCurrentUser
     }
 
     func openDemo() {
