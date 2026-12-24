@@ -97,7 +97,8 @@ public actor GitService {
         let worktrees = try git(directory, ["worktree", "list", "--porcelain"]).split(separator: "\n").filter { $0.hasPrefix("worktree ") }.map { URL(fileURLWithPath: String($0.dropFirst(9)), isDirectory: true) }
         let version = try git(directory, ["--version"]).trimmingCharacters(in: .newlines)
         let name = directory.lastPathComponent == "demo" && directory.path.contains("/.gtree/") ? "Canopy" : directory.lastPathComponent
-        return Repository(path: directory, name: name, branch: branch.isEmpty ? "Detached HEAD" : branch, headCommit: headCommit, changes: changes, commits: Array(commits.prefix(limit)), hasMoreCommits: commits.count > limit, refs: refs, stashes: stashes, remotes: remotes, worktrees: worktrees, ahead: trackingCount("ahead"), behind: trackingCount("behind"), version: version)
+        return Repository(path: directory, name: name, branch: branch.isEmpty ? "Detached HEAD" : branch, headCommit: headCommit, changes: changes, commits: Array(commits.prefix(limit)), hasMoreCommits: commits.count > limit, refs: refs, stashes: stashes, remotes: remotes, worktrees: worktrees, ahead: trackingCount("ahead"), behind: trackingCount("behind"), version: version,
+                          operation: try? operationState(directory))
     }
 
     public func detail(_ directory: URL, _ id: String) throws -> CommitDetail {
@@ -252,6 +253,8 @@ public actor GitService {
             args = ["commit", "-m", message]
         case .amend(let plan, let includeStaged, let message):
             return try amendCommit(directory, plan: plan, includeStaged: includeStaged, message: message)
+        case .operation(let state, let action):
+            return try finishOperation(directory, state: state, action: action)
         case .branch(let name, let commit):
             try validateBranch(directory, name)
             if let commit { try validateCommit(commit) }

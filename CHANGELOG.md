@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inspect and resolve text conflicts in Changes, with separate Save Result and Mark Resolved actions and native merge continuation or abort.
+
 - Amend the latest commit from Changes with an edited message, staged changes, or both.
 
 - Pause new GitLab connections while account setup is being verified.

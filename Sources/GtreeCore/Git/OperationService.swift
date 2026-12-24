@@ -1,0 +1,230 @@
+import Darwin
+import Foundation
+
+public struct GitOperationState: Equatable, Sendable {
+    public enum Kind: String, Sendable { case merge = "Merge", rebase = "Rebase" }
+    public let kind: Kind
+    public let head: String
+    public let originalBranch: String
+    public let incoming: String?
+    public let step: Int?
+    public let total: Int?
+    public let canManage: Bool
+    public let paths: [String]
+    let primaryMarker: String
+}
+
+public enum GitOperationAction: String, Sendable {
+    case proceed = "Continue", skip = "Skip", abort = "Abort"
+}
+
+public struct ConflictSnapshot: Equatable, Sendable {
+    public let operation: GitOperationState
+    public let path: String
+    public let base: String?
+    public let current: String?
+    public let incoming: String?
+    public let working: String?
+    let stages: Data
+}
+
+extension GitService {
+    public func operationState(_ directory: URL) throws -> GitOperationState? {
+        let names = ["MERGE_HEAD", "rebase-merge/head-name", "rebase-apply/head-name"]
+        let rawPaths = try git(directory, ["rev-parse", "--path-format=absolute"] + names.flatMap { ["--git-path", $0] },
+                               outputLimit: 32_000)
+        let statePaths = rawPaths.split(separator: "\n").map(String.init)
+        guard statePaths.count == names.count else { throw conflictIOFailure }
+        let merge = try readGitStatePath(statePaths[0])
+        let rebase = try readGitStatePath(statePaths[1])
+        let applyRebase = try readGitStatePath(statePaths[2])
+        let headName = rebase ?? applyRebase
+        guard merge != nil || headName != nil else { return nil }
+
+        let kind: GitOperationState.Kind = headName == nil ? .merge : .rebase
+        let head = try git(directory, ["rev-parse", "--verify", "HEAD"]).trimmingCharacters(in: .newlines)
+        let branch = try headName ?? git(directory, ["symbolic-ref", "-q", "--short", "HEAD"], accepted: [0, 1])
+        let originalBranch = branch.trimmingCharacters(in: .newlines).replacingOccurrences(of: "refs/heads/", with: "", options: .anchored)
+        let pathList = try runner.runData(directory, ["diff", "--name-only", "--diff-filter=U", "--no-ext-diff", "--no-textconv", "-z"],
+                                          outputLimit: 2_000_000)
+        guard let paths = String(data: pathList, encoding: .utf8) else {
+            throw GitFailure(message: "An unresolved path cannot be represented as UTF-8.")
+        }
+        let incoming = try merge ?? gitStateText(directory, name: "REBASE_HEAD")
+        let step = try rebase == nil ? nil : gitStateText(directory, name: "rebase-merge/msgnum").flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let total = try rebase == nil ? nil : gitStateText(directory, name: "rebase-merge/end").flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let marker = try merge ?? gitStateText(directory, name: rebase != nil ? "rebase-merge/orig-head" : "rebase-apply/orig-head")
+        return GitOperationState(kind: kind, head: head, originalBranch: originalBranch,
+                                 incoming: incoming?.trimmingCharacters(in: .newlines),
+                                 step: step, total: total, canManage: kind == .merge || rebase != nil,
+                                 paths: paths.split(separator: "\0").map(String.init), primaryMarker: marker ?? "")
+    }
+
+    func finishOperation(_ directory: URL, state: GitOperationState, action: GitOperationAction) throws -> GitResult {
+        guard state.canManage, try operationState(directory) == state else {
+            throw GitFailure(message: "The Git operation changed. Refresh and review the current state.")
+        }
+        let command = state.kind == .merge ? "merge" : "rebase"
+        let option: String
+        switch action {
+        case .proceed:
+            guard state.paths.isEmpty else { throw GitFailure(message: "Resolve and stage every conflict before continuing.") }
+            option = "--continue"
+        case .skip:
+            guard state.kind == .rebase else { throw GitFailure(message: "Only a rebase can skip a commit.") }
+            option = "--skip"
+        case .abort:
+            option = "--abort"
+        }
+        let output = try git(directory, [command, option], environment: ["GIT_EDITOR": "true"], includeDiagnostics: true)
+        return GitResult(command: "git \(command) \(option)", output: output)
+    }
+
+    public func conflictSnapshot(_ directory: URL, path: String) throws -> ConflictSnapshot {
+        guard let operation = try operationState(directory), operation.canManage, operation.paths.contains(path) else {
+            throw GitFailure(message: "This path is no longer part of a supported Git operation.")
+        }
+        let index = try conflictIndex(directory, path: path)
+        var texts: [Int: String] = [:]
+        for record in index.split(separator: 0) {
+            guard let tab = record.firstIndex(of: 9) else { throw unsupportedConflict }
+            let fields = String(decoding: record[..<tab], as: UTF8.self).split(separator: " ")
+            let indexedPath = String(decoding: record[record.index(after: tab)...], as: UTF8.self)
+            guard fields.count == 3, indexedPath.utf8.elementsEqual(path.utf8),
+                  ["100644", "100755"].contains(fields[0]),
+                  let stage = Int(fields[2]), (1...3).contains(stage),
+                  (fields[1].count == 40 || fields[1].count == 64),
+                  fields[1].utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { throw unsupportedConflict }
+            let data = try runner.runData(directory, ["--no-replace-objects", "--no-lazy-fetch", "cat-file", "blob", String(fields[1])],
+                                          outputLimit: filePreviewLimit)
+            texts[stage] = try conflictText(data)
+        }
+        guard (texts[2] != nil && texts[3] != nil) ||
+              (texts[1] != nil && (texts[2] != nil || texts[3] != nil)) else { throw unsupportedConflict }
+        let working = try withConflictParent(directory, path: path) { parent, name in
+            try readConflictFile(parent, name: name)?.text
+        }
+        guard try operationState(directory) == operation, try conflictIndex(directory, path: path) == index else {
+            throw GitFailure(message: "The conflict changed. Reopen the resolver.")
+        }
+        return ConflictSnapshot(operation: operation, path: path, base: texts[1], current: texts[2],
+                                incoming: texts[3], working: working, stages: index)
+    }
+
+    public func saveConflict(_ directory: URL, snapshot: ConflictSnapshot, text: String?) throws {
+        if let text {
+            guard text.utf8.count <= filePreviewLimit, !text.contains("\0") else { throw unsupportedConflict }
+        }
+        try validateConflict(directory, snapshot: snapshot)
+        try withConflictParent(directory, path: snapshot.path) { parent, name in
+            let existing = try readConflictFile(parent, name: name)
+            guard existing.map({ Data($0.text.utf8) }) == snapshot.working.map({ Data($0.utf8) }) else {
+                throw GitFailure(message: "The working file changed. Reopen the resolver.")
+            }
+            if let text {
+                let temporary = ".gtree-resolve-" + UUID().uuidString
+                let mode = existing?.mode ?? conflictMode(snapshot.stages)
+                let fd = openat(parent, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode)
+                guard fd >= 0 else { throw conflictIOFailure }
+                defer { _ = unlinkat(parent, temporary, 0) }
+                let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                try handle.write(contentsOf: Data(text.utf8))
+                try handle.close()
+                guard renameat(parent, temporary, parent, name) == 0 else { throw conflictIOFailure }
+            } else if existing != nil {
+                guard unlinkat(parent, name, 0) == 0 else { throw conflictIOFailure }
+            }
+        }
+    }
+
+    public func stageConflict(_ directory: URL, snapshot: ConflictSnapshot) throws {
+        try validateConflict(directory, snapshot: snapshot)
+        let current = try withConflictParent(directory, path: snapshot.path) { parent, name in
+            try readConflictFile(parent, name: name)?.text
+        }
+        guard current.map({ Data($0.utf8) }) == snapshot.working.map({ Data($0.utf8) }) else {
+            throw GitFailure(message: "The working file changed. Reopen the resolver.")
+        }
+        _ = try git(directory, ["add", "--", snapshot.path], literalPaths: true)
+    }
+
+    private func validateConflict(_ directory: URL, snapshot: ConflictSnapshot) throws {
+        guard try operationState(directory) == snapshot.operation,
+              try conflictIndex(directory, path: snapshot.path) == snapshot.stages else {
+            throw GitFailure(message: "The conflict changed. Reopen the resolver.")
+        }
+    }
+
+    private func conflictIndex(_ directory: URL, path: String) throws -> Data {
+        try runner.runData(directory, ["ls-files", "--unmerged", "-z", "--", path], literalPaths: true, outputLimit: 32_000)
+    }
+
+    func gitStateText(_ directory: URL, name: String) throws -> String? {
+        let raw = try git(directory, ["rev-parse", "--path-format=absolute", "--git-path", name], outputLimit: 16_000)
+        guard raw.last == "\n" else { throw conflictIOFailure }
+        return try readGitStatePath(String(raw.dropLast()))
+    }
+
+    private func readGitStatePath(_ path: String) throws -> String? {
+        let file = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if file < 0 && errno == ENOENT { return nil }
+        guard file >= 0 else { throw conflictIOFailure }
+        return try readConflictDescriptor(file, limit: 8_000).text
+    }
+
+    private func conflictMode(_ stages: Data) -> mode_t {
+        stages.starts(with: "100755 ".utf8) ? 0o755 : 0o644
+    }
+
+    private func conflictText(_ data: Data) throws -> String {
+        guard !data.contains(0), let text = String(data: data, encoding: .utf8) else { throw unsupportedConflict }
+        return text
+    }
+
+    private func readConflictFile(_ parent: Int32, name: String) throws -> (text: String, mode: mode_t)? {
+        let file = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if file < 0 && errno == ENOENT { return nil }
+        guard file >= 0 else { throw unsupportedConflict }
+        return try readConflictDescriptor(file, limit: filePreviewLimit)
+    }
+
+    private func readConflictDescriptor(_ file: Int32, limit: Int) throws -> (text: String, mode: mode_t) {
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= limit else { throw unsupportedConflict }
+        var data = Data()
+        while data.count <= limit, let chunk = try handle.read(upToCount: min(64_000, limit + 1 - data.count)), !chunk.isEmpty {
+            data.append(chunk)
+        }
+        guard data.count <= limit else { throw unsupportedConflict }
+        return (try conflictText(data), info.st_mode & 0o777)
+    }
+
+    private var unsupportedConflict: GitFailure {
+        GitFailure(message: "This conflict cannot be resolved as a text file in Gtree. Resolve it with Git, then refresh.")
+    }
+
+    private var conflictIOFailure: GitFailure {
+        GitFailure(message: "The conflict or its Git state could not be accessed safely.")
+    }
+
+    private func withConflictParent<T>(_ directory: URL, path: String, use: (Int32, String) throws -> T) throws -> T {
+        let components = path.components(separatedBy: "/")
+        guard let name = components.last, components.allSatisfy({
+            !$0.isEmpty && $0 != "." && $0 != ".." && $0.lowercased() != ".git" && !$0.contains("\0")
+        }) else { throw unsupportedConflict }
+        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+        let root = directory.resolvingSymlinksInPath()
+        var parent = open(root.path, flags)
+        guard parent >= 0 else { throw conflictIOFailure }
+        defer { _ = close(parent) }
+        for component in components.dropLast() {
+            let child = openat(parent, component, flags)
+            guard child >= 0 else { throw unsupportedConflict }
+            _ = close(parent)
+            parent = child
+        }
+        return try use(parent, name)
+    }
+}
