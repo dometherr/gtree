@@ -21,6 +21,15 @@ public actor GitService {
         return URL(fileURLWithPath: root, isDirectory: true).standardizedFileURL
     }
 
+    func worktreeGitDirectory(_ directory: URL) throws -> URL {
+        let output = try runner.runData(directory, ["rev-parse", "--absolute-git-dir"], outputLimit: 16_000)
+        guard output.last == 10, let path = String(data: output.dropLast(), encoding: .utf8),
+              path.hasPrefix("/") else {
+            throw GitFailure(message: "Could not determine the worktree’s Git directory.")
+        }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
     static func parseStatus(_ output: String) -> [Change] {
         let fields = output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
         var changes: [Change] = [], position = 0
