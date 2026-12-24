@@ -207,13 +207,38 @@ struct AgentReviewTests {
                 assert params['model']=='fixture-deep' and params['effort']=='high'
                 context=json.loads(params['input'][0]['text']); assert context['context']['files'][0]['path']=='README.md'
                 assert context['context']['files'][0]['headSource']=='new\ncontext'
-                emit({'id':ident,'result':{'turn':{'id':'fixture-turn'}}})
+                mode=os.path.basename(sys.argv[0])
                 findings=[{'path':'README.md','side':'new','line':1,'severity':'low','message':'Admitted'},
                           {'path':'elsewhere.txt','side':'new','line':1,'severity':'low','message':'Unadmitted'},
                           {'path':'README.md','side':'new','line':99,'severity':'low','message':'Unadmitted'}]
                 answer={'summary':'Review complete','findings':findings,'title':None,'description':None}
-                emit({'method':'item/completed','params':{'turnId':'fixture-turn','item':{'type':'agentMessage','text':json.dumps(answer)}}})
-                emit({'method':'turn/completed','params':{'turn':{'id':'fixture-turn','status':'completed'}}})
+                item={'type':'agentMessage','text':json.dumps(answer),'phase':'final_answer'}
+                def completed_item(item, thread='fixture-thread'):
+                    emit({'method':'item/completed','params':{'threadId':thread,'turnId':'fixture-turn','item':item}})
+                def completed_turn(status='completed',items=None,error=None):
+                    emit({'method':'turn/completed','params':{'threadId':'fixture-thread','turn':{'id':'fixture-turn','status':status,'items':items or [],'error':error}}})
+                if mode == 'early-result':
+                    completed_item(item)
+                    completed_turn()
+                reply={'id':'fixture-turn','status':'inProgress','items':[]}
+                if mode == 'terminal-reply': reply={'id':'fixture-turn','status':'completed','items':[item]}
+                emit({'id':ident,'result':{'turn':reply}})
+                if mode in ('early-result','terminal-reply'): continue
+                if mode == 'terminal-items': completed_turn(items=[item]); continue
+                if mode == 'stable-answer': completed_turn(items=[dict(item,phase='partial_answer')]); continue
+                if mode == 'legacy-answer': completed_turn(items=[{'type':'agentMessage','text':json.dumps(answer)}]); continue
+                if mode == 'unexpected-terminal-tool': completed_turn(items=[item,{'type':'commandExecution'}]); continue
+                if mode == 'failed-usage': completed_turn('failed',error={'codexErrorInfo':'usageLimitExceeded','message':'untrusted test details'}); continue
+                if mode == 'failed-rate':
+                    emit({'method':'error','params':{'threadId':'fixture-thread','turnId':'fixture-turn','willRetry':False,'error':{'codexErrorInfo':{'responseStreamConnectionFailed':{'httpStatusCode':429}},'message':'private fixture details'}}})
+                    completed_turn('failed'); continue
+                if mode == 'interrupted': completed_turn('interrupted'); continue
+                if mode == 'unrelated-thread': completed_item(item,thread='other-thread'); completed_turn(); continue
+                if mode == 'commentary-only': completed_item({'type':'agentMessage','phase':'commentary','text':json.dumps(answer)}); completed_turn(); continue
+                if mode == 'invalid-json': completed_item({'type':'agentMessage','phase':'final_answer','text':'not JSON'}); completed_turn(); continue
+                completed_item(item)
+                completed_item({'type':'agentMessage','phase':'commentary','text':'still working'})
+                completed_turn()
         """#
         try script.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
@@ -227,6 +252,26 @@ struct AgentReviewTests {
         let selected = try #require(models.last)
         let answer = try await agent.respond(to: AgentReviewInput(purpose: .review, context: context), model: selected)
         #expect(answer.summary == "Review complete" && answer.findings.map(\.message) == ["Admitted"])
+        for name in ["early-result", "terminal-items", "terminal-reply", "stable-answer", "legacy-answer"] {
+            let alternate = directory.appendingPathComponent(name)
+            try script.write(to: alternate, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: alternate.path)
+            let result = try await CodexReviewAgent(executable: alternate).respond(to: AgentReviewInput(purpose: .review, context: context), model: selected)
+            #expect(result == answer)
+        }
+        let rejectedResults: [(String, AgentReviewFailure)] = [
+            ("unexpected-terminal-tool", .isolatedModeUnavailable), ("failed-usage", .usageLimit),
+            ("failed-rate", .rateLimited), ("interrupted", .interrupted), ("unrelated-thread", .malformedResponse),
+            ("commentary-only", .malformedResponse), ("invalid-json", .malformedResponse)
+        ]
+        for (name, failure) in rejectedResults {
+            let rejected = directory.appendingPathComponent(name)
+            try script.write(to: rejected, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rejected.path)
+            await #expect(throws: failure) {
+                try await CodexReviewAgent(executable: rejected).respond(to: AgentReviewInput(purpose: .review, context: context), model: selected)
+            }
+        }
         for name in ["missing-isolation", "false-isolation", "unsafe-roots", "unsafe-config"] {
             let rejected = directory.appendingPathComponent(name)
             try script.write(to: rejected, atomically: true, encoding: .utf8)
