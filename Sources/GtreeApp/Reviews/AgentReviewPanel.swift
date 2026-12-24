@@ -364,7 +364,7 @@ struct AgentTransferConsent: View {
         .frame(minWidth: 660, idealWidth: 900, maxWidth: .infinity,
                minHeight: 500, idealHeight: 660, maxHeight: .infinity)
         .background(Theme.panel)
-        .background(ResizableConsentSheet())
+        .background(ResizableSheet(minimum: NSSize(width: 660, height: 500)))
         .preferredColorScheme(.dark)
     }
 
@@ -383,25 +383,5 @@ struct AgentTransferConsent: View {
                 .contentShape(Rectangle())
         }.buttonStyle(InteractiveStyle()).help(title)
             .accessibilityAddTraits(selection == value ? .isSelected : [])
-    }
-}
-
-
-/// SwiftUI's default macOS sheet may use a fixed presentation size. Make only
-/// this consent sheet resizable, leaving the workspace and other sheets alone.
-private struct ResizableConsentSheet: NSViewRepresentable {
-    func makeNSView(context: Context) -> SheetAnchor { SheetAnchor() }
-    func updateNSView(_ view: SheetAnchor, context: Context) {}
-
-    final class SheetAnchor: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            DispatchQueue.main.async { [weak self] in
-                guard let window = self?.window, window.isSheet else { return }
-                window.styleMask.insert(.resizable)
-                window.contentMinSize = NSSize(width: 660, height: 500)
-                window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-            }
-        }
     }
 }
