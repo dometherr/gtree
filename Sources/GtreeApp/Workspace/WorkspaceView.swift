@@ -167,16 +167,15 @@ struct WorkspaceView: View {
             DockIconButton(symbol: "sidebar.left", label: model.sidebarVisible ? "Collapse sidebar" : "Expand sidebar",
                            active: model.sidebarVisible) { model.sidebarVisible.toggle() }
                 .keyboardShortcut("1", modifiers: [.command, .option])
-                .help(model.sidebarVisible ? "Collapse sidebar · ⌘⌥1" : "Expand sidebar · ⌘⌥1")
             DockIconButton(symbol: "magnifyingglass", label: "Quick actions", active: model.palette) { model.palette.toggle() }
                 .popover(isPresented: $model.palette, arrowEdge: .top) { PaletteView(model: model) }
-                .keyboardShortcut("k", modifiers: .command).help("Quick actions · ⌘ K")
-            DockIconButton(symbol: "rectangle.topthird.inset.filled", label: "Toggle overview",
+                .keyboardShortcut("k", modifiers: .command)
+            DockIconButton(symbol: "rectangle.topthird.inset.filled", label: model.overviewVisible ? "Hide overview" : "Show overview",
                            active: model.overviewVisible) { model.overviewVisible.toggle() }
-            DockIconButton(symbol: "sidebar.right", label: "Toggle inspector", active: model.inspectorVisible && model.tab != .files) {
+            DockIconButton(symbol: "sidebar.right", label: model.inspectorVisible ? "Hide inspector" : "Show inspector", active: model.inspectorVisible && model.tab != .files) {
                 model.inspectorVisible.toggle()
             }.disabled(model.tab == .files)
-            DockIconButton(symbol: "terminal", label: "Toggle terminal", active: terminals.visible) {
+            DockIconButton(symbol: "terminal", label: terminals.visible ? "Hide terminal" : "Show terminal", active: terminals.visible) {
                 if let repo = model.repo { terminals.toggle(repository: repo, reference: model.ref, git: model.git) }
             }.disabled(model.repo == nil).keyboardShortcut("j", modifiers: .command)
         }
@@ -225,7 +224,7 @@ struct WorkspaceView: View {
                         Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
                             .foregroundStyle(Theme.muted).frame(width: 24, height: 30)
                             .contentShape(Rectangle())
-                    }.buttonStyle(InteractiveStyle()).help("Close \(entry.name)").accessibilityLabel("Close \(entry.name)")
+                    }.buttonStyle(InteractiveStyle()).iconAction("Close \(entry.name)")
                 }
                 .frame(maxWidth: 148)
                 .background(active ? Theme.panelRaised.opacity(translucent ? 0.72 : 1) : .clear,
@@ -269,8 +268,7 @@ struct WorkspaceView: View {
                     .foregroundStyle(Theme.secondary).frame(width: 32, height: 32)
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .frame(width: 32, height: 32).pointerTarget()
-            .accessibilityLabel("More actions").help("More actions")
+            .frame(width: 32, height: 32).iconAction("More actions")
         }.disabled(model.repo == nil || model.busy)
     }
 

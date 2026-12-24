@@ -323,7 +323,7 @@ struct HostingAccountsView: View {
                                 Label(count > 0 ? "Manage repositories" : "Choose repositories", systemImage: "arrow.up.right")
                             }.buttonStyle(SoftButton(compact: true))
                             Button { Task { await model.refreshGitHubAccess() } } label: { Image(systemName: "arrow.clockwise").font(.system(size: 12)) }
-                                .buttonStyle(SoftButton(compact: true)).help("Refresh repository access").disabled(model.checkingAccess || model.busy)
+                                .buttonStyle(SoftButton(compact: true)).iconAction("Refresh repository access").disabled(model.checkingAccess || model.busy)
                         }
                     }
                     Spacer(minLength: 0)

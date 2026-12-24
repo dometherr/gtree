@@ -142,7 +142,7 @@ struct DiffWorkspace: View {
                 Text("+\(presentation.additions)").foregroundStyle(Theme.accent)
                 Text("−\(presentation.deletions)").foregroundStyle(Theme.red)
                 if mode != .file || !isMarkdown || !renderedMarkdown {
-                    GlyphButton(symbol: wrap ? "text.alignleft" : "arrow.left.and.right", label: "Toggle line wrapping") { wrap.toggle() }
+                    GlyphButton(symbol: wrap ? "text.alignleft" : "arrow.left.and.right", label: wrap ? "Turn off line wrapping" : "Turn on line wrapping") { wrap.toggle() }
                 }
                 GlyphButton(symbol: "doc.on.doc", label: "Copy entire preview") { copy(mode == .file ? (model.fileContents ?? "") : model.diff, message: "Preview copied") }
             }.font(.system(size: 11, weight: .medium, design: .monospaced))

@@ -354,7 +354,7 @@ struct BranchFilesView: View {
             HStack(spacing: 5) {
                 if isMarkdown { MarkdownModePicker(rendered: $renderedMarkdown) }
                 if !isMarkdown || !renderedMarkdown {
-                    GlyphButton(symbol: wrap ? "text.alignleft" : "arrow.left.and.right", label: "Toggle line wrapping") { wrap.toggle() }
+                    GlyphButton(symbol: wrap ? "text.alignleft" : "arrow.left.and.right", label: wrap ? "Turn off line wrapping" : "Turn on line wrapping") { wrap.toggle() }
                 }
                 GlyphButton(symbol: "doc.on.doc", label: "Copy file contents") { copy(text) }
             }.fixedSize(horizontal: true, vertical: false)

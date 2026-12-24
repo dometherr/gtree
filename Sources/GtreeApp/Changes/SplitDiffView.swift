@@ -320,7 +320,7 @@ struct SplitDiffView: View {
                         .frame(width: 28, height: 17)
                         .background(marker.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
                     }.buttonStyle(InteractiveStyle(radius: 5)).padding(.top, 4).padding(.leading, 2)
-                        .help("Expand or collapse line discussions").accessibilityLabel(marker.label)
+                        .iconAction("Expand or collapse line discussions", accessibilityLabel: marker.label)
                 }
             }
             .contextMenu {
