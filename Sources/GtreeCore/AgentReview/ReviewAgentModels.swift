@@ -254,10 +254,12 @@ public struct AgentReviewOutput: Codable, Equatable, Sendable {
 }
 
 public enum AgentReviewFailure: LocalizedError, Equatable, Sendable {
+    case staleLocalSnapshot
     case runtimeMissing, untrustedRuntime, unsafeConfiguration, signInRequired, isolatedModeUnavailable, unavailable, timedOut, malformedResponse, noReviewableContent, sensitiveInput
     case usageLimit, rateLimited, serverBusy, modelUnavailable, contextTooLarge, reviewRestricted, interrupted, providerFailure, providerUnauthorized
     public var errorDescription: String? {
         switch self {
+        case .staleLocalSnapshot: "The local changes or active workspace changed. Open a fresh review to approve the current text."
         case .runtimeMissing: "Install the supported Codex runtime to connect ChatGPT."
         case .untrustedRuntime: "Gtree could not verify the Codex publisher signature. Install an official signed Codex runtime."
         case .unsafeConfiguration: "Codex did not confirm the supported OpenAI connection settings. Review your local Codex configuration."

@@ -37,6 +37,11 @@ public struct CodexReviewAgent: ReviewAgent {
     }
 
     public func respond(to input: AgentReviewInput, model: AgentReviewModel?) async throws -> AgentReviewOutput {
+        try await respond(to: input, model: model, revalidate: {})
+    }
+
+    public func respond(to input: AgentReviewInput, model: AgentReviewModel?,
+                        revalidate: @escaping @Sendable () async throws -> Void) async throws -> AgentReviewOutput {
         try await run(timeout: 180) { connection in
             try input.validateForTransfer()
             Self.logger.info("Review input admitted; files: \(input.context.files.count, privacy: .public)")
@@ -44,6 +49,8 @@ public struct CodexReviewAgent: ReviewAgent {
             let thread = try connection.startIsolatedThread(model: model)
             let encoded = try JSONEncoder().encode(input)
             guard encoded.count <= 400_000, let prompt = String(data: encoded, encoding: .utf8) else { throw AgentReviewFailure.sensitiveInput }
+            try await revalidate()
+            try Task.checkCancellation()
             let result = try connection.turn(thread: thread, prompt: prompt, model: model)
             guard let data = result.data(using: .utf8), data.count <= 240_000,
                   let output = try? JSONDecoder().decode(AgentReviewOutput.self, from: data),
@@ -58,7 +65,7 @@ public struct CodexReviewAgent: ReviewAgent {
         }
     }
 
-    private func run<T: Sendable>(timeout: TimeInterval, operation: @escaping @Sendable (CodexConnection) throws -> T) async throws -> T {
+    private func run<T: Sendable>(timeout: TimeInterval, operation: @escaping @Sendable (CodexConnection) async throws -> T) async throws -> T {
         guard let executable else { throw AgentReviewFailure.runtimeMissing }
         let control = CodexProcessControl()
         let task = Task.detached(priority: .userInitiated) {
@@ -72,7 +79,7 @@ public struct CodexReviewAgent: ReviewAgent {
             do {
                 let connection = try CodexConnection(executable: executable, directory: directory, control: control)
                 defer { connection.close() }
-                let output = try operation(connection)
+                let output = try await operation(connection)
                 try control.check()
                 return output
             } catch {

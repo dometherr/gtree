@@ -24,6 +24,9 @@ struct SidebarRail: View {
                         }
                     }
                 }
+                if model.tab == .changes && !repo.changes.isEmpty {
+                    LocalReviewButton(model: model, repository: repo.path, compact: true, connection: model.agentConnection)
+                }
                 separator
                 referencesMenu("Branches", symbol: "point.topleft.down.curvedto.point.bottomright.up", kind: "local")
                 referencesMenu("Remotes", symbol: "network", kind: "remote")

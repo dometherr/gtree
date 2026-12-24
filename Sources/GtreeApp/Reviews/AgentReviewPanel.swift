@@ -267,6 +267,7 @@ struct AgentTransferConsent: View {
     let input: AgentReviewInput
     let modelName: String
     var reasoning: String? = nil
+    var isLocal = false
     let confirmTitle: String
     let confirm: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -316,7 +317,7 @@ struct AgentTransferConsent: View {
                         ForEach(input.context.files.indices, id: \.self) { index in
                             let file = input.context.files[index]
                             entry(file.path, symbol: file.format == .unifiedDiff ? "arrow.left.arrow.right" : "doc.text", value: .file(index),
-                                  detail: file.format == .unifiedDiff ? "Diff" : file.format == .selectedLines ? "Selected lines" : "Committed source")
+                                  detail: file.format == .unifiedDiff ? "Diff" : file.format == .selectedLines ? "Selected lines" : isLocal ? "Local text" : "Committed source")
                             if file.headSource != nil {
                                 entry("Full committed file", symbol: "doc.text", value: .source(index))
                                     .padding(.leading, 12)
@@ -337,7 +338,10 @@ struct AgentTransferConsent: View {
                     .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 10))
             }.frame(minHeight: 220, idealHeight: 370, maxHeight: .infinity)
             VStack(alignment: .leading, spacing: 4) {
-                if diffCount > 0 {
+                if isLocal {
+                    Text("Staged compares HEAD to the index. Unstaged compares the index to the working file. Untracked shows new text.")
+                        .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                } else if diffCount > 0 {
                     Text("\(contextualCount) of \(diffCount) patches include the full committed after-file. Other patches have diff context only.")
                         .font(.system(size: 11)).foregroundStyle(Theme.secondary)
                     if contextualCount < diffCount {
@@ -345,7 +349,7 @@ struct AgentTransferConsent: View {
                             .font(.system(size: 10)).foregroundStyle(Theme.muted)
                     }
                 }
-                Text("\(input.context.omittedFileCount) files omitted because their content was unavailable, incomplete, filtered, or over budget. Check the listed text before sending.")
+                Text("\(input.context.omittedFileCount) \(isLocal ? "entries" : "files") omitted because their content was unavailable, incomplete, filtered, or over budget. Check the listed text before sending.")
                     .font(.system(size: 11)).foregroundStyle(Theme.secondary)
             }
             HStack {

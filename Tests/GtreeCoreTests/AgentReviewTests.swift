@@ -260,6 +260,11 @@ struct AgentReviewTests {
         let models = try await agent.listModels()
         #expect(models.map(\.model) == ["fixture-review", "fixture-deep"])
         let selected = try #require(models.last)
+        await #expect(throws: AgentReviewFailure.staleLocalSnapshot) {
+            try await agent.respond(to: AgentReviewInput(purpose: .review, context: context), model: selected) {
+                throw AgentReviewFailure.staleLocalSnapshot
+            }
+        }
         let answer = try await agent.respond(to: AgentReviewInput(purpose: .review, context: context), model: selected)
         #expect(answer.summary == "Review complete" && answer.findings.map(\.message) == ["Admitted"])
         for name in ["early-result", "terminal-items", "terminal-reply", "early-terminal-ack-answer", "stable-answer", "legacy-answer"] {

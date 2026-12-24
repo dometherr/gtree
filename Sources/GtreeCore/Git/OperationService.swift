@@ -211,11 +211,17 @@ extension GitService {
         return text
     }
 
-    private func readConflictFile(_ parent: Int32, name: String) throws -> (text: String, mode: mode_t)? {
+    func boundedWorkingText(_ directory: URL, path: String, limit: Int) throws -> String? {
+        try withConflictParent(directory, path: path) { parent, name in
+            try readConflictFile(parent, name: name, limit: limit)?.text
+        }
+    }
+
+    private func readConflictFile(_ parent: Int32, name: String, limit: Int? = nil) throws -> (text: String, mode: mode_t)? {
         let file = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         if file < 0 && errno == ENOENT { return nil }
         guard file >= 0 else { throw unsupportedConflict }
-        return try readConflictDescriptor(file, limit: filePreviewLimit)
+        return try readConflictDescriptor(file, limit: limit ?? filePreviewLimit)
     }
 
     private func readConflictDescriptor(_ file: Int32, limit: Int) throws -> (text: String, mode: mode_t) {
