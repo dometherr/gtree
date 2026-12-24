@@ -223,19 +223,25 @@ struct AgentReviewTests {
                 if mode == 'early-result':
                     completed_item(item)
                     completed_turn()
+                if mode == 'early-terminal-ack-answer': completed_turn()
                 reply={'id':'fixture-turn','status':'inProgress','items':[]}
-                if mode == 'terminal-reply': reply={'id':'fixture-turn','status':'completed','items':[item]}
+                if mode in ('terminal-reply','early-terminal-ack-answer'): reply={'id':'fixture-turn','status':'completed','items':[item]}
                 emit({'id':ident,'result':{'turn':reply}})
-                if mode in ('early-result','terminal-reply'): continue
+                if mode in ('early-result','terminal-reply','early-terminal-ack-answer'): continue
                 if mode == 'terminal-items': completed_turn(items=[item]); continue
                 if mode == 'stable-answer': completed_turn(items=[dict(item,phase='partial_answer')]); continue
                 if mode == 'legacy-answer': completed_turn(items=[{'type':'agentMessage','text':json.dumps(answer)}]); continue
                 if mode == 'unexpected-terminal-tool': completed_turn(items=[item,{'type':'commandExecution'}]); continue
                 if mode == 'failed-usage': completed_turn('failed',error={'codexErrorInfo':'usageLimitExceeded','message':'untrusted test details'}); continue
                 if mode == 'failed-authorization': completed_turn('failed',error={'codexErrorInfo':'unauthorized','message':'untrusted test details'}); continue
-                if mode == 'failed-rate':
+                if mode in ('failed-rate','failed-rate-generic','failed-terminal-specific'):
                     emit({'method':'error','params':{'threadId':'fixture-thread','turnId':'fixture-turn','willRetry':False,'error':{'codexErrorInfo':{'responseStreamConnectionFailed':{'httpStatusCode':429}},'message':'private fixture details'}}})
-                    completed_turn('failed'); continue
+                    error={'codexErrorInfo':'other'} if mode=='failed-rate-generic' else {'codexErrorInfo':'usageLimitExceeded'} if mode=='failed-terminal-specific' else None
+                    completed_turn('failed',error=error); continue
+                if mode == 'failed-usage-generic-notification':
+                    for code in ('usageLimitExceeded','other'):
+                        emit({'method':'error','params':{'threadId':'fixture-thread','turnId':'fixture-turn','willRetry':False,'error':{'codexErrorInfo':code,'message':'private fixture details'}}})
+                    completed_turn('failed',error={'codexErrorInfo':'other'}); continue
                 if mode == 'interrupted': completed_turn('interrupted'); continue
                 if mode == 'unrelated-thread': completed_item(item,thread='other-thread'); completed_turn(); continue
                 if mode == 'commentary-only': completed_item({'type':'agentMessage','phase':'commentary','text':json.dumps(answer)}); completed_turn(); continue
@@ -256,7 +262,7 @@ struct AgentReviewTests {
         let selected = try #require(models.last)
         let answer = try await agent.respond(to: AgentReviewInput(purpose: .review, context: context), model: selected)
         #expect(answer.summary == "Review complete" && answer.findings.map(\.message) == ["Admitted"])
-        for name in ["early-result", "terminal-items", "terminal-reply", "stable-answer", "legacy-answer"] {
+        for name in ["early-result", "terminal-items", "terminal-reply", "early-terminal-ack-answer", "stable-answer", "legacy-answer"] {
             let alternate = directory.appendingPathComponent(name)
             try script.write(to: alternate, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: alternate.path)
@@ -265,7 +271,8 @@ struct AgentReviewTests {
         }
         let rejectedResults: [(String, AgentReviewFailure)] = [
             ("unexpected-terminal-tool", .isolatedModeUnavailable), ("failed-usage", .usageLimit),
-            ("failed-rate", .rateLimited), ("failed-authorization", .providerUnauthorized), ("interrupted", .interrupted), ("unrelated-thread", .malformedResponse),
+            ("failed-rate", .rateLimited), ("failed-rate-generic", .rateLimited),
+            ("failed-usage-generic-notification", .usageLimit), ("failed-terminal-specific", .usageLimit), ("failed-authorization", .providerUnauthorized), ("interrupted", .interrupted), ("unrelated-thread", .malformedResponse),
             ("commentary-only", .malformedResponse), ("invalid-json", .malformedResponse)
         ]
         for (name, failure) in rejectedResults {
