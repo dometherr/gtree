@@ -9,6 +9,8 @@ extension Notification.Name {
 
 @MainActor
 private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthenticationPresentationContextProviding {
+    static let allowsGitLabConnection = false
+
     @Published var accounts: [HostingAccount] = []
     @Published private(set) var checkingAccounts = false
     @Published var busy = false
@@ -67,6 +69,7 @@ private final class HostingAccountsModel: NSObject, ObservableObject, ASWebAuthe
     }
 
     func connect(provider: HostingProvider, clientID: String) {
+        guard provider != .gitlab || Self.allowsGitLabConnection else { return }
         guard !busy, !checkingAccounts, !checkingAccess, storageAvailable else { return }
         status = nil
         busy = true
@@ -217,7 +220,7 @@ struct HostingAccountsView: View {
                         .onChange(of: provider) { _, _ in clientID = "" }
                     if provider == .github {
                         githubSetup
-                    } else {
+                    } else if HostingAccountsModel.allowsGitLabConnection {
                         TextField("Registered application client ID", text: $clientID).textFieldStyle(.plain).padding(10)
                             .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8))
                             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border)).disabled(model.busy)
@@ -229,6 +232,11 @@ struct HostingAccountsView: View {
                             Spacer()
                             connectionButton(title: "Connect GitLab", available: !clientID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.storageAvailable)
                         }
+                    } else {
+                        Text("New GitLab connections are unavailable until account setup has been verified in Gtree.")
+                            .font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        connectionButton(title: "Connect GitLab", available: false)
                     }
                     if let device = model.device {
                         VStack(alignment: .leading, spacing: 8) {

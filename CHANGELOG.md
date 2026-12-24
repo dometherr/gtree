@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pause new GitLab connections while account setup is being verified.
+
 ## 0.7.1
 
 - Preserve structured review answers split between the turn acknowledgement and completion, and retain specific provider errors when a later error is generic.
