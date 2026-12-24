@@ -149,7 +149,16 @@ struct Sidebar: View {
                         }.buttonStyle(InteractiveStyle())
                             .help(model.tab == .files ? "Browse files on \(ref.name)" : "Filter history by \(ref.name)")
                             .accessibilityLabel(model.tab == .files ? "Browse files on \(ref.name)" : "Filter history by \(ref.name)")
-                            .contextMenu { Button("Browse files") { model.browseFiles(at: ref) } }
+                            .contextMenu {
+                                Button("Browse files") { model.browseFiles(at: ref) }
+                                if ref.kind == "local" || ref.kind == "remote" {
+                                    Button("Compare branch…") { model.compareBranch(ref) }
+                                    Divider()
+                                    Button(ref.kind == "local" ? "Delete local branch…" : "Delete remote branch…", role: .destructive) {
+                                        model.prepareBranchDeletion(ref)
+                                    }.disabled(current || model.busy)
+                                }
+                            }
                         if ref.kind == "local" && !current {
                             Button { model.confirm("Switch branch", "Switch your working tree to \(ref.name).", action: .switchBranch(ref.name)) } label: {
                                 Text("Switch").font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.muted)

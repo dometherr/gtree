@@ -5,6 +5,7 @@ Gtree uses [Semantic Versioning](https://semver.org/) and annotated `vMAJOR.MINO
 ## Prepare a release
 
 - Assign the next version. Use a patch increment for compatible fixes, a minor increment for compatible features, and a major increment for breaking changes. During zero-major development, document any breaking changes explicitly.
+- Prepare and review the versioned [release brief](RELEASE_BRIEF_TEMPLATE.md) in `docs/releases/` before implementing the release. Track user outcomes, design and architecture, acceptance tests, security requirements, work branches, and review decisions in the brief.
 - Create `release/<version>` from the latest release on `main`. Update `CFBundleShortVersionString` and increment `CFBundleVersion` in `Packaging/Info.plist`.
 - Start each independent feature, fix or documentation branch from the release branch. For parallel work, use its common release preparation commit as the base. Validate each branch and merge it into the release branch with `git merge --no-ff` after review. Preserve feature commits and their branch topology, and delete the merged feature reference once it is safe. Resolve any integration conflicts on the release branch and repeat the affected checks.
 - Record user-facing changes in the changelog. Once the release is complete, move those entries under its version and run the full native tests and build, signature verification and UI smoke checks.
@@ -43,7 +44,7 @@ git push origin v0.6.0
 
 Run the tag commands only after the tree comparison succeeds and the maintainer authorizes publication. Verify that the tag matches the bundle version and changelog and points to the merged release commit. If the merged tree differs from the tested candidate, repeat validation and security review before tagging. Publish a GitHub Release manually if desired, using its changelog section and tagged source archives. GitHub Actions are disabled for Gtree and the project contains no hosted automation workflows. Use a new patch release to correct a published release.
 
-The local build script produces an ad-hoc signed macOS app for development and testing. A production downloadable app requires Developer ID signing and notarization. Source releases do not include the development app bundle.
+The local build script defaults to an ad-hoc signed macOS app for development and testing. If a trusted code-signing identity is installed, set `GTREE_SIGNING_IDENTITY` to its name or fingerprint when running the build script. Keep the same bundle identifier and signing identity across updates so macOS can associate the app with the Keychain access it previously granted. A production downloadable app requires Developer ID signing, hardened runtime, and notarization. Source releases do not include the development app bundle.
 
 ## After publication
 

@@ -45,14 +45,7 @@ struct Inspector: View {
                 Spacer()
                 GlyphButton(symbol: "arrow.clockwise", label: "Refresh changes", action: model.refresh)
             }.padding(16)
-            HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Theme.muted)
-                TextField("Filter changed files", text: $fileQuery).textFieldStyle(.plain).font(.system(size: 12))
-                if !fileQuery.isEmpty { GlyphButton(symbol: "xmark", label: "Clear file filter") { fileQuery = "" }.frame(width: 22, height: 22) }
-                GlyphButton(symbol: groupByFolder ? "folder.fill" : "list.bullet", label: groupByFolder ? "Show flat file list" : "Group files by folder") { groupByFolder.toggle() }
-            }.padding(.horizontal, 9).frame(height: 34)
-                .background(Theme.canvas.opacity(0.68), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border).allowsHitTesting(false))
+            ChangedFileFilter(query: $fileQuery, groupByFolder: $groupByFolder)
                 .padding(.horizontal, 13).padding(.bottom, 12)
 
             VStack(spacing: 0) {
@@ -260,42 +253,24 @@ struct Inspector: View {
                     }
                     Rectangle().fill(Theme.border).frame(height: 1)
                     if let detail = model.commitDetail {
-                        let visibleFiles = detail.files.filter { commitFileQuery.isEmpty || $0.path.localizedCaseInsensitiveContains(commitFileQuery) }
+                        let visibleFiles = ChangedFileNavigation.filtered(detail.files, path: \.path, query: commitFileQuery)
                         HStack {
                             Text("Changed files").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
                             CountBadge(value: visibleFiles.count)
                             Spacer()
                         }
-                        HStack(spacing: 7) { Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(Theme.muted); TextField("Filter changed files", text: $commitFileQuery).textFieldStyle(.plain).font(.system(size: 12)); if !commitFileQuery.isEmpty { GlyphButton(symbol: "xmark", label: "Clear file filter") { commitFileQuery = "" }.frame(width: 22, height: 22) }; GlyphButton(symbol: commitGroupByFolder ? "folder.fill" : "list.bullet", label: commitGroupByFolder ? "Show flat file list" : "Group files by folder") { commitGroupByFolder.toggle() } }.padding(.horizontal, 9).frame(height: 34).background(Theme.canvas.opacity(0.68), in: RoundedRectangle(cornerRadius: 8)).overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border).allowsHitTesting(false))
-                        if !commitFileQuery.isEmpty && visibleFiles.isEmpty { Text("No matching files").font(.system(size: 11)).foregroundStyle(Theme.muted) }
-                        if commitGroupByFolder { commitFolderList(visibleFiles) } else { ForEach(visibleFiles) { file in commitFileRow(file, grouped: false) } }
+                        ChangedFileFilter(query: $commitFileQuery, groupByFolder: $commitGroupByFolder)
+                        ChangedFileRows(files: visibleFiles, path: \.path, status: { $0.status },
+                                        selectedID: model.commitFile?.id, groupByFolder: commitGroupByFolder,
+                                        query: commitFileQuery, collapsedFolders: $commitCollapsedFolders,
+                                        select: model.selectCommitFile)
                         if !detail.stats.isEmpty { Text(detail.stats).font(.system(size: 10)).foregroundStyle(Theme.muted) }
                     } else { ProgressView().controlSize(.small).frame(maxWidth: .infinity) }
                 }.padding(15).compactScrollbars()
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    private func commitFolderList(_ files: [CommitFile]) -> some View {
-        let folders = Dictionary(grouping: files) { file in let directory = (file.path as NSString).deletingLastPathComponent; return directory == "." || directory.isEmpty ? "/" : directory }
-        return VStack(alignment: .leading, spacing: 3) { ForEach(folders.keys.sorted(), id: \.self) { folder in commitFolder(folder, files: folders[folder] ?? []) } }
-    }
-    private func commitFolder(_ folder: String, files: [CommitFile]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { if commitCollapsedFolders.contains(folder) { commitCollapsedFolders.remove(folder) } else { commitCollapsedFolders.insert(folder) } } label: { HStack(spacing: 7) { Image(systemName: commitCollapsedFolders.contains(folder) && commitFileQuery.isEmpty ? "chevron.right" : "chevron.down"); Image(systemName: "folder"); Text(folder == "/" ? "Repository root" : folder).lineLimit(1).truncationMode(.middle); Spacer(); Text("\(files.count)").monospacedDigit() }.font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.muted).padding(.horizontal, 10).padding(.vertical, 7).contentShape(Rectangle()) }.buttonStyle(InteractiveStyle()).help(folder)
-            if !commitCollapsedFolders.contains(folder) || !commitFileQuery.isEmpty { ForEach(files) { file in commitFileRow(file, grouped: true) } }
-        }
-    }
-    private func commitFileRow(_ file: CommitFile, grouped: Bool) -> some View {
-        Button { model.selectCommitFile(file) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "doc.text").foregroundStyle(Theme.muted)
-                Text(grouped ? (file.path as NSString).lastPathComponent : file.path).font(.system(size: 11)).lineLimit(2).truncationMode(.middle).foregroundStyle(Theme.text)
-                Spacer()
-                FileStatus(status: file.status)
-                Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(Theme.muted)
-            }.padding(8).padding(.leading, grouped ? 18 : 0).frame(maxWidth: .infinity).contentShape(Rectangle()).background(model.commitFile == file ? Theme.soft : Theme.canvas, in: RoundedRectangle(cornerRadius: 6))
-        }.buttonStyle(InteractiveStyle()).help(file.path)
-    }
+
 }
 
 struct FileStatus: View {

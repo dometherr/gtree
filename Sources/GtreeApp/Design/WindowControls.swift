@@ -43,18 +43,25 @@ struct PaneDivider: View {
     let minimum: CGFloat
     let maximum: CGFloat
     let defaultWidth: Double
+    var onCommit: (Double) -> Void = { _ in }
+
+    private func change(_ requested: CGFloat, persist: Bool = false) {
+        let next = Double(max(minimum, min(maximum, requested)))
+        width = next
+        if persist { onCommit(next) }
+    }
 
     var body: some View {
-        NativePaneHandle(renderedSize: renderedWidth, resize: { requested in
-            width = Double(max(minimum, min(maximum, requested)))
-        }, direction: direction, reset: { width = defaultWidth })
+        NativePaneHandle(renderedSize: renderedWidth, resize: { change($0) },
+            finishResize: { change($0, persist: true) }, direction: direction,
+            reset: { width = defaultWidth; onCommit(defaultWidth) })
             .frame(width: 10)
             .help("Drag to resize · double-click to reset")
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Resize panel")
             .accessibilityValue("\(Int(renderedWidth)) points")
             .accessibilityAdjustableAction { adjustment in
-                width = max(Double(minimum), min(Double(maximum), width + (adjustment == .increment ? 20 : -20)))
+                change(CGFloat(width) + (adjustment == .increment ? 20 : -20), persist: true)
             }
     }
 }
@@ -78,19 +85,25 @@ struct TerminalDivider: View {
     let renderedHeight: CGFloat
     let availableHeight: CGFloat
     let overviewVisible: Bool
+    var onCommit: (Double) -> Void = { _ in }
+
+    private func change(_ requested: CGFloat, persist: Bool = false) {
+        let next = Double(TerminalPanelSizing.height(Double(requested), in: availableHeight, overviewVisible: overviewVisible))
+        height = next
+        if persist { onCommit(next) }
+    }
 
     var body: some View {
-        NativePaneHandle(renderedSize: renderedHeight, resize: { requested in
-            height = Double(TerminalPanelSizing.height(Double(requested), in: availableHeight, overviewVisible: overviewVisible))
-        }, direction: 1, reset: { height = TerminalPanelSizing.defaultHeight }, axis: .vertical)
+        NativePaneHandle(renderedSize: renderedHeight, resize: { change($0) },
+            finishResize: { change($0, persist: true) }, direction: 1,
+            reset: { height = TerminalPanelSizing.defaultHeight; onCommit(TerminalPanelSizing.defaultHeight) }, axis: .vertical)
             .frame(height: 10)
             .help("Drag to resize terminal · double-click to reset")
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Resize terminal")
             .accessibilityValue("\(Int(renderedHeight)) points")
             .accessibilityAdjustableAction { adjustment in
-                let requested = Double(renderedHeight) + (adjustment == .increment ? 20 : -20)
-                height = Double(TerminalPanelSizing.height(requested, in: availableHeight, overviewVisible: overviewVisible))
+                change(renderedHeight + (adjustment == .increment ? 20 : -20), persist: true)
             }
     }
 }
@@ -98,6 +111,7 @@ struct TerminalDivider: View {
 private struct NativePaneHandle: NSViewRepresentable {
     let renderedSize: CGFloat
     let resize: (CGFloat) -> Void
+    let finishResize: (CGFloat) -> Void
     let direction: CGFloat
     let reset: () -> Void
     var axis: Axis = .horizontal
@@ -107,6 +121,7 @@ private struct NativePaneHandle: NSViewRepresentable {
         view.renderedSize = renderedSize
         view.axis = axis
         view.resize = resize
+        view.finishResize = finishResize
         view.direction = direction
         view.reset = reset
     }
@@ -115,10 +130,13 @@ private struct NativePaneHandle: NSViewRepresentable {
         var renderedSize: CGFloat = 0
         var axis: Axis = .horizontal
         var resize: ((CGFloat) -> Void)?
+        var finishResize: ((CGFloat) -> Void)?
         var direction: CGFloat = 1
         var reset: (() -> Void)?
         private var startSize: CGFloat?
         private var startCoordinate: CGFloat = 0
+        private var lastResizeTime: TimeInterval = 0
+        private var lastRequestedSize: CGFloat?
         private var hovered = false
         private var tracking: NSTrackingArea?
 
@@ -168,16 +186,26 @@ private struct NativePaneHandle: NSViewRepresentable {
             if event.clickCount == 2 { reset?(); return }
             startSize = renderedSize
             startCoordinate = coordinate(of: event)
+            lastResizeTime = 0
+            lastRequestedSize = nil
             resizeCursor.set()
             needsDisplay = true
         }
 
         override func mouseDragged(with event: NSEvent) {
             guard let startSize else { return }
-            resize?(startSize + (coordinate(of: event) - startCoordinate) * direction)
+            let requested = startSize + (coordinate(of: event) - startCoordinate) * direction
+            lastRequestedSize = requested
+            // Pointer events can arrive much faster than frames are displayed.
+            // Re-layout at most 60 times per second and commit the final value on mouse-up.
+            guard event.timestamp - lastResizeTime >= 1.0 / 60.0 else { return }
+            lastResizeTime = event.timestamp
+            resize?(requested)
         }
 
         override func mouseUp(with event: NSEvent) {
+            if let lastRequestedSize { finishResize?(lastRequestedSize) }
+            lastRequestedSize = nil
             startSize = nil; needsDisplay = true
             if !hovered { NSCursor.arrow.set() }
         }

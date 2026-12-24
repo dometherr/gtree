@@ -7,9 +7,9 @@ struct WorkspaceView: View {
     @State private var previewMode: PreviewMode = .unified
     @State private var diffScrollCache = DiffScrollCache()
     @StateObject private var terminals = TerminalSessions()
-    @AppStorage("sidebarWidth") private var sidebarWidth = 224.0
-    @AppStorage("inspectorWidth") private var inspectorWidth = 354.0
-    @AppStorage("terminalHeight") private var terminalHeight = TerminalPanelSizing.defaultHeight
+    @State private var sidebarWidth = UserDefaults.standard.object(forKey: "sidebarWidth") as? Double ?? 224.0
+    @State private var inspectorWidth = UserDefaults.standard.object(forKey: "inspectorWidth") as? Double ?? 354.0
+    @State private var terminalHeight = UserDefaults.standard.object(forKey: "terminalHeight") as? Double ?? TerminalPanelSizing.defaultHeight
     @AppStorage("translucentWindow") private var translucentWindow = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -27,11 +27,15 @@ struct WorkspaceView: View {
         .animation(motion, value: model.notice)
         .animation(motion, value: terminals.visible)
         .preferredColorScheme(.dark)
+        .compactScrollbars()
         .frame(minWidth: 850, minHeight: 560)
         .sheet(item: $model.prompt) { prompt in PromptView(prompt: prompt) }
         .sheet(item: $model.branchPrompt) { prompt in BranchPromptView(prompt: prompt) }
         .onChange(of: model.repo?.path, initial: true) { _, path in terminals.selectRepository(path) }
         .onChange(of: model.repositoryTabs) { _, tabs in terminals.retainRepositories(Set(tabs.map(\.path))) }
+        .onReceive(NotificationCenter.default.publisher(for: .gtreeHostingAccountsChanged)) { notification in
+            if let accounts = notification.object as? [HostingAccount] { model.hostingAccountsChanged(accounts) }
+        }
         .onDisappear { terminals.closeAll() }
         .task { await model.start() }
         .task {
@@ -46,15 +50,16 @@ struct WorkspaceView: View {
         ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
                 workspaceHeader
-                if let repo = model.repo {
+                if let repo = model.repo, !model.showingWelcome {
                     GeometryReader { geometry in
                         let width = geometry.size.width
                         let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
-                        let right = model.inspectorVisible && model.tab != .files ? min(max(250, inspectorWidth), max(250, width - left - 340)) : 0
+                        let showGitInspector = model.inspectorVisible && model.tab != .files && model.tab != .reviews && model.tab != .compare
+                        let right = showGitInspector ? min(max(250, inspectorWidth), max(250, width - left - 340)) : 0
                         HStack(alignment: .top, spacing: 0) {
                             if model.sidebarVisible {
                                 Sidebar(model: model, repo: repo).frame(width: left).transition(.move(edge: .leading).combined(with: .opacity))
-                                PaneDivider(width: $sidebarWidth, renderedWidth: left, direction: 1, minimum: 180, maximum: min(380, width * 0.31), defaultWidth: 224)
+                                PaneDivider(width: $sidebarWidth, renderedWidth: left, direction: 1, minimum: 180, maximum: min(380, width * 0.31), defaultWidth: 224, onCommit: { UserDefaults.standard.set($0, forKey: "sidebarWidth") })
                             } else {
                                 SidebarRail(model: model, repo: repo).frame(width: left).transition(.opacity)
                             }
@@ -64,8 +69,8 @@ struct WorkspaceView: View {
                                     HStack(alignment: .top, spacing: 0) {
                                         center(repo).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
                                             .transition(.identity)
-                                        if model.inspectorVisible && model.tab != .files {
-                                            PaneDivider(width: $inspectorWidth, renderedWidth: right, direction: -1, minimum: 250, maximum: max(250, min(600, width - left - 340)), defaultWidth: 354)
+                                        if showGitInspector {
+                                            PaneDivider(width: $inspectorWidth, renderedWidth: right, direction: -1, minimum: 250, maximum: max(250, min(600, width - left - 340)), defaultWidth: 354, onCommit: { UserDefaults.standard.set($0, forKey: "inspectorWidth") })
                                             Inspector(model: model, repo: repo).frame(width: right, height: content.size.height)
                                                 .transition(.move(edge: .trailing).combined(with: .opacity))
                                         }
@@ -80,18 +85,12 @@ struct WorkspaceView: View {
                     }
                     .padding(.horizontal, 10).padding(.top, 7).padding(.bottom, terminals.visible ? 0 : 7)
                 } else {
-                    VStack(spacing: 14) {
-                        ProgressView().controlSize(.large).opacity(model.busy ? 1 : 0)
-                        Text("Open a repository").font(.system(size: 25, weight: .semibold)).foregroundStyle(Theme.text)
-                        Button("Choose repository…", action: model.chooseRepository).buttonStyle(AccentButton())
-                        RecentRepositoryMenu(model: model)
-                        Button("Explore sample repository", action: model.openDemo).buttonStyle(SoftButton())
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    WorkspaceWelcome(model: model)
                 }
-                if terminals.visible, let repo = model.repo {
+                if terminals.visible, let repo = model.repo, !model.showingWelcome {
                     let height = TerminalPanelSizing.height(terminalHeight, in: availableHeight, overviewVisible: model.overviewVisible)
                     VStack(spacing: 0) {
-                        TerminalDivider(height: $terminalHeight, renderedHeight: height, availableHeight: availableHeight, overviewVisible: model.overviewVisible)
+                        TerminalDivider(height: $terminalHeight, renderedHeight: height, availableHeight: availableHeight, overviewVisible: model.overviewVisible, onCommit: { UserDefaults.standard.set($0, forKey: "terminalHeight") })
                         TerminalPanel(sessions: terminals, repository: repo) {
                             terminals.restart(repository: repo, reference: model.ref, git: model.git)
                         }
@@ -102,10 +101,12 @@ struct WorkspaceView: View {
                 }
                 workspaceFooter
             }
-            FloatingControlDock {
-                viewControls
-                dockDivider
-                gitActions
+            if model.repo != nil && !model.showingWelcome {
+                FloatingControlDock {
+                    viewControls
+                    dockDivider
+                    gitActions
+                }
             }
             if let notice = model.notice {
                 HStack(spacing: 10) {
@@ -130,6 +131,11 @@ struct WorkspaceView: View {
         case .changes: DiffWorkspace(model: model, mode: $previewMode, scrollCache: diffScrollCache)
         case .activity: ActivityView(model: model)
         case .files: BranchFilesView(model: model, repo: repo).id(repo.path)
+        case .compare: BranchComparisonView(model: model, repository: repo).id(repo.path)
+        case .reviews:
+            HostedReviewWorkspace(model: model.reviewSession(for: repo.path), repository: repo, inspectorVisible: $model.inspectorVisible) { remote in
+                model.run(.fetchRemote(remote), in: repo.path)
+            }.id(repo.path)
         }
     }
 
@@ -234,6 +240,8 @@ struct WorkspaceView: View {
                 Button("Open repositories…", action: model.chooseRepository)
                 Button("Open sample", action: model.openDemo)
                 Button("Refresh", action: model.refresh)
+                Button("Welcome & setup") { model.showingWelcome = true }
+                SettingsLink { Text("Accounts and AI settings…") }
                 Divider()
                 Menu("Panel widths") {
                     Button("Compact") { sidebarWidth = 190; inspectorWidth = 275 }

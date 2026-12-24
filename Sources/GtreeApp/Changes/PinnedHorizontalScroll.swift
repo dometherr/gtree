@@ -105,7 +105,7 @@ struct PinnedHorizontalScroller: NSViewRepresentable {
     func makeCoordinator() -> PinnedHorizontalScroll { controller }
 
     func makeNSView(context: Context) -> NSScroller {
-        let bar = NSScroller(frame: NSRect(x: 0, y: 0, width: 100, height: PinnedHorizontalScroll.height))
+        let bar = WorkspaceScroller(frame: NSRect(x: 0, y: 0, width: 100, height: PinnedHorizontalScroll.height))
         bar.scrollerStyle = .legacy
         WorkspaceScrollbars.configure(bar)
         bar.setAccessibilityLabel(label)

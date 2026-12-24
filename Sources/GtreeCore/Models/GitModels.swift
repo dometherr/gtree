@@ -77,6 +77,19 @@ public struct CommitDetail: Sendable {
     public let stats: String
 }
 
+public struct BranchComparison: Sendable {
+    public let repository: URL
+    public let source: Ref
+    public let target: Ref
+    public let sourceCommit: String
+    public let targetCommit: String
+    public let sourceOnlyCommits: Int
+    public let targetOnlyCommits: Int
+    public let hasCommonAncestor: Bool
+    public let files: [CommitFile]
+    public let stats: String
+}
+
 public struct GitResult: Sendable {
     public let command: String
     public let output: String
@@ -85,7 +98,8 @@ public struct GitResult: Sendable {
 public enum GitAction: Sendable {
     case stage([String]), unstage([String]), stageAll, commit(String)
     case branch(String, String?), switchBranch(String), merge(String)
-    case fetch, pull, push, stash(String), stashApply(String)
+    case deleteBranch(BranchDeletionPlan)
+    case fetch, fetchRemote(String), pull, push, stash(String), stashApply(String)
     case tag(String, String), revert(String), cherryPick(String)
 }
 

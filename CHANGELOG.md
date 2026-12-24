@@ -2,6 +2,67 @@
 
 ## Unreleased
 
+## 0.7.0
+
+- Make AI reviews context-aware with the patch and bounded full committed after-file when available. Review the exact diff and supplemental source in a resizable consent sheet, with explicit coverage and omission information.
+
+- Harden ChatGPT review transfers by verifying the signed Codex runtime, pinned provider endpoints and acknowledged tool-free sessions. Inspect the exact approved files and follow-up conversation before sending; filter additional credential formats and reject findings outside the admitted text.
+
+- Remove the open-request-only resize bottleneck by laying out one set of review buttons. Show animated loading placeholders for cold review data, deliver files and discussions as each becomes available, and parse the selected diff off the UI thread. Keep line-review actions compact and accessible in narrow panels.
+
+- Keep the Discussion and AI Review panels ready for instant local switching, virtualize grouped changed-file rows, and defer wrapped review diff reflow until resizing settles. Show open, resolved and private AI line markers with distinct icons.
+
+- Preserve recently visited Open, Merged and Closed request lists and diffs, and show the verified file preview while discussions continue loading.
+
+- Make the AI review inspector more responsive by indexing review anchors once, isolating diff updates from the AI composer, and preparing review context off the main thread.
+
+- Show resolved review threads as compact, expandable checkmarked cards and omit empty comment activity entries while retaining review decisions and substantive messages.
+
+- Keep review requests responsive by reusing recently loaded snapshots, coalescing repeated selections, preserving selected files, and refreshing discussions without downloading unchanged diffs.
+
+- Add an explicit, revision-checked approval control, balance review toolbar actions, and present dismissible feedback without shrinking the file workspace.
+
+- Prevent private AI line follow-ups from reusing findings or conversation history generated from a different approved code scope.
+
+- Limit inline discussion cards to a readable width and expand the complete thread beneath the affected diff line.
+
+- Restrict automated AI review and follow-up questions to open pull and merge requests, recheck the reviewed revision before sending, and show expandable private findings and line conversations directly in the diff.
+
+- Simplify the diff preview header with a back arrow, file context and a revision badge while keeping the floating controls overlaid on the workspace.
+
+- Use the same searchable, collapsible folder-based changed-file navigation in Compare, Reviews and commit history.
+
+- Compare any two local or remote-tracking branches in a dedicated read-only workspace with commit divergence, changed files, and unified/split committed diffs.
+
+- Choose source and target from the selected host’s published branches in a larger, searchable pull request composer with remote refresh and verified branch revisions.
+
+- Present line discussions as rounded, softly translucent bubbles with emerald highlights, and refresh GitHub access on return from repository selection.
+
+- Reduce unnecessary Keychain access while loading eligible hosting accounts and refreshing repository permissions; allow development builds to use a consistent trusted signing identity.
+
+- Keep pane resizing responsive by coalescing relayouts, saving size preferences after dragging, and reusing split-diff layouts while panels move.
+
+- Show review discussions directly beneath their code lines in unified and split views, enlarge the discussion inspector, tighten review selectors, and provide consistent pointing-hand feedback on interactive controls.
+
+- Apply a thinner, darker native scrollbar thumb throughout workspace lists and previews, including pinned split-diff horizontal scrollbars, and match the Markdown scrollbar styling.
+
+- Guide GitHub sign-in through verified account and repository-access stages, opening repository selection automatically when needed and rechecking access when Gtree regains focus.
+
+- Sign in to GitHub using Gtree Desktop’s publisher registration and choose repository access through GitHub, without manually registering an application.
+
+- Choose a ChatGPT review model from the connected Codex model catalog and confirm the selected model before sending a private review or question.
+
+- Add a welcome workspace and global account and AI settings, with a shared ChatGPT connection status and provider-specific setup entry points.
+
+- Show line discussion badges in unified and split review diffs, with a line-linked conversation preview and selected-line private AI review.
+
+- Refine Reviews with translucent, independently resizable and collapsible islands, emerald controls, compact navigation, and a searchable changed-file list.
+
+- Delete local or remote branches with confirmation, protected-branch checks, and verification of the branch revision.
+- Configure GitHub and GitLab account connections through native settings with OAuth and macOS Keychain storage.
+- Browse hosted change requests in a native Reviews workspace, inspect unified or split diffs, discuss individual lines, and submit reviews or merges. A local Canopy simulation lets users explore the workflow without a connected account.
+- Connect a local Codex runtime signed in with ChatGPT for private AI review, conversation, editable request drafts, and selective publication of verified inline findings.
+
 ## 0.6.0
 
 - Reclaim workspace space with compact repository tabs and a padded, translucent movable palette for Git actions and view controls. It starts near the top center and remembers its location across launches.

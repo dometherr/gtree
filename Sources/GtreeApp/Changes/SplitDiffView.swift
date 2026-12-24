@@ -6,12 +6,21 @@ struct SplitDiffView: View {
     let lines: [DiffLine]
     let wrap: Bool
     @Binding var selection: Set<Int>
+    var oldReviewMarkers: [Int: Int] = [:]
+    var newReviewMarkers: [Int: Int] = [:]
+    var oldMarkerStyles: [Int: ReviewLineMarker] = [:]
+    var newMarkerStyles: [Int: ReviewLineMarker] = [:]
+    var oldReviewThreads: [Int: [InlineReviewItem]] = [:]
+    var newReviewThreads: [Int: [InlineReviewItem]] = [:]
+    var onReviewMarker: ((Int, Bool) -> Void)? = nil
+    var onSelectSide: ((Bool) -> Void)? = nil
     @State private var anchor: Int?
     @State private var beforeScroll = PinnedHorizontalScroll()
     @State private var afterScroll = PinnedHorizontalScroll()
     @State private var columnViewportWidth: CGFloat = 0
+    @State private var cachedPresentation: Presentation?
     @FocusState private var focused: Bool
-    private let gutterWidth: CGFloat = 68
+    private var gutterWidth: CGFloat { onReviewMarker == nil ? 68 : 86 }
 
     private struct Pair: Identifiable {
         let id: Int
@@ -20,7 +29,13 @@ struct SplitDiffView: View {
         let metadata: DiffLine?
     }
 
-    private var pairs: [Pair] {
+    private struct Presentation {
+        let source: [DiffLine]
+        let rows: [Pair]
+        let widestLine: CGFloat
+    }
+
+    private func makePresentation() -> Presentation {
         var result: [Pair] = []
         var removed: [DiffLine] = []
         var added: [DiffLine] = []
@@ -49,14 +64,15 @@ struct SplitDiffView: View {
             }
         }
         flush()
-        return result
+        let widestLine = CGFloat(lines.lazy.map { $0.text.count }.max() ?? 0) * 7.5 + 65
+        return Presentation(source: lines, rows: result, widestLine: widestLine)
     }
 
     var body: some View {
+        let presentation = cachedPresentation.flatMap { $0.source == lines ? $0 : nil } ?? makePresentation()
         GeometryReader { geometry in
-            let rows = pairs
-            let maxLine = CGFloat(lines.map { $0.text.count }.max() ?? 0) * 7.5 + 65
-            let width = wrap ? max(130, geometry.size.width / 2) : max(maxLine, geometry.size.width / 2)
+            let rows = presentation.rows
+            let width = wrap ? max(130, geometry.size.width / 2) : max(presentation.widestLine, geometry.size.width / 2)
             let contentHeight = max(0, geometry.size.height - 29)
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
@@ -84,6 +100,12 @@ struct SplitDiffView: View {
                                             cell(pair.old, old: true, width: width)
                                             cell(pair.new, old: false, width: width)
                                         }.fixedSize(horizontal: false, vertical: true)
+                                        if discussionHeight(pair, width: width) > 0 {
+                                            HStack(alignment: .top, spacing: 0) {
+                                                discussionCard(pair, old: true, width: width)
+                                                discussionCard(pair, old: false, width: width)
+                                            }.frame(height: discussionHeight(pair, width: width), alignment: .top)
+                                        }
                                     }
                                 }
                             }
@@ -101,7 +123,9 @@ struct SplitDiffView: View {
                         .allowsHitTesting(false)
                 }
             }
-        }.focusable()
+        }
+            .onChange(of: lines, initial: true) { _, _ in cachedPresentation = presentation }
+            .focusable()
             .focused($focused)
             .focusEffectDisabled()
             .onCopyCommand {
@@ -113,7 +137,8 @@ struct SplitDiffView: View {
     private func unwrappedColumns(rows: [Pair], width: CGFloat, viewport: CGFloat, height: CGFloat) -> some View {
         let scrollbarHeight = PinnedHorizontalScroll.height
         let visibleHeight = max(0, height - scrollbarHeight)
-        let rowsHeight = rows.reduce(CGFloat.zero) { $0 + ($1.metadata == nil ? 25 : 29) }
+        let paneWidth = (columnViewportWidth > 0 ? min(viewport, columnViewportWidth) : viewport) / 2
+        let rowsHeight = rows.reduce(CGFloat.zero) { $0 + rowHeight($1) + discussionHeight($1, width: paneWidth) }
         let columnHeight = max(rowsHeight, visibleHeight)
         let footerWidth = columnViewportWidth > 0 ? min(viewport, columnViewportWidth) : viewport
         return VStack(spacing: 0) {
@@ -162,6 +187,7 @@ struct SplitDiffView: View {
                         cell(old ? pair.old : pair.new, old: old, width: gutterWidth, showContent: false)
                             .frame(height: 25)
                     }
+                    if discussionHeight(pair, width: viewportWidth) > 0 { Color.clear.frame(height: discussionHeight(pair, width: viewportWidth)) }
                 }
             }
             .frame(width: gutterWidth, height: height, alignment: .topLeading)
@@ -178,6 +204,7 @@ struct SplitDiffView: View {
                             cell(old ? pair.old : pair.new, old: old, width: contentWidth, showGutter: false)
                                 .frame(height: 25)
                         }
+                        if discussionHeight(pair, width: viewportWidth) > 0 { Color.clear.frame(height: discussionHeight(pair, width: viewportWidth)) }
                     }
                 }
                 .frame(width: contentWidth, height: height, alignment: .topLeading)
@@ -186,6 +213,64 @@ struct SplitDiffView: View {
             .frame(width: max(1, viewportWidth - gutterWidth), height: height, alignment: .topLeading)
         }
         .frame(width: viewportWidth, height: height, alignment: .topLeading)
+        .overlay(alignment: .topLeading) {
+            // Keep discussion cards attached to the visible column rather than
+            // allowing horizontal code scrolling to move them off-screen.
+            if !oldReviewThreads.isEmpty || !newReviewThreads.isEmpty {
+                ZStack(alignment: .topLeading) {
+                    ForEach(discussionOffsets(rows, width: viewportWidth)) { item in
+                        discussionCard(item.pair, old: old, width: viewportWidth)
+                            .offset(y: item.offset)
+                    }
+                }.allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func rowHeight(_ pair: Pair) -> CGFloat { pair.metadata == nil ? 25 : 29 }
+
+    private func threads(_ pair: Pair, old: Bool) -> [InlineReviewItem] {
+        guard let line = old ? pair.old : pair.new else { return [] }
+        return (old ? oldReviewThreads : newReviewThreads)[line.id] ?? []
+    }
+
+    private func discussionHeight(_ pair: Pair, width: CGFloat) -> CGFloat {
+        max(InlineReviewDiscussion.height(for: threads(pair, old: true), availableWidth: width),
+            InlineReviewDiscussion.height(for: threads(pair, old: false), availableWidth: width))
+    }
+
+    private struct DiscussionOffset: Identifiable {
+        let pair: Pair
+        let offset: CGFloat
+        var id: Int { pair.id }
+    }
+
+    private func discussionOffsets(_ rows: [Pair], width: CGFloat) -> [DiscussionOffset] {
+        var offset: CGFloat = 0
+        var result: [DiscussionOffset] = []
+        for pair in rows {
+            offset += rowHeight(pair)
+            let height = discussionHeight(pair, width: width)
+            if height > 0 {
+                result.append(DiscussionOffset(pair: pair, offset: offset))
+                offset += height
+            }
+        }
+        return result
+    }
+
+    private func discussionCard(_ pair: Pair, old: Bool, width: CGFloat) -> some View {
+        let comments = threads(pair, old: old)
+        return Group {
+            if !comments.isEmpty {
+                InlineReviewDiscussion(threads: comments, width: width)
+                    .padding(.leading, min(20, width / 8))
+                    .padding(.trailing, 6)
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: width, height: discussionHeight(pair, width: width), alignment: .topLeading)
     }
 
     private func cell(_ line: DiffLine?, old: Bool, width: CGFloat, showGutter: Bool = true, showContent: Bool = true) -> some View {
@@ -199,7 +284,7 @@ struct SplitDiffView: View {
                 if showGutter {
                     Text((old ? line.oldNumber : line.newNumber).map(String.init) ?? "")
                         .font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.muted)
-                        .frame(width: 32, alignment: .trailing)
+                        .frame(width: onReviewMarker == nil ? 32 : 50, alignment: .trailing)
                     Text(line.kind == .addition ? "+" : line.kind == .deletion ? "-" : " ")
                         .font(.system(size: 12, design: .monospaced)).foregroundStyle(tint).frame(width: 10)
                 }
@@ -222,7 +307,22 @@ struct SplitDiffView: View {
                 }
             }
             .contentShape(Rectangle())
-            .onTapGesture { if let line { choose(line) } }
+            .onTapGesture { if let line { onSelectSide?(old); choose(line) } }
+            .overlay(alignment: .topLeading) {
+                if showGutter, let line, let count = (old ? oldReviewMarkers : newReviewMarkers)[line.id], let onReviewMarker {
+                    let marker = (old ? oldMarkerStyles : newMarkerStyles)[line.id] ?? ReviewLineMarker(count: count)
+                    Button { onReviewMarker(line.id, old) } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: marker.symbol).font(.system(size: 11, weight: .semibold))
+                            if count > 1 { Text(count > 9 ? "9+" : String(count)).font(.system(size: 8, weight: .semibold)) }
+                        }
+                        .foregroundStyle(marker.color)
+                        .frame(width: 28, height: 17)
+                        .background(marker.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                    }.buttonStyle(InteractiveStyle(radius: 5)).padding(.top, 4).padding(.leading, 2)
+                        .help("Expand or collapse line discussions").accessibilityLabel(marker.label)
+                }
+            }
             .contextMenu {
                 if let line {
                     Button("Copy line") {
@@ -232,7 +332,7 @@ struct SplitDiffView: View {
                 }
             }
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction { if let line { choose(line) } }
+            .accessibilityAction { if let line { onSelectSide?(old); choose(line) } }
     }
 
     private func choose(_ line: DiffLine) {

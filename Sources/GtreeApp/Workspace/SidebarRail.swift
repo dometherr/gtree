@@ -89,6 +89,12 @@ struct SidebarRail: View {
                             model.confirm("Switch branch", "Switch your working tree to \(reference.name).", action: .switchBranch(reference.name))
                         }
                     }
+                    if reference.kind == "local" || reference.kind == "remote" {
+                        Divider()
+                        Button(reference.kind == "local" ? "Delete local branch…" : "Delete remote branch…", role: .destructive) {
+                            model.prepareBranchDeletion(reference)
+                        }.disabled(current || model.busy)
+                    }
                 } label: {
                     if current { Label(reference.name, systemImage: "checkmark") }
                     else { Text(reference.name) }

@@ -104,22 +104,79 @@ public actor GitService {
         try validateCommit(id)
         let message = try git(directory, ["show", "-s", "--format=%B", id]).trimmingCharacters(in: .newlines)
         let data = try runner.runData(directory, ["show", "--format=", "--name-status", "-z", "--diff-merges=first-parent", "--find-renames", "--no-ext-diff", "--no-textconv", id])
-        guard let output = String(data: data, encoding: .utf8) else { throw GitFailure(message: "This commit has paths that cannot be represented as UTF-8.") }
+        let files = try Self.parseCommitFiles(data)
+        let stats = try git(directory, ["show", "--format=", "--shortstat", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", id]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return CommitDetail(message: message, files: files, stats: stats)
+    }
+
+    private static func parseCommitFiles(_ data: Data) throws -> [CommitFile] {
+        guard let output = String(data: data, encoding: .utf8) else {
+            throw GitFailure(message: "The comparison contains paths that cannot be represented as UTF-8.")
+        }
         let entries = output.split(separator: "\0").map(String.init)
         var files: [CommitFile] = [], position = 0
-        while position + 1 < entries.count {
+        while position < entries.count {
+            guard position + 1 < entries.count else { throw GitFailure(message: "Git returned an incomplete changed-file list.") }
             let status = String(entries[position].prefix(1))
             position += 1
             var path = entries[position]
-            var original: String?
             position += 1
-            if ["R", "C"].contains(status), position < entries.count {
-                original = path; path = entries[position]; position += 1
+            var original: String?
+            if ["R", "C"].contains(status) {
+                guard position < entries.count else { throw GitFailure(message: "Git returned an incomplete renamed-file entry.") }
+                original = path
+                path = entries[position]
+                position += 1
             }
             files.append(CommitFile(path: path, status: status, original: original))
         }
-        let stats = try git(directory, ["show", "--format=", "--shortstat", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", id]).trimmingCharacters(in: .whitespacesAndNewlines)
-        return CommitDetail(message: message, files: files, stats: stats)
+        return files
+    }
+
+    /// Resolve both existing branches once and compare their committed trees.
+    /// All subsequent file previews use the captured object IDs.
+    public func compareBranches(_ directory: URL, source: Ref, target: Ref) throws -> BranchComparison {
+        guard source.id != target.id else { throw GitFailure(message: "Choose two different branches.") }
+        let sourceCommit = try comparisonCommit(directory, ref: source)
+        let targetCommit = try comparisonCommit(directory, ref: target)
+        let commits = [targetCommit, sourceCommit]
+        let counts = try git(directory, ["rev-list", "--left-right", "--count", "\(targetCommit)...\(sourceCommit)"])
+            .split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
+        guard counts.count == 2 else { throw GitFailure(message: "Could not count branch divergence.") }
+        let common = try git(directory, ["merge-base", targetCommit, sourceCommit], accepted: [0, 1])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let options = ["diff", "--no-ext-diff", "--no-textconv", "--find-renames"]
+        let data = try runner.runData(directory, options + ["--name-status", "-z"] + commits + ["--"], outputLimit: diffPreviewLimit)
+        let files = try Self.parseCommitFiles(data)
+        let stats = try git(directory, options + ["--shortstat"] + commits + ["--"], outputLimit: diffPreviewLimit)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return BranchComparison(repository: directory.standardizedFileURL, source: source, target: target,
+                                sourceCommit: sourceCommit, targetCommit: targetCommit,
+                                sourceOnlyCommits: counts[1], targetOnlyCommits: counts[0], hasCommonAncestor: !common.isEmpty,
+                                files: files, stats: stats)
+    }
+
+    public func comparisonFileDiff(_ directory: URL, comparison: BranchComparison, file: CommitFile) throws -> String {
+        guard directory.standardizedFileURL == comparison.repository, comparison.files.contains(file) else {
+            throw GitFailure(message: "The file is not part of this comparison.")
+        }
+        try validateCommit(comparison.targetCommit)
+        try validateCommit(comparison.sourceCommit)
+        return try git(directory, ["diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/",
+                                   comparison.targetCommit, comparison.sourceCommit, "--", file.path] + (file.original.map { [$0] } ?? []),
+                       literalPaths: true, outputLimit: diffPreviewLimit)
+    }
+
+    private func comparisonCommit(_ directory: URL, ref: Ref) throws -> String {
+        guard (ref.kind == "local" && ref.id.hasPrefix("refs/heads/")) ||
+              (ref.kind == "remote" && ref.id.hasPrefix("refs/remotes/")) else {
+            throw GitFailure(message: "Choose a local or remote-tracking branch.")
+        }
+        _ = try git(directory, ["check-ref-format", ref.id])
+        let commit = try git(directory, ["rev-parse", "--verify", "--end-of-options", "\(ref.id)^{commit}"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        try validateCommit(commit)
+        return commit
     }
 
     public func fileContents(_ directory: URL, path: String, staged: Bool, commit: String? = nil) throws -> String {
@@ -199,7 +256,14 @@ public actor GitService {
             args = ["switch", "-c", name] + (commit.map { [$0] } ?? [])
         case .switchBranch(let name): try validateBranch(directory, name); args = ["switch", "--", name]
         case .merge(let name): try validateBranch(directory, name); args = ["merge", "--no-edit", "--", name]
+        case .deleteBranch(let plan): return try deleteBranch(directory, plan: plan)
         case .fetch: args = ["fetch", "--all"]
+        case .fetchRemote(let remote):
+            let remotes = try git(directory, ["remote"]).split(separator: "\n").map(String.init)
+            guard !remote.hasPrefix("-"), remotes.contains(remote) else { throw GitFailure(message: "The selected remote no longer exists.") }
+            do { _ = try git(directory, ["fetch", "--", remote]) }
+            catch { throw GitFailure(message: "The remote fetch could not be confirmed. Check your Git connection and retry.") }
+            return GitResult(command: "Fetch remote \(remote)", output: "Remote references fetched.")
         case .pull: args = ["pull", "--ff-only"]
         case .push: args = ["push"]
         case .stash(let message): args = ["stash", "push", "-u", "-m", message]

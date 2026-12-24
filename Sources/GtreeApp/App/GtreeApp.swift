@@ -31,6 +31,7 @@ struct GtreeApp: App {
                 Menu("Open Recent Repository") { RecentRepositoryMenuContents(model: model) }
                 Button("Close Repository Tab") { if let active = model.repositoryTabs.first(where: { $0.path == model.repo?.path }) { model.closeRepository(active) } }.keyboardShortcut("w", modifiers: [.command, .shift])
                 Button("Open Sample", action: model.openDemo)
+                Button("Welcome & Setup") { model.showingWelcome = true }
             }
             CommandMenu("Repository") {
                 Button("Refresh", action: model.refresh).keyboardShortcut("r", modifiers: .command)
@@ -43,6 +44,9 @@ struct GtreeApp: App {
                 Button("Pull") { model.run(.pull) }
                 Button("Push…") { model.confirm("Push changes", "Push to the configured upstream remote.", action: .push) }
             }
+        }
+        Settings {
+            GtreeSettingsView(service: model.hosting, agent: model.setupAgent)
         }
     }
 }

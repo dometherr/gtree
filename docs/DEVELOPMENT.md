@@ -2,6 +2,12 @@
 
 Gtree is a local-first native macOS application. Keep `GtreeCore` independent of the UI, use SwiftUI and AppKit for application behavior, and preserve Git's repository and index semantics. Read the [architecture](ARCHITECTURE.md) before making structural changes.
 
+## Plan and document each release
+
+Before implementing a new release, create a versioned brief in `docs/releases/` from the [release brief template](RELEASE_BRIEF_TEMPLATE.md). Agree the user journey, scope, design, acceptance criteria, dependencies, and security implications with the maintainer. Keep the brief current as features land. Record actual validation and scope decisions so the release pull request can identify exactly what is ready for review.
+
+The active [0.7.0 review workspace brief](releases/0.7.0.md) contains the current release plan. Small changes within an agreed feature can update its acceptance notes without requiring a separate document.
+
 ## Work in short-lived branches
 
 Start each change from the active release branch, which is cut from the latest published `main`. Use `feat/<description>`, `fix/<description>`, `docs/<description>`, or `chore/<description>` for focused branches. Include an issue or specification identifier when one exists.
@@ -35,7 +41,13 @@ codesign --verify --strict build/Gtree.app
 git diff --check
 ```
 
+For a maintainer review build, use `./scripts/build-native.sh --install` to refresh `/Applications/Gtree.app`, then relaunch the installed app when appropriate. The installer verifies the bundle, preserves the previous installation until replacement succeeds, and removes the development bundle's Launch Services registration. Build-only validation remains in the project directory.
+
 Use isolated Git fixtures or the sample repository for tests that mutate repository state. Exercise the normal app entry points for functionality changes, and keep any real repository inspection read-only unless the user authorizes changes.
+
+Use mock agent responses and fictional review fixtures for routine AI and integration tests. A live inference smoke test consumes the account holder’s usage and should only run when the maintainer explicitly requests it. Once the integration is verified, exercise consent, scope isolation, rendering, and publication locally without starting live AI turns.
+
+For UI releases, benchmark warm panel changes, repeated request selection, and sidebar resizing with a realistic fictional large review. Aim for local state changes within 5 ms and layout within a 60 Hz frame budget (16.7 ms); measure these separately from network waits and frame presentation. Compare against the previous build, record median and worst observed update/layout times, and investigate regressions. Preserve the user’s visual settings unless measured evidence supports a change.
 
 Run the validation scripts locally on the feature branch and repeat them on the integrated release branch. Record the results with the review before integrating. GitHub Actions are not used for this project. Allow merge commits for feature pull requests and squash merging for release pull requests. Disallow force pushes on the published `main` branch in the repository settings.
 

@@ -3,9 +3,9 @@ import GtreeCore
 import AppKit
 
 enum WorkspaceTab: String, CaseIterable {
-    case history = "History", changes = "Changes", files = "Files", activity = "Activity"
+    case history = "History", changes = "Changes", files = "Files", compare = "Compare", reviews = "Reviews", activity = "Activity"
     var icon: String {
-        switch self { case .history: "point.3.connected.trianglepath.dotted"; case .changes: "square.stack"; case .files: "folder"; case .activity: "terminal" }
+        switch self { case .history: "point.3.connected.trianglepath.dotted"; case .changes: "square.stack"; case .files: "folder"; case .compare: "arrow.left.arrow.right"; case .reviews: "arrow.triangle.branch"; case .activity: "terminal" }
     }
 }
 
@@ -25,6 +25,7 @@ struct Prompt: Identifiable {
     let button: String
     var options: [String] = []
     var confirms = false
+    var requiredValue: String? = nil
     let execute: (String) -> Void
 }
 
@@ -56,6 +57,12 @@ struct RepositorySession {
     let activity: [ActivityEntry]
 }
 
+struct BranchComparisonRequest: Equatable {
+    let repository: URL
+    let sourceID: String
+    let id = UUID()
+}
+
 struct SelectedFile: Equatable {
     let change: Change
     let staged: Bool
@@ -64,7 +71,11 @@ struct SelectedFile: Equatable {
 @MainActor
 final class WorkspaceModel: ObservableObject {
     let git = GitService()
+    let hosting = HostingAccountService()
+    private let agentConnection = AgentConnectionStatus()
+    lazy var setupAgent = PrivateAgentReview(connection: agentConnection)
     @Published var repo: Repository?
+    @Published var showingWelcome = false
     @Published private(set) var repositoryTabs: [RepositoryTab] = []
     @Published private(set) var recentRepositories = RecentRepositoryHistory(data: UserDefaults.standard.data(forKey: "recentRepositoriesV1"))
     @Published var sidebarVisible = true
@@ -74,6 +85,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var fileContents: String?
     @Published var fileContentsError: String?
     private var sessions: [String: RepositorySession] = [:]
+    private var reviewSessions: [URL: HostedReviewModel] = [:]
     private var historyPresentations: [URL: HistoryPresentation] = [:]
     private var branchFileSessions: [URL: BranchFileSession] = [:]
     private var lastWorkingFiles: [String: SelectedFile] = [:]
@@ -86,6 +98,7 @@ final class WorkspaceModel: ObservableObject {
     private var repositoryGeneration = UUID()
     private var drafts: [String: String] = UserDefaults.standard.dictionary(forKey: "commitDrafts") as? [String: String] ?? [:]
     @Published var tab: WorkspaceTab = .history
+    @Published private(set) var comparisonRequest: BranchComparisonRequest?
     @Published var commit: Commit?
     @Published var commitDetail: CommitDetail?
     @Published var selectedFile: SelectedFile?
@@ -140,22 +153,17 @@ final class WorkspaceModel: ObservableObject {
         defer { busy = false }
         let defaults = UserDefaults.standard
         let saved = defaults.stringArray(forKey: "repositoryTabs") ?? defaults.string(forKey: "lastRepository").map { [$0] } ?? []
-        do {
-            for path in saved {
-                if let url = try? await git.repository(URL(fileURLWithPath: path)),
-                   let repository = try? await git.overview(url) {
-                    install(repository, activate: false)
-                }
+        for path in saved {
+            if let url = try? await git.repository(URL(fileURLWithPath: path)),
+               let repository = try? await git.overview(url) {
+                install(repository, activate: false)
             }
-            if let path = defaults.string(forKey: "lastRepository"), let tab = repositoryTabs.first(where: { $0.id == path }) {
-                activate(tab)
-            } else if let tab = repositoryTabs.first {
-                activate(tab)
-            } else {
-                let url = try await git.demo()
-                install(try await git.overview(url))
-            }
-        } catch { show(error.localizedDescription, error: true) }
+        }
+        if let path = defaults.string(forKey: "lastRepository"), let tab = repositoryTabs.first(where: { $0.id == path }) {
+            activate(tab)
+        } else if let tab = repositoryTabs.first {
+            activate(tab)
+        }
     }
 
     private func saveSession() {
@@ -184,6 +192,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     private func activate(_ entry: RepositoryTab) {
+        showingWelcome = false
         recordRecent(entry)
         if repo?.path == entry.path { return }
         saveSession()
@@ -203,7 +212,9 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func switchRepository(_ entry: RepositoryTab) {
-        guard !busy, repo?.path != entry.path else { return }
+        guard !busy else { return }
+        showingWelcome = false
+        guard repo?.path != entry.path else { return }
         activate(entry)
         refreshRequestedOnSwitch = true
         Task { await refreshIfIdle() }
@@ -217,6 +228,7 @@ final class WorkspaceModel: ObservableObject {
             else { activate(repositoryTabs[min(index, repositoryTabs.count - 1)]) }
         }
         sessions.removeValue(forKey: entry.id)
+        reviewSessions.removeValue(forKey: entry.path)?.cancelRead()
         historyPresentations.removeValue(forKey: entry.path)
         branchFileSessions.removeValue(forKey: entry.path)
         lastWorkingFiles.removeValue(forKey: entry.id)
@@ -389,7 +401,7 @@ final class WorkspaceModel: ObservableObject {
             switch destination {
             case .history where ref == nil && query.isEmpty: return
             case .changes where selectedFile != nil: return
-            case .files, .activity: return
+            case .files, .reviews, .compare, .activity: return
             default: break
             }
         }
@@ -399,7 +411,27 @@ final class WorkspaceModel: ObservableObject {
             invalidatePreview()
         }
         if destination == .changes { selectWorktree(); restoreWorkingFile() }
-        if destination == .files || destination == .activity { clearChangePreview() }
+        if destination == .files || destination == .activity || destination == .reviews || destination == .compare { clearChangePreview() }
+    }
+
+    func compareBranch(_ reference: Ref) {
+        guard let repository = repo, reference.kind == "local" || reference.kind == "remote" else { return }
+        comparisonRequest = BranchComparisonRequest(repository: repository.path, sourceID: reference.id)
+        navigate(.compare)
+    }
+
+    func reviewSession(for path: URL) -> HostedReviewModel {
+        if let existing = reviewSessions[path] { return existing }
+        let session = HostedReviewModel(directory: path, git: git, service: hosting, agentConnection: agentConnection)
+        reviewSessions[path] = session
+        return session
+    }
+
+    func hostingAccountsChanged(_ accounts: [HostingAccount]) {
+        for session in reviewSessions.values { session.updateAccounts(accounts) }
+        if tab == .reviews, let path = repo?.path {
+            reviewSession(for: path).refreshConnections(knownAccounts: accounts)
+        }
     }
 
     func browseFiles(at reference: Ref? = nil) {
@@ -554,6 +586,7 @@ final class WorkspaceModel: ObservableObject {
                 activity.insert(ActivityEntry(command: result.command, output: result.output, success: true), at: 0)
                 repo = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
                 if case .commit(let committedMessage) = action, message == committedMessage { message = "" }
+                if case .deleteBranch(let plan) = action, ref?.id == plan.reference.id { ref = nil }
                 if let selectedFile { updateSelectedFile(selectedFile) }
                 show("Git operation completed")
             } catch {
@@ -612,6 +645,26 @@ final class WorkspaceModel: ObservableObject {
         let options = repo.refs.filter { $0.kind == "local" && $0.name != repo.branch }.map(\.name)
         guard !options.isEmpty else { show("No other local branches to merge."); return }
         prompt = Prompt(title: "Merge branch", description: "Merge a local branch into \(repo.branch).", placeholder: "", button: "Merge", options: options) { [weak self] name in self?.run(.merge(name), in: path) }
+    }
+
+    func prepareBranchDeletion(_ reference: Ref) {
+        guard let path = repo?.path, !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let plan = try await git.prepareBranchDeletion(path, reference: reference)
+                let remote = plan.remote
+                let place = remote.map { "remote \($0)" } ?? "this local repository"
+                let needsTypedConfirmation = plan.status == .unmerged
+                prompt = Prompt(title: remote == nil ? "Delete local branch?" : "Delete remote branch?",
+                    description: "Delete \(plan.branch) from \(place) at \(reference.commit.prefix(8)). \(plan.description) The other copy of the branch, if present, is unaffected.",
+                    placeholder: "Type \(plan.branch) to confirm", button: "Delete branch",
+                    confirms: !needsTypedConfirmation, requiredValue: needsTypedConfirmation ? plan.branch : nil) { [weak self] _ in
+                    self?.run(.deleteBranch(plan), in: path)
+                }
+            } catch { show(error.localizedDescription, error: true) }
+        }
     }
 
     func confirm(_ title: String, _ description: String, action: GitAction) {
