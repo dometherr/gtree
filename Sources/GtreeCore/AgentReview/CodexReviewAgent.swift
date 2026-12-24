@@ -1,8 +1,10 @@
 import Foundation
 import Darwin
 import Security
+import OSLog
 
 public struct CodexReviewAgent: ReviewAgent {
+    private static let logger = Logger(subsystem: "dev.gtree.workspace", category: "AIReview")
     private let executable: URL?
     private let requiresPublisherSignature: Bool
 
@@ -37,15 +39,22 @@ public struct CodexReviewAgent: ReviewAgent {
     public func respond(to input: AgentReviewInput, model: AgentReviewModel?) async throws -> AgentReviewOutput {
         try await run(timeout: 180) { connection in
             try input.validateForTransfer()
+            Self.logger.info("Review input admitted; files: \(input.context.files.count, privacy: .public)")
             try connection.initialize()
             let thread = try connection.startIsolatedThread(model: model)
             let encoded = try JSONEncoder().encode(input)
             guard encoded.count <= 400_000, let prompt = String(data: encoded, encoding: .utf8) else { throw AgentReviewFailure.sensitiveInput }
             let result = try connection.turn(thread: thread, prompt: prompt, model: model)
             guard let data = result.data(using: .utf8), data.count <= 240_000,
-                  let output = try? JSONDecoder().decode(AgentReviewOutput.self, from: data), !output.summary.isEmpty,
-                  output.findings.count <= 100 else { throw AgentReviewFailure.malformedResponse }
-            return output.constrained(to: input.context)
+                  let output = try? JSONDecoder().decode(AgentReviewOutput.self, from: data),
+                  !output.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  output.findings.count <= 100 else {
+                Self.logger.error("Review result failed structured decoding")
+                throw AgentReviewFailure.malformedResponse
+            }
+            let admitted = output.constrained(to: input.context)
+            Self.logger.info("Review result accepted; admitted findings: \(admitted.findings.count, privacy: .public)")
+            return admitted
         }
     }
 
@@ -68,7 +77,11 @@ public struct CodexReviewAgent: ReviewAgent {
                 return output
             } catch {
                 try control.check()
-                if let failure = error as? AgentReviewFailure { throw failure }
+                if let failure = error as? AgentReviewFailure {
+                    Self.logger.error("Codex request failed: \(String(describing: failure), privacy: .public)")
+                    throw failure
+                }
+                Self.logger.error("Codex request failed: transport")
                 throw AgentReviewFailure.unavailable
             }
         }
@@ -136,7 +149,9 @@ private final class CodexConnection {
     private var buffer = Data()
     private var nextID = 0
     private static let chatGPTEndpoint = "https://chatgpt.com/backend-api/"
-    private static let openAIEndpoint = "https://api.openai.com/v1"
+    // The built-in provider's explicit base URL overrides auth-mode routing.
+    // ChatGPT OAuth tokens belong on the Codex backend, not the API-key API.
+    private static let codexInferenceEndpoint = "https://chatgpt.com/backend-api/codex"
 
     init(executable: URL, directory: URL, control: CodexProcessControl) throws {
         self.directory = directory; self.control = control
@@ -144,7 +159,7 @@ private final class CodexConnection {
         process.arguments = ["app-server", "--forced-login-method", "chatgpt", "--stdio", "--log-dir", directory.path,
                              "--config", "model_provider=\"openai\"",
                              "--config", "chatgpt_base_url=\"\(Self.chatGPTEndpoint)\"",
-                             "--config", "openai_base_url=\"\(Self.openAIEndpoint)\""]
+                             "--config", "openai_base_url=\"\(Self.codexInferenceEndpoint)\""]
         process.currentDirectoryURL = directory
         process.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path,
                                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8", "TMPDIR": directory.path]
@@ -163,9 +178,18 @@ private final class CodexConnection {
         guard let config = configuration["config"] as? [String: Any],
               config["model_provider"] as? String == "openai",
               config["chatgpt_base_url"] as? String == Self.chatGPTEndpoint,
-              config["openai_base_url"] as? String == Self.openAIEndpoint,
+              config["openai_base_url"] as? String == Self.codexInferenceEndpoint,
               let providers = config["model_providers"] as? [String: Any],
               providers["openai"] == nil else { throw AgentReviewFailure.unsafeConfiguration }
+        // Confirm the provider actually uses the same first-party inference route.
+        // Reading the login state alone cannot detect a wrong inference endpoint.
+        let providerMetadata = try request("modelProvider/list", params: [:])
+        guard providerMetadata["defaultProviderId"] as? String == "openai",
+              let entries = providerMetadata["data"] as? [[String: Any]],
+              let provider = entries.first(where: { $0["id"] as? String == "openai" }),
+              provider["baseUrl"] as? String == Self.codexInferenceEndpoint else {
+            throw AgentReviewFailure.unsafeConfiguration
+        }
         let result = try request("account/read", params: ["refreshToken": false])
         guard let account = result["account"] as? [String: Any], account["type"] as? String == "chatgpt" else { throw AgentReviewFailure.signInRequired }
     }
@@ -240,19 +264,122 @@ private final class CodexConnection {
             parameters["model"] = model.model
             if let effort = model.defaultReasoningEffort { parameters["effort"] = effort }
         }
-        let response = try request("turn/start", params: parameters)
+        // Notifications can precede the JSON-RPC acknowledgement. Keep only
+        // this thread's turn events and cap the temporary collection.
+        var earlyEvents: [[String: Any]] = []
+        var earlyBytes = 0
+        let response = try request("turn/start", params: parameters) { event in
+            guard let method = event["method"] as? String,
+                  ["item/completed", "turn/completed", "error"].contains(method),
+                  let params = event["params"] as? [String: Any], params["threadId"] as? String == thread else { return }
+            earlyBytes += try JSONSerialization.data(withJSONObject: event).count
+            guard earlyEvents.count < 128, earlyBytes <= 4_000_000 else { throw AgentReviewFailure.malformedResponse }
+            earlyEvents.append(event)
+        }
         guard let turn = response["turn"] as? [String: Any], let turnID = turn["id"] as? String else { throw AgentReviewFailure.malformedResponse }
-        var message: String?
-        while true {
-            let event = try read()
-            if let method = event["method"] as? String, let params = event["params"] as? [String: Any] {
-                if method == "item/completed", params["turnId"] as? String == turnID,
-                   let item = params["item"] as? [String: Any], item["type"] as? String == "agentMessage" { message = item["text"] as? String }
-                if method == "turn/completed", let completed = params["turn"] as? [String: Any], completed["id"] as? String == turnID {
-                    guard completed["status"] as? String == "completed", let message else { throw AgentReviewFailure.malformedResponse }
-                    return message
-                }
+        var finalMessage: String?
+        var legacyMessage: String?
+        var partialMessage: String?
+        var providerError: AgentReviewFailure?
+
+        func record(_ item: [String: Any]) throws {
+            try Self.validateItem(item)
+            guard item["type"] as? String == "agentMessage", let text = item["text"] as? String,
+                  !text.isEmpty else { return }
+            if let moderation = item["moderation"] as? [String: Any], moderation["moderated"] as? Bool == true {
+                throw AgentReviewFailure.reviewRestricted
             }
+            guard text.utf8.count <= 240_000 else { throw AgentReviewFailure.malformedResponse }
+            switch item["phase"] as? String {
+            case "final_answer": finalMessage = text
+            case nil: legacyMessage = text
+            case "partial_answer": partialMessage = text
+            default: break // Commentary cannot be a review result.
+            }
+        }
+
+        func recordItems(in payload: [String: Any]) throws {
+            guard let rawItems = payload["items"] else { return }
+            guard let items = rawItems as? [[String: Any]] else { throw AgentReviewFailure.malformedResponse }
+            for item in items { try record(item) }
+        }
+
+        func finish(_ completed: [String: Any]) throws -> String? {
+            switch completed["status"] as? String {
+            case "failed":
+                throw Self.preferredFailure(Self.providerFailure(completed["error"] as? [String: Any]), previous: providerError)
+            case "interrupted": throw AgentReviewFailure.interrupted
+            case "completed":
+                // A partial-phase message is stable answer text in the current
+                // protocol. Use it only after successful turn completion and
+                // the same strict structured-output validation as every result.
+                guard let result = finalMessage ?? legacyMessage ?? partialMessage else { throw AgentReviewFailure.malformedResponse }
+                return result
+            default: return nil
+            }
+        }
+
+        // The acknowledgement and notifications may contain different parts of
+        // the same turn. Record both before resolving a successful completion.
+        try recordItems(in: turn)
+
+        func consume(_ event: [String: Any]) throws -> String? {
+            guard let method = event["method"] as? String, let params = event["params"] as? [String: Any],
+                  params["threadId"] as? String == thread else { return nil }
+            if method == "item/completed", params["turnId"] as? String == turnID,
+               let item = params["item"] as? [String: Any] { try record(item) }
+            if method == "error", params["turnId"] as? String == turnID, params["willRetry"] as? Bool == false {
+                providerError = Self.preferredFailure(Self.providerFailure(params["error"] as? [String: Any]), previous: providerError)
+            }
+            if method == "turn/completed", let completed = params["turn"] as? [String: Any], completed["id"] as? String == turnID {
+                try recordItems(in: completed)
+                guard let result = try finish(completed) else { throw AgentReviewFailure.malformedResponse }
+                return result
+            }
+            return nil
+        }
+        for event in earlyEvents { if let result = try consume(event) { return result } }
+        if let result = try finish(turn) { return result }
+        while true { if let result = try consume(read()) { return result } }
+    }
+
+    /// Keep a specific diagnosis when a later provider error is generic.
+    private static func preferredFailure(_ failure: AgentReviewFailure?, previous: AgentReviewFailure?) -> AgentReviewFailure {
+        if let failure, failure != .providerFailure { return failure }
+        return previous ?? .providerFailure
+    }
+
+    /// Map only known, structured error codes. Never expose raw messages or
+    /// provider payloads, which can include repository text and credentials.
+    private static func providerFailure(_ error: [String: Any]?) -> AgentReviewFailure? {
+        guard let info = error?["codexErrorInfo"] else { return nil }
+        if let code = info as? String {
+            switch code {
+            case "usageLimitExceeded", "sessionBudgetExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded": return .usageLimit
+            case "rateLimitExceeded": return .rateLimited
+            case "serverOverloaded", "flexUnavailable", "policyCapacityUnavailable": return .serverBusy
+            case "modelNotFound": return .modelUnavailable
+            case "contextWindowExceeded": return .contextTooLarge
+            case "unauthorized": return .providerUnauthorized
+            case "cyberPolicy", "bioPolicy", "misalignmentPolicyViolation", "inferenceHookDenied": return .reviewRestricted
+            default: return .providerFailure
+            }
+        }
+        if let details = info as? [String: Any] {
+            for key in ["httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"] {
+                guard let response = details[key] as? [String: Any], let status = response["httpStatusCode"] as? Int else { continue }
+                if status == 401 { return .providerUnauthorized }
+                if status == 429 { return .rateLimited }
+                if status == 503 { return .serverBusy }
+            }
+        }
+        return .providerFailure
+    }
+
+    private static func validateItem(_ item: [String: Any]) throws {
+        guard let type = item["type"] as? String,
+              ["userMessage", "agentMessage", "reasoning", "plan", "contextCompaction"].contains(type) else {
+            throw AgentReviewFailure.isolatedModeUnavailable
         }
     }
 
@@ -268,16 +395,20 @@ private final class CodexConnection {
         try? output.fileHandleForReading.close()
     }
 
-    private func request(_ method: String, params: [String: Any]) throws -> [String: Any] {
+    private func request(_ method: String, params: [String: Any], onNotification: (([String: Any]) throws -> Void)? = nil) throws -> [String: Any] {
         nextID += 1
         let id = nextID
         try send(["method": method, "id": id, "params": params])
         while true {
             let response = try read()
             if response["id"] as? Int == id, response["method"] == nil {
-                guard let result = response["result"] as? [String: Any] else { throw AgentReviewFailure.unavailable }
-                return result
+                if let result = response["result"] as? [String: Any] { return result }
+                if method == "turn/start", let error = response["error"] as? [String: Any] {
+                    throw Self.providerFailure(error["data"] as? [String: Any]) ?? .providerFailure
+                }
+                throw AgentReviewFailure.unavailable
             }
+            try onNotification?(response)
         }
     }
 
@@ -297,9 +428,8 @@ private final class CodexConnection {
                 guard let value = try JSONSerialization.jsonObject(with: line) as? [String: Any] else { throw AgentReviewFailure.malformedResponse }
                 if value["method"] != nil, value["id"] != nil { throw AgentReviewFailure.isolatedModeUnavailable }
                 if let method = value["method"] as? String, ["item/started", "item/completed"].contains(method),
-                   let params = value["params"] as? [String: Any], let item = params["item"] as? [String: Any],
-                   let type = item["type"] as? String, !["userMessage", "agentMessage", "reasoning", "plan", "contextCompaction"].contains(type) {
-                    throw AgentReviewFailure.isolatedModeUnavailable
+                   let params = value["params"] as? [String: Any], let item = params["item"] as? [String: Any] {
+                    try Self.validateItem(item)
                 }
                 return value
             }

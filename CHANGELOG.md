@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.7.1
+
+- Preserve structured review answers split between the turn acknowledgement and completion, and retain specific provider errors when a later error is generic.
+
+- Correct ChatGPT-authenticated automated review routing to the Codex inference endpoint. Verify the runtime provider route before sending any repository content.
+
+- Recover complete automated-review results across Codex notification ordering and terminal turn payloads. Distinguish usage, model, provider and response failures with sanitized local diagnostics.
+
+- Restore opening new local repositories with a native folder chooser that works independently of the macOS Open and Save Panel service, including path entry, multi-folder selection, and recoverable directory errors.
+
 ## 0.7.0
 
 - Make AI reviews context-aware with the patch and bounded full committed after-file when available. Review the exact diff and supplemental source in a resizable consent sheet, with explicit coverage and omission information.

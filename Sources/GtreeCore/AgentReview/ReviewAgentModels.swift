@@ -255,6 +255,7 @@ public struct AgentReviewOutput: Codable, Equatable, Sendable {
 
 public enum AgentReviewFailure: LocalizedError, Equatable, Sendable {
     case runtimeMissing, untrustedRuntime, unsafeConfiguration, signInRequired, isolatedModeUnavailable, unavailable, timedOut, malformedResponse, noReviewableContent, sensitiveInput
+    case usageLimit, rateLimited, serverBusy, modelUnavailable, contextTooLarge, reviewRestricted, interrupted, providerFailure, providerUnauthorized
     public var errorDescription: String? {
         switch self {
         case .runtimeMissing: "Install the supported Codex runtime to connect ChatGPT."
@@ -264,7 +265,16 @@ public enum AgentReviewFailure: LocalizedError, Equatable, Sendable {
         case .isolatedModeUnavailable: "This Codex runtime cannot start an isolated review. Update Codex to continue."
         case .unavailable: "The local Codex connection failed. Check the runtime and retry."
         case .timedOut: "The agent took too long to respond. Try a smaller review scope."
-        case .malformedResponse: "The agent returned an incomplete or unexpected result."
+        case .malformedResponse: "The agent completed the review without a valid structured result."
+        case .usageLimit: "ChatGPT reported that the account or session usage limit was reached."
+        case .rateLimited: "ChatGPT is rate limiting requests. Wait before trying again."
+        case .serverBusy: "The ChatGPT service is temporarily overloaded. Try again later."
+        case .modelUnavailable: "The selected review model is unavailable. Choose another model."
+        case .contextTooLarge: "The selected review context exceeds the model’s limit. Choose a smaller scope."
+        case .reviewRestricted: "The provider declined this review under its policy."
+        case .interrupted: "The review was interrupted before the agent finished."
+        case .providerFailure: "The ChatGPT provider could not complete the review. Check the connection and retry."
+        case .providerUnauthorized: "ChatGPT rejected review authorization. Check your connected ChatGPT account and retry."
         case .noReviewableContent: "No reviewable text remains after filtering sensitive and oversized files."
         case .sensitiveInput: "The request appears to contain credentials or is too large. Edit the request before sending it."
         }

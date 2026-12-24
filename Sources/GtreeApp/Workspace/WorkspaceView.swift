@@ -29,6 +29,9 @@ struct WorkspaceView: View {
         .preferredColorScheme(.dark)
         .compactScrollbars()
         .frame(minWidth: 850, minHeight: 560)
+        .sheet(isPresented: $model.showingRepositoryPicker) {
+            RepositoryFolderPicker(startingAt: model.repositoryPickerStart, onOpen: model.openRepositories)
+        }
         .sheet(item: $model.prompt) { prompt in PromptView(prompt: prompt) }
         .sheet(item: $model.branchPrompt) { prompt in BranchPromptView(prompt: prompt) }
         .onChange(of: model.repo?.path, initial: true) { _, path in terminals.selectRepository(path) }
