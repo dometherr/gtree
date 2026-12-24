@@ -26,6 +26,7 @@ struct NativeDiffEditor: NSViewRepresentable {
     var markerStyles: [Int: ReviewLineMarker] = [:]
     var reviewThreads: [Int: [InlineReviewItem]] = [:]
     var onReviewMarker: ((Int) -> Void)? = nil
+    var accessibilityName: String? = nil
     @Binding var selection: Set<Int>
     @Environment(\.translucentWorkspace) private var translucent
 
@@ -49,7 +50,7 @@ struct NativeDiffEditor: NSViewRepresentable {
             .foregroundColor: NSColor.white
         ]
         editor.delegate = context.coordinator
-        editor.setAccessibilityLabel(source ? "File contents" : "Diff text")
+        editor.setAccessibilityLabel(accessibilityName ?? (source ? "File contents" : "Diff text"))
         scroll.documentView = editor
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.didScroll(_:)), name: NSScrollView.didLiveScrollNotification, object: scroll)
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.didScroll(_:)), name: NSScrollView.didEndLiveScrollNotification, object: scroll)
