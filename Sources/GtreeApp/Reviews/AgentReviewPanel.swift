@@ -339,7 +339,9 @@ struct AgentTransferConsent: View {
             }.frame(minHeight: 220, idealHeight: 370, maxHeight: .infinity)
             VStack(alignment: .leading, spacing: 4) {
                 if isLocal {
-                    Text("Staged compares HEAD to the index. Unstaged compares the index to the working file. Untracked shows new text.")
+                    Text(input.purpose == .conflict
+                         ? "This request includes the conflict versions shown above. A suggestion can be copied into the local editor for review."
+                         : "Staged compares HEAD to the index. Unstaged compares the index to the working file. Untracked shows new text.")
                         .font(.system(size: 11)).foregroundStyle(Theme.secondary)
                 } else if diffCount > 0 {
                     Text("\(contextualCount) of \(diffCount) patches include the full committed after-file. Other patches have diff context only.")

@@ -39,7 +39,8 @@ struct OperationControls: View {
         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 9))
         .sheet(item: $conflict) { selection in
-            ConflictResolverView(git: model.git, repository: repository, path: selection.path, refresh: model.refresh)
+            ConflictResolverView(git: model.git, repository: repository, path: selection.path,
+                                 connection: model.agentConnection, refresh: model.refresh)
         }
         .sheet(item: $messagePrompt) { prompt in RebaseMessageView(prompt: prompt) }
         .confirmationDialog("Confirm Git operation", isPresented: Binding(

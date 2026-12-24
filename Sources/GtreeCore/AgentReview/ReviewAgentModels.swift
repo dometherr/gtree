@@ -1,6 +1,6 @@
 import Foundation
 
-public enum AgentReviewPurpose: String, Codable, Sendable { case review, question, draft }
+public enum AgentReviewPurpose: String, Codable, Sendable { case review, question, draft, conflict }
 
 public struct AgentReviewFile: Codable, Equatable, Sendable {
     public enum Format: String, Codable, Sendable { case source, unifiedDiff, selectedLines }
