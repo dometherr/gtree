@@ -178,9 +178,12 @@ struct AgentReviewTests {
             elif method == 'initialized': pass
             elif method == 'config/read':
                 assert 'chatgpt_base_url="https://chatgpt.com/backend-api/"' in sys.argv
-                assert 'openai_base_url="https://api.openai.com/v1"' in sys.argv
+                assert 'openai_base_url="https://chatgpt.com/backend-api/codex"' in sys.argv
                 endpoint = 'https://example.invalid/' if 'unsafe-config' in sys.argv[0] else 'https://chatgpt.com/backend-api/'
-                emit({'id':ident,'result':{'config':{'model_provider':'openai','chatgpt_base_url':endpoint,'openai_base_url':'https://api.openai.com/v1','model_providers':{}}}})
+                emit({'id':ident,'result':{'config':{'model_provider':'openai','chatgpt_base_url':endpoint,'openai_base_url':'https://chatgpt.com/backend-api/codex','model_providers':{}}}})
+            elif method == 'modelProvider/list':
+                route='https://api.openai.com/v1' if 'wrong-provider-route' in sys.argv[0] else 'https://chatgpt.com/backend-api/codex'
+                emit({'id':ident,'result':{'defaultProviderId':'openai','data':[{'id':'openai','baseUrl':route}]}})
             elif method == 'account/read': emit({'id':ident,'result':{'account':{'type':'chatgpt'}}})
             elif method == 'model/list':
                 assert params['modelProvider']=='openai' and not params['includeHidden']
@@ -202,7 +205,7 @@ struct AgentReviewTests {
                 if 'unsafe-roots' in sys.argv[0]: result['runtimeWorkspaceRoots']=['/']
                 emit({'id':ident,'result':result})
             elif method == 'turn/start':
-                assert not any(x in sys.argv[0] for x in ('missing-isolation','false-isolation','unsafe-roots','unsafe-config'))
+                assert not any(x in sys.argv[0] for x in ('missing-isolation','false-isolation','unsafe-roots','unsafe-config','wrong-provider-route'))
                 assert params['sandboxPolicy']=={'type':'readOnly','networkAccess':False} and params['environments']==[]
                 assert params['model']=='fixture-deep' and params['effort']=='high'
                 context=json.loads(params['input'][0]['text']); assert context['context']['files'][0]['path']=='README.md'
@@ -229,6 +232,7 @@ struct AgentReviewTests {
                 if mode == 'legacy-answer': completed_turn(items=[{'type':'agentMessage','text':json.dumps(answer)}]); continue
                 if mode == 'unexpected-terminal-tool': completed_turn(items=[item,{'type':'commandExecution'}]); continue
                 if mode == 'failed-usage': completed_turn('failed',error={'codexErrorInfo':'usageLimitExceeded','message':'untrusted test details'}); continue
+                if mode == 'failed-authorization': completed_turn('failed',error={'codexErrorInfo':'unauthorized','message':'untrusted test details'}); continue
                 if mode == 'failed-rate':
                     emit({'method':'error','params':{'threadId':'fixture-thread','turnId':'fixture-turn','willRetry':False,'error':{'codexErrorInfo':{'responseStreamConnectionFailed':{'httpStatusCode':429}},'message':'private fixture details'}}})
                     completed_turn('failed'); continue
@@ -261,7 +265,7 @@ struct AgentReviewTests {
         }
         let rejectedResults: [(String, AgentReviewFailure)] = [
             ("unexpected-terminal-tool", .isolatedModeUnavailable), ("failed-usage", .usageLimit),
-            ("failed-rate", .rateLimited), ("interrupted", .interrupted), ("unrelated-thread", .malformedResponse),
+            ("failed-rate", .rateLimited), ("failed-authorization", .providerUnauthorized), ("interrupted", .interrupted), ("unrelated-thread", .malformedResponse),
             ("commentary-only", .malformedResponse), ("invalid-json", .malformedResponse)
         ]
         for (name, failure) in rejectedResults {
@@ -272,12 +276,12 @@ struct AgentReviewTests {
                 try await CodexReviewAgent(executable: rejected).respond(to: AgentReviewInput(purpose: .review, context: context), model: selected)
             }
         }
-        for name in ["missing-isolation", "false-isolation", "unsafe-roots", "unsafe-config"] {
+        for name in ["missing-isolation", "false-isolation", "unsafe-roots", "unsafe-config", "wrong-provider-route"] {
             let rejected = directory.appendingPathComponent(name)
             try script.write(to: rejected, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rejected.path)
             let invalidAgent = CodexReviewAgent(executable: rejected)
-            let failure: AgentReviewFailure = name == "unsafe-config" ? .unsafeConfiguration : .isolatedModeUnavailable
+            let failure: AgentReviewFailure = ["unsafe-config", "wrong-provider-route"].contains(name) ? .unsafeConfiguration : .isolatedModeUnavailable
             await #expect(throws: failure) {
                 try await invalidAgent.respond(to: AgentReviewInput(purpose: .review, context: context), model: selected)
             }

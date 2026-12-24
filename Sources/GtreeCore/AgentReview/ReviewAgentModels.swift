@@ -255,7 +255,7 @@ public struct AgentReviewOutput: Codable, Equatable, Sendable {
 
 public enum AgentReviewFailure: LocalizedError, Equatable, Sendable {
     case runtimeMissing, untrustedRuntime, unsafeConfiguration, signInRequired, isolatedModeUnavailable, unavailable, timedOut, malformedResponse, noReviewableContent, sensitiveInput
-    case usageLimit, rateLimited, serverBusy, modelUnavailable, contextTooLarge, reviewRestricted, interrupted, providerFailure
+    case usageLimit, rateLimited, serverBusy, modelUnavailable, contextTooLarge, reviewRestricted, interrupted, providerFailure, providerUnauthorized
     public var errorDescription: String? {
         switch self {
         case .runtimeMissing: "Install the supported Codex runtime to connect ChatGPT."
@@ -274,6 +274,7 @@ public enum AgentReviewFailure: LocalizedError, Equatable, Sendable {
         case .reviewRestricted: "The provider declined this review under its policy."
         case .interrupted: "The review was interrupted before the agent finished."
         case .providerFailure: "The ChatGPT provider could not complete the review. Check the connection and retry."
+        case .providerUnauthorized: "ChatGPT rejected review authorization. Check your connected ChatGPT account and retry."
         case .noReviewableContent: "No reviewable text remains after filtering sensitive and oversized files."
         case .sensitiveInput: "The request appears to contain credentials or is too large. Edit the request before sending it."
         }

@@ -4,6 +4,8 @@
 
 ## 0.7.1
 
+- Correct ChatGPT-authenticated automated review routing to the Codex inference endpoint. Verify the runtime provider route before sending any repository content.
+
 - Recover complete automated-review results across Codex notification ordering and terminal turn payloads. Distinguish usage, model, provider and response failures with sanitized local diagnostics.
 
 - Restore opening new local repositories with a native folder chooser that works independently of the macOS Open and Save Panel service, including path entry, multi-folder selection, and recoverable directory errors.

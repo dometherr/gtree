@@ -149,7 +149,9 @@ private final class CodexConnection {
     private var buffer = Data()
     private var nextID = 0
     private static let chatGPTEndpoint = "https://chatgpt.com/backend-api/"
-    private static let openAIEndpoint = "https://api.openai.com/v1"
+    // The built-in provider's explicit base URL overrides auth-mode routing.
+    // ChatGPT OAuth tokens belong on the Codex backend, not the API-key API.
+    private static let codexInferenceEndpoint = "https://chatgpt.com/backend-api/codex"
 
     init(executable: URL, directory: URL, control: CodexProcessControl) throws {
         self.directory = directory; self.control = control
@@ -157,7 +159,7 @@ private final class CodexConnection {
         process.arguments = ["app-server", "--forced-login-method", "chatgpt", "--stdio", "--log-dir", directory.path,
                              "--config", "model_provider=\"openai\"",
                              "--config", "chatgpt_base_url=\"\(Self.chatGPTEndpoint)\"",
-                             "--config", "openai_base_url=\"\(Self.openAIEndpoint)\""]
+                             "--config", "openai_base_url=\"\(Self.codexInferenceEndpoint)\""]
         process.currentDirectoryURL = directory
         process.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path,
                                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8", "TMPDIR": directory.path]
@@ -176,9 +178,18 @@ private final class CodexConnection {
         guard let config = configuration["config"] as? [String: Any],
               config["model_provider"] as? String == "openai",
               config["chatgpt_base_url"] as? String == Self.chatGPTEndpoint,
-              config["openai_base_url"] as? String == Self.openAIEndpoint,
+              config["openai_base_url"] as? String == Self.codexInferenceEndpoint,
               let providers = config["model_providers"] as? [String: Any],
               providers["openai"] == nil else { throw AgentReviewFailure.unsafeConfiguration }
+        // Confirm the provider actually uses the same first-party inference route.
+        // Reading the login state alone cannot detect a wrong inference endpoint.
+        let providerMetadata = try request("modelProvider/list", params: [:])
+        guard providerMetadata["defaultProviderId"] as? String == "openai",
+              let entries = providerMetadata["data"] as? [[String: Any]],
+              let provider = entries.first(where: { $0["id"] as? String == "openai" }),
+              provider["baseUrl"] as? String == Self.codexInferenceEndpoint else {
+            throw AgentReviewFailure.unsafeConfiguration
+        }
         let result = try request("account/read", params: ["refreshToken": false])
         guard let account = result["account"] as? [String: Any], account["type"] as? String == "chatgpt" else { throw AgentReviewFailure.signInRequired }
     }
@@ -342,7 +353,7 @@ private final class CodexConnection {
             case "serverOverloaded", "flexUnavailable", "policyCapacityUnavailable": return .serverBusy
             case "modelNotFound": return .modelUnavailable
             case "contextWindowExceeded": return .contextTooLarge
-            case "unauthorized": return .signInRequired
+            case "unauthorized": return .providerUnauthorized
             case "cyberPolicy", "bioPolicy", "misalignmentPolicyViolation", "inferenceHookDenied": return .reviewRestricted
             default: return .providerFailure
             }
@@ -350,7 +361,7 @@ private final class CodexConnection {
         if let details = info as? [String: Any] {
             for key in ["httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"] {
                 guard let response = details[key] as? [String: Any], let status = response["httpStatusCode"] as? Int else { continue }
-                if status == 401 { return .signInRequired }
+                if status == 401 { return .providerUnauthorized }
                 if status == 429 { return .rateLimited }
                 if status == 503 { return .serverBusy }
             }
