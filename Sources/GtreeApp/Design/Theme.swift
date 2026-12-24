@@ -33,12 +33,14 @@ struct SoftButton: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var active = false
     var compact = false
+    var minimumHeight: CGFloat? = nil
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: compact ? 11 : 12, weight: .medium))
             .foregroundStyle(active ? Theme.accent : Theme.secondary)
             .padding(.horizontal, compact ? 8 : 11)
             .padding(.vertical, compact ? 6 : 8)
+            .frame(minHeight: minimumHeight)
             .background(configuration.isPressed ? Theme.soft : active ? Theme.accent.opacity(0.08) : Theme.panelRaised, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? Theme.accent.opacity(0.28) : Theme.border, lineWidth: 1))
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
@@ -50,12 +52,14 @@ struct SoftButton: ButtonStyle {
 struct AccentButton: ButtonStyle {
     @Environment(\.isEnabled) var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var minimumHeight: CGFloat? = nil
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(enabled ? Color(hex: 0x09241A) : Theme.muted)
             .padding(.vertical, 10)
             .padding(.horizontal, 13)
+            .frame(minHeight: minimumHeight)
             .background(enabled ? Theme.accent.opacity(configuration.isPressed ? 0.76 : 1) : Theme.soft, in: RoundedRectangle(cornerRadius: 8))
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: configuration.isPressed)
