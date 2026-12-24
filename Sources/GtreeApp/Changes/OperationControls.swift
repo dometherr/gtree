@@ -8,6 +8,7 @@ struct OperationControls: View {
     let showsResolver: Bool
     @State private var conflict: ConflictSelection?
     @State private var confirmation: GitOperationAction?
+    @State private var messagePrompt: Prompt?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
@@ -40,6 +41,7 @@ struct OperationControls: View {
         .sheet(item: $conflict) { selection in
             ConflictResolverView(git: model.git, repository: repository, path: selection.path, refresh: model.refresh)
         }
+        .sheet(item: $messagePrompt) { prompt in RebaseMessageView(prompt: prompt) }
         .confirmationDialog("Confirm Git operation", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
         ), titleVisibility: .visible) {
@@ -64,7 +66,7 @@ struct OperationControls: View {
                 }
             }
         }
-        Button("Continue") { model.run(.operation(state, .proceed), in: repository) }
+        Button(state.messageEdit == nil ? "Continue" : "Edit Message…", action: proceed)
             .buttonStyle(AccentButton()).disabled(!state.paths.isEmpty)
         if state.kind == .rebase {
             Button("Skip Commit") { confirmation = .skip }.buttonStyle(SoftButton(compact: true))
@@ -75,5 +77,43 @@ struct OperationControls: View {
     private struct ConflictSelection: Identifiable {
         let path: String
         var id: String { path }
+    }
+
+    private func proceed() {
+        guard let edit = state.messageEdit else {
+            model.run(.operation(state, .proceed), in: repository)
+            return
+        }
+        let message: String
+        switch edit {
+        case .reword(let original), .squash(let original): message = original
+        }
+        messagePrompt = Prompt(title: "Rebase Commit Message", description: "Review the commit message before continuing.",
+                               placeholder: message, button: "Continue") { edited in
+            model.run(.operation(state, .proceed, message: edited), in: repository)
+        }
+    }
+}
+
+private struct RebaseMessageView: View {
+    let prompt: Prompt
+    @Environment(\.dismiss) private var dismiss
+    @State private var message = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(prompt.title).font(.title2.bold())
+            Text(prompt.description).foregroundStyle(Theme.secondary)
+            TextEditor(text: $message).font(.body.monospaced())
+                .frame(minHeight: 180).accessibilityLabel("Commit message")
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.buttonStyle(SoftButton()).keyboardShortcut(.cancelAction)
+                Button(prompt.button) { prompt.execute(message); dismiss() }
+                    .buttonStyle(AccentButton()).disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(18).frame(width: 520).background(Theme.panel)
+        .onAppear { message = prompt.placeholder }
     }
 }

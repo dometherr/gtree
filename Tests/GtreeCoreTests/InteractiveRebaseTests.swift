@@ -1,0 +1,92 @@
+import Foundation
+import Testing
+@testable import GtreeCore
+
+struct InteractiveRebaseTests {
+    @Test func reordersAndDropsOnlySelectedCommits() async throws {
+        let git = GitService()
+        let (root, base) = try await fixture(git)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plan = try await git.interactiveRebasePlan(root, base: base)
+        var todo = Array(plan.instructions.reversed())
+        todo[1].action = .drop
+        _ = try await git.perform(root, .interactiveRebase(plan, todo))
+        #expect(try await git.operationState(root) == nil)
+        #expect(try await git.git(root, ["log", "--format=%s", "-3"]) == "First\nThird\nBase\n")
+        #expect(try await git.git(root, ["rev-parse", "refs/heads/other"]) == plan.head + "\n")
+        await #expect(throws: GitFailure.self) { try await git.perform(root, .interactiveRebase(plan, todo)) }
+    }
+
+    @Test func pausesForRewordAndSquashMessages() async throws {
+        let git = GitService()
+        let (root, base) = try await fixture(git)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plan = try await git.interactiveRebasePlan(root, base: base)
+        var todo = plan.instructions
+        todo[0].action = .reword
+        todo[1].action = .squash
+        _ = try await git.perform(root, .interactiveRebase(plan, todo))
+        let firstStop = try #require(await git.operationState(root))
+        if case .reword(let message) = firstStop.messageEdit {
+            #expect(message.trimmingCharacters(in: .newlines) == "First")
+        } else {
+            Issue.record("Expected a native reword message stop.")
+        }
+        _ = try await git.perform(root, .operation(firstStop, .proceed, message: "Edited first"))
+        let secondStop = try #require(await git.operationState(root))
+        if case .squash(let proposed) = secondStop.messageEdit {
+            #expect(proposed.contains("Edited first") && proposed.contains("Second"))
+        } else {
+            Issue.record("Expected a native squash message stop.")
+        }
+        _ = try await git.perform(root, .operation(secondStop, .proceed, message: "Combined first and second"))
+        #expect(try await git.operationState(root) == nil)
+        #expect(try await git.git(root, ["log", "--format=%s", "-3"]) == "Third\nCombined first and second\nBase\n")
+    }
+
+    @Test func resumesConflictsAndCanAbortAReorderedPlan() async throws {
+        let git = GitService()
+        let (root, base) = try await fixture(git, conflicting: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plan = try await git.interactiveRebasePlan(root, base: base)
+        let todo = Array(plan.instructions.reversed())
+        _ = try await git.perform(root, .interactiveRebase(plan, todo))
+        var state = try #require(await git.operationState(root))
+        #expect(state.kind == .rebase)
+        #expect(state.paths == ["work.txt"])
+        _ = try await git.perform(root, .operation(state, .abort))
+        #expect(try await git.headSummary(root).id == plan.head)
+        _ = try await git.perform(root, .interactiveRebase(plan, todo))
+        let conflict = try await git.conflictSnapshot(root, path: "work.txt")
+        try await git.saveConflict(root, snapshot: conflict, text: "reordered\n")
+        let saved = try await git.conflictSnapshot(root, path: "work.txt")
+        try await git.stageConflict(root, snapshot: saved)
+        state = try #require(await git.operationState(root))
+        _ = try await git.perform(root, .operation(state, .proceed))
+        state = try #require(await git.operationState(root))
+        _ = try await git.perform(root, .operation(state, .skip))
+        state = try #require(await git.operationState(root))
+        _ = try await git.perform(root, .operation(state, .skip))
+        #expect(try await git.operationState(root) == nil)
+        #expect(try await git.git(root, ["show", "HEAD:work.txt"]) == "reordered\n")
+    }
+
+    private func fixture(_ git: GitService, conflicting: Bool = false) async throws -> (URL, String) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        _ = try await git.git(root, ["init", "-b", "main"])
+        _ = try await git.git(root, ["config", "user.name", "Gtree Tests"])
+        _ = try await git.git(root, ["config", "user.email", "test@example.test"])
+        _ = try await git.git(root, ["config", "commit.gpgsign", "false"])
+        _ = try await git.git(root, ["commit", "--allow-empty", "-m", "Base"])
+        let base = try await git.headSummary(root).id
+        for name in ["First", "Second", "Third"] {
+            try (name + "\n").write(to: root.appendingPathComponent(conflicting ? "work.txt" : name),
+                                      atomically: true, encoding: .utf8)
+            _ = try await git.perform(root, .stageAll)
+            _ = try await git.perform(root, .commit(name))
+        }
+        _ = try await git.git(root, ["branch", "other"])
+        return (root, base)
+    }
+}

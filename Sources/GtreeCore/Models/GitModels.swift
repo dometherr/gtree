@@ -99,7 +99,8 @@ public struct GitResult: Sendable {
 public enum GitAction: Sendable {
     case stage([String]), unstage([String]), stageAll, commit(String)
     case amend(CommitAmendPlan, includeStaged: Bool, message: String?)
-    case operation(GitOperationState, GitOperationAction)
+    case operation(GitOperationState, GitOperationAction, message: String? = nil)
+    case interactiveRebase(InteractiveRebasePlan, [RebaseInstruction])
     case branch(String, String?), switchBranch(String), merge(String)
     case deleteBranch(BranchDeletionPlan)
     case fetch, fetchRemote(String), pull, push, stash(String), stashApply(String)
