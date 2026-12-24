@@ -4,6 +4,8 @@
 
 ## 0.7.1
 
+- Preserve structured review answers split between the turn acknowledgement and completion, and retain specific provider errors when a later error is generic.
+
 - Correct ChatGPT-authenticated automated review routing to the Codex inference endpoint. Verify the runtime provider route before sending any repository content.
 
 - Recover complete automated-review results across Codex notification ordering and terminal turn payloads. Distinguish usage, model, provider and response failures with sanitized local diagnostics.

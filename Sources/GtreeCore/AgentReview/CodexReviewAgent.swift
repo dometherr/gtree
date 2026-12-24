@@ -277,10 +277,6 @@ private final class CodexConnection {
             earlyEvents.append(event)
         }
         guard let turn = response["turn"] as? [String: Any], let turnID = turn["id"] as? String else { throw AgentReviewFailure.malformedResponse }
-        if let rawItems = turn["items"] {
-            guard let items = rawItems as? [[String: Any]] else { throw AgentReviewFailure.malformedResponse }
-            for item in items { try Self.validateItem(item) }
-        }
         var finalMessage: String?
         var legacyMessage: String?
         var partialMessage: String?
@@ -302,16 +298,18 @@ private final class CodexConnection {
             }
         }
 
+        func recordItems(in payload: [String: Any]) throws {
+            guard let rawItems = payload["items"] else { return }
+            guard let items = rawItems as? [[String: Any]] else { throw AgentReviewFailure.malformedResponse }
+            for item in items { try record(item) }
+        }
+
         func finish(_ completed: [String: Any]) throws -> String? {
             switch completed["status"] as? String {
             case "failed":
-                throw Self.providerFailure(completed["error"] as? [String: Any]) ?? providerError ?? .providerFailure
+                throw Self.preferredFailure(Self.providerFailure(completed["error"] as? [String: Any]), previous: providerError)
             case "interrupted": throw AgentReviewFailure.interrupted
             case "completed":
-                if let rawItems = completed["items"] {
-                    guard let items = rawItems as? [[String: Any]] else { throw AgentReviewFailure.malformedResponse }
-                    for item in items { try record(item) }
-                }
                 // A partial-phase message is stable answer text in the current
                 // protocol. Use it only after successful turn completion and
                 // the same strict structured-output validation as every result.
@@ -321,17 +319,20 @@ private final class CodexConnection {
             }
         }
 
-        // A server may return an already terminal turn in the acknowledgement.
-        // Process queued events first so a final message arriving before it is retained.
+        // The acknowledgement and notifications may contain different parts of
+        // the same turn. Record both before resolving a successful completion.
+        try recordItems(in: turn)
+
         func consume(_ event: [String: Any]) throws -> String? {
             guard let method = event["method"] as? String, let params = event["params"] as? [String: Any],
                   params["threadId"] as? String == thread else { return nil }
             if method == "item/completed", params["turnId"] as? String == turnID,
                let item = params["item"] as? [String: Any] { try record(item) }
             if method == "error", params["turnId"] as? String == turnID, params["willRetry"] as? Bool == false {
-                providerError = Self.providerFailure(params["error"] as? [String: Any]) ?? .providerFailure
+                providerError = Self.preferredFailure(Self.providerFailure(params["error"] as? [String: Any]), previous: providerError)
             }
             if method == "turn/completed", let completed = params["turn"] as? [String: Any], completed["id"] as? String == turnID {
+                try recordItems(in: completed)
                 guard let result = try finish(completed) else { throw AgentReviewFailure.malformedResponse }
                 return result
             }
@@ -340,6 +341,12 @@ private final class CodexConnection {
         for event in earlyEvents { if let result = try consume(event) { return result } }
         if let result = try finish(turn) { return result }
         while true { if let result = try consume(read()) { return result } }
+    }
+
+    /// Keep a specific diagnosis when a later provider error is generic.
+    private static func preferredFailure(_ failure: AgentReviewFailure?, previous: AgentReviewFailure?) -> AgentReviewFailure {
+        if let failure, failure != .providerFailure { return failure }
+        return previous ?? .providerFailure
     }
 
     /// Map only known, structured error codes. Never expose raw messages or
