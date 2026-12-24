@@ -13,10 +13,15 @@ struct ConflictResolverView: View {
     @State private var snapshot: ConflictSnapshot?
     @State private var side: Side = .current
     @State private var sourceLines: [Side: [DiffLine]] = [:]
+    @State private var lineMatches = ConflictLineMatches(base: nil, current: nil, incoming: nil)
     @State private var scrollCache = DiffScrollCache()
     @State private var wrapVersions = true
+    @State private var versionHeight = 266.0
+    @State private var baseWidth: Double?
+    @State private var currentWidth: Double?
     @State private var result = ""
     @State private var deleteResult = false
+    @State private var confirmingRemoval = false
     @State private var busy = false
     @State private var readyToStage = false
     @State private var error: String?
@@ -28,14 +33,18 @@ struct ConflictResolverView: View {
             divider
             if let snapshot {
                 GeometryReader { geometry in
-                    let comparisonMinimum = min(220, max(150, geometry.size.height * 0.34))
-                    VSplitView {
-                        versions(snapshot).frame(minHeight: comparisonMinimum, idealHeight: comparisonMinimum + 28)
-                        resolutionEditor.frame(minHeight: 230, idealHeight: 390, maxHeight: .infinity)
-                            .layoutPriority(1)
+                    let lower = min(185, max(125, geometry.size.height * 0.34))
+                    let upper = max(lower, geometry.size.height - 225)
+                    let height = min(max(versionHeight, lower), upper)
+                    VStack(spacing: 0) {
+                        versions(snapshot).frame(height: height)
+                        PaneDivider(width: $versionHeight, renderedWidth: height, direction: -1,
+                                    minimum: lower, maximum: upper, defaultWidth: 266, axis: .vertical,
+                                    accessibilityName: "Resize versions and result")
+                        resolutionEditor(snapshot).frame(maxHeight: .infinity)
                     }
                 }
-                .padding(10)
+                .padding(.horizontal, 14).padding(.vertical, 10)
                 .frame(maxHeight: .infinity)
             } else {
                 if busy {
@@ -53,14 +62,22 @@ struct ConflictResolverView: View {
             divider
             footer
         }
-        .frame(minWidth: 600, idealWidth: 1160, maxWidth: .infinity,
-               minHeight: 540, idealHeight: 750, maxHeight: .infinity)
+        .frame(minWidth: 620, idealWidth: 1320, maxWidth: .infinity,
+               minHeight: 560, idealHeight: 860, maxHeight: .infinity)
         .background(Theme.panel)
-        .background(ResizableSheet(minimum: NSSize(width: 600, height: 540),
-                                   initial: NSSize(width: 1160, height: 750)))
+        .background(ResizableSheet(minimum: NSSize(width: 620, height: 560),
+                                   initial: NSSize(width: 1320, height: 860)))
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(busy)
         .task { await load() }
+        .confirmationDialog("Resolve by removing this file?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+            Button("Use Removal for Result", role: .destructive) {
+                deleteResult = true
+                readyToStage = false
+            }
+        } message: {
+            Text("Saving this result removes the file from the working tree. Stage Removal then records the deletion as the conflict resolution.")
+        }
         .sheet(item: $suggestion) { suggestion in
             ConflictSuggestionView(snapshot: suggestion.snapshot, input: suggestion.input,
                                    repository: repository, git: git, connection: connection) { suggested in
@@ -134,9 +151,7 @@ struct ConflictResolverView: View {
                     }
                 }.padding(.horizontal, 5)
                 if wide {
-                    HStack(spacing: 8) {
-                        ForEach(Side.allCases, id: \.self) { version in versionPane(version, snapshot: snapshot) }
-                    }
+                    versionColumns(snapshot, width: geometry.size.width)
                 } else {
                     versionPane(side, snapshot: snapshot)
                 }
@@ -144,13 +159,40 @@ struct ConflictResolverView: View {
         }
     }
 
+    private func versionColumns(_ snapshot: ConflictSnapshot, width: CGFloat) -> some View {
+        let available = width - 20
+        let minimum = 220.0
+        let equal = available / 3
+        let base = min(max(baseWidth ?? equal, minimum), available - 2 * minimum)
+        let current = min(max(currentWidth ?? equal, minimum), available - base - minimum)
+        return HStack(spacing: 0) {
+            versionPane(.base, snapshot: snapshot).frame(width: base)
+            PaneDivider(width: Binding(get: { base }, set: { baseWidth = $0 }), renderedWidth: base,
+                        direction: 1, minimum: minimum, maximum: available - current - minimum,
+                        defaultWidth: equal, accessibilityName: "Resize Base version")
+            versionPane(.current, snapshot: snapshot).frame(width: current)
+            PaneDivider(width: Binding(get: { current }, set: { currentWidth = $0 }), renderedWidth: current,
+                        direction: 1, minimum: minimum, maximum: available - base - minimum,
+                        defaultWidth: equal, accessibilityName: "Resize Current and Incoming versions")
+            versionPane(.incoming, snapshot: snapshot)
+        }
+    }
+
     private func versionPane(_ version: Side, snapshot: ConflictSnapshot) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 7) {
-                Text(version.rawValue).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(version.rawValue).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text(versionDetail(version, snapshot: snapshot)).font(.system(size: 10))
+                        .foregroundStyle(Theme.secondary).lineLimit(1)
+                }
                 Spacer(minLength: 2)
-                Button("Use \(version.rawValue)") { useVersion(version, from: snapshot) }
+                if version != .base || snapshot.base != nil {
+                    Button(sideText(version, from: snapshot) == nil ? "Use Removal…" : "Use \(version.rawValue)") {
+                        useVersion(version, from: snapshot)
+                    }
                     .buttonStyle(SoftButton(compact: true)).disabled(busy)
+                }
             }
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background(Theme.panelRaised)
@@ -158,7 +200,8 @@ struct ConflictResolverView: View {
             if let lines = sourceLines[version] {
                 NativeDiffEditor(lines: lines, source: true, wrap: wrapVersions, scrollKey: version.rawValue,
                                  scrollCache: scrollCache, syntax: SourceSyntax(path: path),
-                                 accessibilityName: "\(version.rawValue) file contents", selection: .constant([]))
+                                 accessibilityName: "\(version.rawValue) file contents",
+                                 sourceLineMatches: versionMatches(version), selection: .constant([]))
             } else {
                 Label("File absent", systemImage: "doc.badge.minus")
                     .font(.system(size: 12)).foregroundStyle(Theme.secondary)
@@ -170,36 +213,86 @@ struct ConflictResolverView: View {
         .clipShape(RoundedRectangle(cornerRadius: 9))
     }
 
-    private var resolutionEditor: some View {
+    private func versionDetail(_ version: Side, snapshot: ConflictSnapshot) -> String {
+        switch version {
+        case .base: "Common ancestor"
+        case .current: snapshot.operation.kind == .rebase ? "History being rebased onto" : "HEAD before merge"
+        case .incoming: snapshot.operation.kind == .rebase ? "Commit being replayed" : "Changes being merged"
+        }
+    }
+
+    private func versionMatches(_ version: Side) -> [Int: ConflictLineMatch] {
+        switch version {
+        case .base: [:]
+        case .current: Dictionary(uniqueKeysWithValues: lineMatches.current.map { ($0, .current) })
+        case .incoming: Dictionary(uniqueKeysWithValues: lineMatches.incoming.map { ($0, .incoming) })
+        }
+    }
+
+    private func resolutionEditor(_ snapshot: ConflictSnapshot) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: "square.and.pencil").foregroundStyle(Theme.accent)
-                Text("Result").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Result").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text("Working file resolution").font(.system(size: 10)).foregroundStyle(Theme.secondary)
+                }
                 Spacer()
-                Toggle("Delete file in the result", isOn: $deleteResult).toggleStyle(.checkbox)
-                    .font(.system(size: 11)).disabled(busy)
-                    .onChange(of: deleteResult) { _, _ in readyToStage = false }
+                if deleteResult {
+                    Button("Keep Text Result") {
+                        deleteResult = false
+                        readyToStage = false
+                    }.buttonStyle(SoftButton(compact: true)).disabled(busy)
+                } else if snapshot.base != nil && (snapshot.current == nil || snapshot.incoming == nil) {
+                    Button("Resolve by Removing File…") { confirmingRemoval = true }
+                        .buttonStyle(SoftButton(compact: true)).disabled(busy)
+                }
             }
             .padding(.horizontal, 11).padding(.vertical, 8)
             .background(Theme.panelRaised)
             divider
-            if deleteResult {
-                Label("This resolution removes the file.", systemImage: "doc.badge.minus")
-                    .font(.system(size: 12)).foregroundStyle(Theme.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                TextEditor(text: $result)
-                    .font(.system(size: 12, design: .monospaced)).lineSpacing(5)
-                    .foregroundStyle(Theme.text).scrollContentBackground(.hidden)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .accessibilityLabel("Resolved file text").disabled(busy)
-                    .onChange(of: result) { _, _ in readyToStage = false }
+            legend
+            divider
+            ZStack {
+                ConflictResultEditor(text: Binding(get: { result }, set: {
+                    result = $0
+                    readyToStage = false
+                }), path: path, matches: lineMatches, editable: !busy && !deleteResult)
+                    .opacity(deleteResult ? 0 : 1)
+                    .allowsHitTesting(!deleteResult).accessibilityHidden(deleteResult)
+                if deleteResult {
+                    Label("The saved result will remove this file. Stage Removal records that resolution.",
+                          systemImage: "doc.badge.minus")
+                        .font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                        .padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
         .documentSurface()
         .clipShape(RoundedRectangle(cornerRadius: 9))
         .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.accent.opacity(0.30)).allowsHitTesting(false) }
+    }
+
+    private var legend: some View {
+        HStack(spacing: 12) {
+            matchKey("Matches Current change", match: .current)
+            matchKey("Matches Incoming change", match: .incoming)
+            Spacer(minLength: 0)
+            Text(lineMatches.isLimited || !ConflictLineMatches.withinBudget(result)
+                 ? "Result highlights limited for large files" : "Shared, unchanged and unmatched text has no highlight")
+                .font(.system(size: 10)).foregroundStyle(Theme.secondary)
+                .lineLimit(2)
+        }
+        .padding(.horizontal, 11).padding(.vertical, 6)
+    }
+
+    private func matchKey(_ title: String, match: ConflictLineMatch) -> some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 3).fill(match.tint.opacity(0.18))
+                .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(match.tint.opacity(0.65)) }
+                .frame(width: 12, height: 10).accessibilityHidden(true)
+            Text(title).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.text)
+        }.fixedSize(horizontal: true, vertical: false)
     }
 
     private var footer: some View {
@@ -212,7 +305,7 @@ struct ConflictResolverView: View {
                 if let snapshot, connection.connected {
                     Button { prepareSuggestion(snapshot) } label: {
                         Label("Suggest with AI", systemImage: "sparkles")
-                    }.buttonStyle(SoftButton(compact: true)).disabled(busy)
+                    }.buttonStyle(SoftButton(active: true, minimumHeight: 36)).disabled(busy)
                 }
                 if busy { ProgressView().controlSize(.small) }
                 if readyToStage {
@@ -220,11 +313,12 @@ struct ConflictResolverView: View {
                         .font(.system(size: 11)).foregroundStyle(Theme.accent)
                 }
                 Spacer(minLength: 0)
-                Button("Close") { dismiss() }.buttonStyle(SoftButton()).keyboardShortcut(.cancelAction).disabled(busy)
+                Button("Close") { dismiss() }.buttonStyle(SoftButton(minimumHeight: 36)).keyboardShortcut(.cancelAction).disabled(busy)
                 if let snapshot {
-                    Button("Save Result") { save(snapshot) }.buttonStyle(SoftButton()).disabled(busy || readyToStage)
-                    Button("Stage Resolution") { stage(snapshot) }
-                        .buttonStyle(AccentButton()).disabled(busy || !readyToStage)
+                    Button("Save Result") { save(snapshot) }
+                        .buttonStyle(SoftButton(minimumHeight: 36)).disabled(busy || readyToStage)
+                    Button(deleteResult ? "Stage Removal" : "Stage Resolution") { stage(snapshot) }
+                        .buttonStyle(AccentButton(minimumHeight: 36)).disabled(busy || !readyToStage)
                 }
             }
         }
@@ -235,9 +329,12 @@ struct ConflictResolverView: View {
     private var divider: some View { Rectangle().fill(Theme.border).frame(height: 1) }
 
     private func useVersion(_ version: Side, from snapshot: ConflictSnapshot) {
-        let text = sideText(version, from: snapshot)
-        result = text ?? ""
-        deleteResult = text == nil
+        guard let text = sideText(version, from: snapshot) else {
+            confirmingRemoval = true
+            return
+        }
+        result = text
+        deleteResult = false
         readyToStage = false
     }
 
@@ -271,6 +368,9 @@ struct ConflictResolverView: View {
         defer { busy = false }
         do {
             let loaded = try await git.conflictSnapshot(repository, path: path)
+            let matches = await Task.detached(priority: .userInitiated) {
+                ConflictLineMatches(base: loaded.base, current: loaded.current, incoming: loaded.incoming)
+            }.value
             try Task.checkCancellation()
             sourceLines = Dictionary(uniqueKeysWithValues: Side.allCases.compactMap { version in
                 guard let text = sideText(version, from: loaded) else { return nil }
@@ -280,8 +380,8 @@ struct ConflictResolverView: View {
                 return (version, lines)
             })
             snapshot = loaded
+            lineMatches = matches
             result = loaded.working ?? ""
-            deleteResult = loaded.working == nil
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
         }

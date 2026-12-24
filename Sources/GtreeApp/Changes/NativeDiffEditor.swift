@@ -27,6 +27,7 @@ struct NativeDiffEditor: NSViewRepresentable {
     var reviewThreads: [Int: [InlineReviewItem]] = [:]
     var onReviewMarker: ((Int) -> Void)? = nil
     var accessibilityName: String? = nil
+    var sourceLineMatches: [Int: ConflictLineMatch] = [:]
     @Binding var selection: Set<Int>
     @Environment(\.translucentWorkspace) private var translucent
 
@@ -79,7 +80,8 @@ struct NativeDiffEditor: NSViewRepresentable {
             editor.needsDisplay = true
         }
         let sourceChanged = coordinator.previousSource != source
-        if coordinator.previousLines != lines || coordinator.previousSource != source || coordinator.previousKey != scrollKey || coordinator.previousSyntax != syntax || markersChanged || threadsChanged {
+        if coordinator.previousLines != lines || coordinator.previousSource != source || coordinator.previousKey != scrollKey || coordinator.previousSyntax != syntax ||
+            coordinator.previousSourceMatches != sourceLineMatches || markersChanged || threadsChanged {
             let offset = coordinator.previousKey == scrollKey
                 ? scroll.contentView.bounds.origin
                 : scrollCache.positions[scrollKey] ?? .zero
@@ -87,14 +89,17 @@ struct NativeDiffEditor: NSViewRepresentable {
             coordinator.previousLines = lines
             coordinator.previousSource = source
             coordinator.previousSyntax = syntax
+            coordinator.previousSourceMatches = sourceLineMatches
             coordinator.isUpdating = true
-            let rendered = Self.render(lines, source: source, syntax: syntax, reviewMarkers: reviewMarkers, showReviewGutter: editor.hasReviewGutter, reviewThreads: reviewThreads)
+            let rendered = Self.render(lines, source: source, syntax: syntax, reviewMarkers: reviewMarkers,
+                                       showReviewGutter: editor.hasReviewGutter, reviewThreads: reviewThreads,
+                                       sourceLineMatches: sourceLineMatches)
             editor.lineRanges = rendered.ranges
             editor.discussionRanges = rendered.discussionRanges
             editor.gutterWidth = rendered.gutterWidth
             editor.source = source
             view.setGutterWidth(source ? rendered.gutterWidth : 0)
-            editor.setAccessibilityLabel(source ? "File contents" : "Diff text")
+            editor.setAccessibilityLabel(accessibilityName ?? (source ? "File contents" : "Diff text"))
             editor.resetSelectionState()
             editor.textStorage?.setAttributedString(rendered.text)
             editor.updateDiscussionWidth(viewportWidth: scroll.contentSize.width)
@@ -154,6 +159,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         var previousWrap: Bool?
         var previousKey: String?
         var previousSyntax: SourceSyntax?
+        var previousSourceMatches: [Int: ConflictLineMatch] = [:]
         var previousReveal: DiffRevealRequest?
         var previousThreads: [Int: [InlineReviewItem]] = [:]
         var isUpdating = false
@@ -171,12 +177,14 @@ struct NativeDiffEditor: NSViewRepresentable {
         }
     }
 
-    struct RenderedLine {
+    struct RenderedLine: Sendable {
         let line: DiffLine
         let range: NSRange
     }
 
-    static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?, reviewMarkers: [Int: Int] = [:], showReviewGutter: Bool = false, reviewThreads: [Int: [InlineReviewItem]] = [:]) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat, discussionRanges: [NSRange]) {
+    static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?, reviewMarkers: [Int: Int] = [:],
+                       showReviewGutter: Bool = false, reviewThreads: [Int: [InlineReviewItem]] = [:],
+                       sourceLineMatches: [Int: ConflictLineMatch] = [:]) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat, discussionRanges: [NSRange]) {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 5
@@ -227,6 +235,9 @@ struct NativeDiffEditor: NSViewRepresentable {
             let newline = !source || index < lines.count - 1 ? "\n" : ""
             let row = NSMutableAttributedString(string: prefix + line.text + newline,
                                                 attributes: prefix.isEmpty ? base : diffAttributes)
+            if source, let match = sourceLineMatches[line.id], row.length > 0 {
+                row.addAttribute(.backgroundColor, value: match.background, range: NSRange(location: 0, length: row.length))
+            }
             if !prefix.isEmpty {
                 row.addAttribute(.foregroundColor, value: muted, range: NSRange(location: 0, length: prefix.utf16.count))
             }

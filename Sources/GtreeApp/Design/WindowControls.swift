@@ -43,6 +43,8 @@ struct PaneDivider: View {
     let minimum: CGFloat
     let maximum: CGFloat
     let defaultWidth: Double
+    var axis: Axis = .horizontal
+    var accessibilityName = "Resize panel"
     var onCommit: (Double) -> Void = { _ in }
 
     private func change(_ requested: CGFloat, persist: Bool = false) {
@@ -54,11 +56,11 @@ struct PaneDivider: View {
     var body: some View {
         NativePaneHandle(renderedSize: renderedWidth, resize: { change($0) },
             finishResize: { change($0, persist: true) }, direction: direction,
-            reset: { width = defaultWidth; onCommit(defaultWidth) })
-            .frame(width: 10)
+            reset: { change(CGFloat(defaultWidth), persist: true) }, axis: axis)
+            .frame(width: axis == .horizontal ? 10 : nil, height: axis == .vertical ? 10 : nil)
             .help("Drag to resize · double-click to reset")
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Resize panel")
+            .accessibilityLabel(accessibilityName)
             .accessibilityValue("\(Int(renderedWidth)) points")
             .accessibilityAdjustableAction { adjustment in
                 change(CGFloat(width) + (adjustment == .increment ? 20 : -20), persist: true)

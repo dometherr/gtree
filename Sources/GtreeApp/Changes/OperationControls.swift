@@ -29,12 +29,23 @@ struct OperationControls: View {
                 Text("Rebase paused for edits. Stage any changes in Changes, then continue.")
                     .foregroundStyle(Theme.secondary)
             } else if !state.paths.isEmpty && !showsResolver {
-                Button("Resolve in Changes") { model.navigate(.changes) }.buttonStyle(SoftButton(compact: true))
+                Button("Resolve in Changes") { model.navigate(.changes) }
+                    .buttonStyle(SoftButton(minimumHeight: 36)).disabled(model.busy)
             }
             if state.canManage {
                 ViewThatFits(in: .horizontal) {
-                    HStack { controls }
-                    VStack(alignment: .leading) { controls }
+                    HStack(spacing: 8) {
+                        secondaryActions
+                        Spacer(minLength: 10)
+                        continueButton
+                    }
+                    VStack(alignment: .trailing, spacing: 8) {
+                        HStack(spacing: 8) {
+                            secondaryActions
+                            Spacer()
+                        }
+                        continueButton
+                    }
                 }
                 .disabled(model.busy)
             }
@@ -62,7 +73,7 @@ struct OperationControls: View {
         }
     }
 
-    @ViewBuilder private var controls: some View {
+    @ViewBuilder private var secondaryActions: some View {
         if showsResolver && !state.paths.isEmpty {
             Menu("Resolve Conflict") {
                 ForEach(state.paths, id: \.self) { path in
@@ -70,12 +81,15 @@ struct OperationControls: View {
                 }
             }
         }
-        Button(state.messageEdit == nil ? "Continue" : "Edit Message…", action: proceed)
-            .buttonStyle(AccentButton()).disabled(!state.paths.isEmpty)
         if state.kind == .rebase {
-            Button("Skip Commit") { confirmation = .skip }.buttonStyle(SoftButton(compact: true))
+            Button("Skip Commit") { confirmation = .skip }.buttonStyle(SoftButton(minimumHeight: 36))
         }
-        Button("Abort") { confirmation = .abort }.buttonStyle(SoftButton(compact: true))
+        Button("Abort") { confirmation = .abort }.buttonStyle(SoftButton(minimumHeight: 36))
+    }
+
+    private var continueButton: some View {
+        Button(state.messageEdit == nil ? "Continue" : "Edit Message…", action: proceed)
+            .buttonStyle(AccentButton(minimumHeight: 36)).disabled(!state.paths.isEmpty)
     }
 
     private struct ConflictSelection: Identifiable {
