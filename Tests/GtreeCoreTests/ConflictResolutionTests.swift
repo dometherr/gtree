@@ -35,8 +35,15 @@ struct ConflictResolutionTests {
         let root = try await conflictedMerge(git)
         defer { try? FileManager.default.removeItem(at: root) }
         let preview = try await git.conflictSnapshot(root, path: "conflict.txt")
+        let consent = try preview.suggestionInput()
+        #expect(consent.purpose == .conflict)
+        #expect(try #require(consent.context.files.first).content.contains("Incoming:\ntheirs\n"))
+        try await git.validateConflictSuggestion(root, snapshot: preview, input: consent)
         let file = root.appendingPathComponent("conflict.txt")
         try "external\n".write(to: file, atomically: true, encoding: .utf8)
+        await #expect(throws: AgentReviewFailure.staleLocalSnapshot) {
+            try await git.validateConflictSuggestion(root, snapshot: preview, input: consent)
+        }
         await #expect(throws: GitFailure.self) { try await git.saveConflict(root, snapshot: preview, text: "overwrite\n") }
         #expect(try String(contentsOf: file, encoding: .utf8) == "external\n")
         _ = try await git.perform(root, .operation(preview.operation, .abort))

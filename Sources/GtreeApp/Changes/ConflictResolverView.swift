@@ -5,6 +5,7 @@ struct ConflictResolverView: View {
     let git: GitService
     let repository: URL
     let path: String
+    @ObservedObject var connection: AgentConnectionStatus
     let refresh: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -15,6 +16,7 @@ struct ConflictResolverView: View {
     @State private var busy = false
     @State private var readyToStage = false
     @State private var error: String?
+    @State private var suggestion: Suggestion?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -57,6 +59,10 @@ struct ConflictResolverView: View {
             if let error { Text(error).foregroundStyle(Theme.red).textSelection(.enabled) }
             if busy { ProgressView().controlSize(.small) }
             HStack {
+                if let snapshot, connection.connected {
+                    Button("Suggest with AI") { prepareSuggestion(snapshot) }
+                        .buttonStyle(SoftButton()).disabled(busy)
+                }
                 Spacer()
                 Button("Close") { dismiss() }.buttonStyle(SoftButton()).keyboardShortcut(.cancelAction).disabled(busy)
                 if let snapshot {
@@ -68,6 +74,27 @@ struct ConflictResolverView: View {
         .padding(18).frame(width: 625).background(Theme.panel)
         .interactiveDismissDisabled(busy)
         .task { await load() }
+        .sheet(item: $suggestion) { suggestion in
+            ConflictSuggestionView(snapshot: suggestion.snapshot, input: suggestion.input,
+                                   repository: repository, git: git, connection: connection) { suggested in
+                result = suggested
+                deleteResult = false
+                readyToStage = false
+            }
+        }
+    }
+
+    private struct Suggestion: Identifiable {
+        let id = UUID()
+        let snapshot: ConflictSnapshot
+        let input: AgentReviewInput
+    }
+
+    private func prepareSuggestion(_ snapshot: ConflictSnapshot) {
+        do {
+            suggestion = Suggestion(snapshot: snapshot, input: try snapshot.suggestionInput())
+            error = nil
+        } catch { self.error = error.localizedDescription }
     }
 
     private enum Side: String, CaseIterable {
