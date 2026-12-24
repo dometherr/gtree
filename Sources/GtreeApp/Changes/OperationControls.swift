@@ -25,6 +25,9 @@ struct OperationControls: View {
             }
             if !state.canManage {
                 Text("Use Git in the terminal to complete this operation.").foregroundStyle(Theme.secondary)
+            } else if state.isEditStop && state.paths.isEmpty {
+                Text("Rebase paused for edits. Stage any changes in Changes, then continue.")
+                    .foregroundStyle(Theme.secondary)
             } else if !state.paths.isEmpty && !showsResolver {
                 Button("Resolve in Changes") { model.navigate(.changes) }.buttonStyle(SoftButton(compact: true))
             }

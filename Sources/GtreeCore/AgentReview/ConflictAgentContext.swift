@@ -19,8 +19,8 @@ extension ConflictSnapshot {
 extension GitService {
     public func validateConflictSuggestion(_ directory: URL, snapshot: ConflictSnapshot, input: AgentReviewInput) throws {
         try Task.checkCancellation()
-        let latest = try conflictSnapshot(directory, path: snapshot.path)
-        guard latest == snapshot, try latest.suggestionInput() == input else {
+        guard let latest = try? conflictSnapshot(directory, path: snapshot.path), latest == snapshot,
+              (try? latest.suggestionInput()) == input else {
             throw AgentReviewFailure.staleLocalSnapshot
         }
     }

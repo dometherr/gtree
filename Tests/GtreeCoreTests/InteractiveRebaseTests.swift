@@ -44,6 +44,29 @@ struct InteractiveRebaseTests {
         #expect(try await git.git(root, ["log", "--format=%s", "-3"]) == "Third\nCombined first and second\nBase\n")
     }
 
+    @Test func editStopsAndFixupKeepsThePreviousMessage() async throws {
+        let git = GitService()
+        let (root, base) = try await fixture(git)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plan = try await git.interactiveRebasePlan(root, base: base)
+        var invalid = plan.instructions
+        invalid[0].action = .fixup
+        #expect(!plan.accepts(invalid))
+
+        var todo = plan.instructions
+        todo[0].action = .edit
+        todo[1].action = .fixup
+        _ = try await git.perform(root, .interactiveRebase(plan, todo))
+        let state = try #require(await git.operationState(root))
+        #expect(state.isEditStop && state.messageEdit == nil && state.paths.isEmpty)
+        try "edited first\n".write(to: root.appendingPathComponent("First"), atomically: true, encoding: .utf8)
+        _ = try await git.perform(root, .stage(["First"]))
+        _ = try await git.perform(root, .operation(state, .proceed))
+        #expect(try await git.operationState(root) == nil)
+        #expect(try await git.git(root, ["log", "--format=%s", "-3"]) == "Third\nFirst\nBase\n")
+        #expect(try await git.git(root, ["show", "HEAD:First"]) == "edited first\n")
+    }
+
     @Test func resumesConflictsAndCanAbortAReorderedPlan() async throws {
         let git = GitService()
         let (root, base) = try await fixture(git, conflicting: true)

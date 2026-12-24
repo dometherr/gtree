@@ -52,6 +52,27 @@ struct ConflictResolutionTests {
         #expect(try await git.operationState(root) == nil)
     }
 
+    @Test func operationStateIsIsolatedToTheLinkedWorktree() async throws {
+        let git = GitService()
+        let root = try await conflictedMerge(git)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let linked = parent.appendingPathComponent("linked\nworktree")
+        _ = try await git.git(root, ["worktree", "add", "-b", "linked", linked.path, "HEAD"])
+        #expect(try await git.operationState(linked) == nil)
+        _ = try await git.git(linked, ["merge", "--no-edit", "other"], accepted: [1])
+        let localState = try #require(await git.operationState(root))
+        let linkedState = try #require(await git.operationState(linked))
+        #expect(linkedState.paths == ["conflict.txt"])
+        await #expect(throws: GitFailure.self) {
+            try await git.perform(linked, .operation(localState, .abort))
+        }
+        _ = try await git.perform(linked, .operation(linkedState, .abort))
+        #expect(try await git.operationState(linked) == nil)
+        #expect(try await git.operationState(root) == localState)
+    }
+
     private func conflictedMerge(_ git: GitService) async throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

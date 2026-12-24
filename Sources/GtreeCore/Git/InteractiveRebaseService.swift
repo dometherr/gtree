@@ -116,7 +116,7 @@ extension GitService {
                     throw GitFailure(message: "Refresh the rebase state and finish working edits before rewording this commit.")
                 }
                 _ = try git(directory, ["commit", "--amend", "--only", "--cleanup=verbatim", "-m", message])
-            } else if message != nil || state.amendMarker == nil {
+            } else if message != nil || state.amendMarker == nil || state.isEditStop {
                 // Git may open an editor for the stopped commit during continue.
                 // Permit it once so the next reword or squash still pauses.
                 try fm.createDirectory(at: scratch, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
