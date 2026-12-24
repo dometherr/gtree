@@ -129,6 +129,17 @@ struct WorkspaceView: View {
     }
 
     @ViewBuilder private func center(_ repo: Repository) -> some View {
+        if let operation = repo.operation, model.tab == .changes || model.tab == .history {
+            VStack(spacing: 8) {
+                OperationControls(model: model, repository: repo.path, state: operation, showsResolver: model.tab == .changes)
+                tabContent(repo)
+            }
+        } else {
+            tabContent(repo)
+        }
+    }
+
+    @ViewBuilder private func tabContent(_ repo: Repository) -> some View {
         switch model.tab {
         case .history: HistoryView(model: model, repo: repo)
         case .changes: DiffWorkspace(model: model, mode: $previewMode, scrollCache: diffScrollCache)

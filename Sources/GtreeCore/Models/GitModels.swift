@@ -60,6 +60,7 @@ public struct Repository: Equatable, Sendable {
     public let ahead: Int
     public let behind: Int
     public let version: String
+    public internal(set) var operation: GitOperationState? = nil
     public var staged: [Change] { changes.filter(\.isStaged) }
     public var unstaged: [Change] { changes.filter(\.isUnstaged) }
 }
@@ -98,6 +99,7 @@ public struct GitResult: Sendable {
 public enum GitAction: Sendable {
     case stage([String]), unstage([String]), stageAll, commit(String)
     case amend(CommitAmendPlan, includeStaged: Bool, message: String?)
+    case operation(GitOperationState, GitOperationAction)
     case branch(String, String?), switchBranch(String), merge(String)
     case deleteBranch(BranchDeletionPlan)
     case fetch, fetchRemote(String), pull, push, stash(String), stashApply(String)
