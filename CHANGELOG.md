@@ -10,6 +10,8 @@
 
 - Reorder and edit a linear range from History with interactive rebase, including native commit-message and conflict stops.
 
+- Open History previews and prepare an amend faster by checking Git operation markers together for the current worktree.
+
 - Inspect and resolve text conflicts in Changes, with separate Save Result and Mark Resolved actions and native merge continuation or abort.
 
 - Amend the latest commit from Changes with an edited message, staged changes, or both.

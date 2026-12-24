@@ -37,11 +37,7 @@ public struct ConflictSnapshot: Equatable, Sendable {
 
 extension GitService {
     public func operationState(_ directory: URL) throws -> GitOperationState? {
-        // These markers are worktree-local. Resolving the Git directory once
-        // also preserves a newline in a repository or worktree directory name.
-        let rawGitDirectory = try git(directory, ["rev-parse", "--absolute-git-dir"], outputLimit: 16_000)
-        guard rawGitDirectory.last == "\n" else { throw conflictIOFailure }
-        let gitDirectory = URL(fileURLWithPath: String(rawGitDirectory.dropLast()), isDirectory: true)
+        let gitDirectory = try worktreeGitDirectory(directory)
         func state(_ name: String, limit: Int = 8_000) throws -> String? {
             try readGitStatePath(gitDirectory.appendingPathComponent(name).path, limit: limit)
         }
