@@ -4,31 +4,21 @@ import SwiftUI
 struct LocalReviewButton: View {
     let model: WorkspaceModel
     let repository: URL
-    let compact: Bool
     @ObservedObject var connection: AgentConnectionStatus
     @State private var showing = false
 
     var body: some View {
         Group {
             if connection.connected {
-                if compact {
-                    GlyphButton(symbol: "sparkle.magnifyingglass", label: "AI Review") { showing = true }
-                } else {
-                    Button { showing = true } label: { Label("AI Review", systemImage: "sparkle.magnifyingglass") }
-                        .buttonStyle(SoftButton(compact: true))
-                }
+                Button { showing = true } label: { Label("AI Review", systemImage: "sparkles") }
             } else {
                 SetupSettingsButton(section: .agent) {
-                    if compact {
-                        Image(systemName: "sparkle.magnifyingglass").frame(width: 20, height: 23)
-                    } else {
-                        Label("AI Review · Connect", systemImage: "sparkle.magnifyingglass")
-                    }
+                    Label("Set Up AI Review", systemImage: "sparkles")
                 }
-                .buttonStyle(SoftButton(compact: true))
-                .iconAction("Connect ChatGPT for AI Review")
+                .help("Connect ChatGPT to review current local changes")
             }
         }
+        .buttonStyle(SoftButton(active: true))
         .sheet(isPresented: $showing) {
             LocalReviewView(repository: repository, git: model.git, connection: connection) {
                 model.repo?.path == repository && model.tab == .changes && connection.connected

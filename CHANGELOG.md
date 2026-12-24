@@ -6,7 +6,7 @@
 
 - Ask ChatGPT for a text conflict suggestion after reviewing the exact input, then decide whether to copy it into the result editor.
 
-- Review staged, unstaged and untracked local changes privately from the Changes sidebar, with an exact consent preview.
+- Review staged, unstaged and untracked local changes privately from the Changes inspector, with an exact consent preview.
 
 - Reorder and edit a linear range from History with interactive rebase, including native commit-message and conflict stops.
 
