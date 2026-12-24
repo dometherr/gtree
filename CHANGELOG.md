@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show a pointing-hand cursor and Gtree action tooltips on icon-only controls, with keyboard and accessibility support.
+
 - Ask ChatGPT for a text conflict suggestion after reviewing the exact input, then decide whether to copy it into the result editor.
 
 - Review staged, unstaged and untracked local changes privately from the Changes sidebar, with an exact consent preview.

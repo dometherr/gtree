@@ -71,7 +71,7 @@ struct AgentReviewPanel: View {
                 if model.request?.state == .open {
                     if agent.connected { Label("Connected", systemImage: "circle.fill").font(.system(size: 9)).foregroundStyle(Theme.accent) }
                     else { Button("Connect", action: agent.connect).buttonStyle(SoftButton(compact: true)).disabled(agent.running) }
-                    SetupSettingsButton(section: .agent) { Image(systemName: "gearshape").font(.system(size: 12)) }.buttonStyle(SoftButton(compact: true)).help("Configure ChatGPT")
+                    SetupSettingsButton(section: .agent) { Image(systemName: "gearshape").font(.system(size: 12)) }.buttonStyle(SoftButton(compact: true)).iconAction("Configure ChatGPT")
                 }
             }
             Text(model.request?.state == .open ? "Private review · Uses your local Codex sign-in" : "Private review history").font(.system(size: 10)).foregroundStyle(Theme.muted)
@@ -164,7 +164,7 @@ struct AgentReviewPanel: View {
                     Button { binding.selected.wrappedValue.toggle() } label: {
                         Image(systemName: item.selected ? "checkmark.square.fill" : "square")
                             .font(.system(size: 15)).foregroundStyle(item.selected ? Theme.accent : Theme.muted).frame(width: 26, height: 24)
-                    }.buttonStyle(InteractiveStyle()).accessibilityLabel("Select finding").accessibilityAddTraits(item.selected ? .isSelected : [])
+                    }.buttonStyle(InteractiveStyle()).iconAction(item.selected ? "Deselect finding" : "Select finding").accessibilityAddTraits(item.selected ? .isSelected : [])
                 }
                 else if item.publication == .published { Label(model.sample ? "Added" : "Published", systemImage: "checkmark").font(.system(size: 10)).foregroundStyle(Theme.accent) }
                 else if item.publication == .uncertain { Text("Check discussion").font(.system(size: 9)).foregroundStyle(Theme.amber) }
@@ -252,7 +252,7 @@ private struct AgentQuestionComposer: View {
                 Spacer()
                 if open {
                     Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)) }
-                        .buttonStyle(AccentButton()).accessibilityLabel("Ask ChatGPT")
+                        .buttonStyle(AccentButton()).iconAction("Ask ChatGPT")
                         .disabled(!canSend || draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }

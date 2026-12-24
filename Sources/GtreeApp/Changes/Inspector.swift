@@ -161,8 +161,7 @@ struct Inspector: View {
             Button { model.run(staged ? .unstage([file.path]) : .stage([file.path])) } label: {
                 Image(systemName: staged ? "minus" : "plus").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
                     .frame(width: 30, height: 35).contentShape(Rectangle())
-            }.buttonStyle(InteractiveStyle()).disabled(model.busy).help((staged ? "Unstage " : "Stage ") + file.path)
-                .accessibilityLabel((staged ? "Unstage " : "Stage ") + file.path)
+            }.buttonStyle(InteractiveStyle()).disabled(model.busy).iconAction((staged ? "Unstage " : "Stage ") + file.path)
         }.background(selected ? Theme.panelRaised : .clear, in: RoundedRectangle(cornerRadius: 7))
             .overlay(alignment: .leading) { if selected { Capsule().fill(Theme.accent).frame(width: 2, height: 21).allowsHitTesting(false) } }
     }
@@ -260,7 +259,7 @@ struct Inspector: View {
                         Menu {
                             Button("Cherry-pick") { model.confirm("Cherry-pick commit", "Apply \(commit.short) to \(repo.branch).", action: .cherryPick(commit.id)) }
                             Button("Revert") { model.confirm("Revert commit", "Create a new commit reversing \(commit.short).", action: .revert(commit.id)) }
-                        } label: { Image(systemName: "ellipsis").font(.system(size: 12)) }.menuStyle(.borderlessButton).fixedSize()
+                        } label: { Image(systemName: "ellipsis").font(.system(size: 12)) }.menuStyle(.borderlessButton).fixedSize().iconAction("More commit actions")
                     }
                     Rectangle().fill(Theme.border).frame(height: 1)
                     if let detail = model.commitDetail {

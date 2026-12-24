@@ -74,8 +74,7 @@ struct GlyphButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(InteractiveStyle(radius: 10, animatedControl: true))
-        .help(label)
-        .accessibilityLabel(label)
+        .iconAction(label)
     }
 }
 

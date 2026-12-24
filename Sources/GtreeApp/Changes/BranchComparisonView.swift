@@ -162,7 +162,7 @@ struct BranchComparisonView: View {
                     Spacer(minLength: 0)
                     ReviewTabs(options: [false, true], selection: $split) { $0 ? "Split" : "Unified" }
                         .frame(width: 130)
-                    GlyphButton(symbol: wrap ? "text.alignleft" : "arrow.left.and.right", label: "Toggle line wrapping") { wrap.toggle() }
+                    GlyphButton(symbol: wrap ? "text.alignleft" : "arrow.left.and.right", label: wrap ? "Turn off line wrapping" : "Turn on line wrapping") { wrap.toggle() }
                     GlyphButton(symbol: "doc.on.doc", label: "Copy diff") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(patch, forType: .string)

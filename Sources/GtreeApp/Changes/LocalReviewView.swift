@@ -26,8 +26,7 @@ struct LocalReviewButton: View {
                     }
                 }
                 .buttonStyle(SoftButton(compact: true))
-                .help("Connect ChatGPT for AI Review")
-                .accessibilityLabel("Connect ChatGPT for AI Review")
+                .iconAction("Connect ChatGPT for AI Review")
             }
         }
         .sheet(isPresented: $showing) {

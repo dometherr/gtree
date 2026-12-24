@@ -157,8 +157,7 @@ struct DockIconButton: View {
         }
         .buttonStyle(InteractiveStyle(radius: 12, animatedControl: true))
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.78), value: active)
-        .accessibilityLabel(label)
+        .iconAction(label)
         .accessibilityAddTraits(active ? .isSelected : [])
-        .help(label)
     }
 }
