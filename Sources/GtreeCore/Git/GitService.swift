@@ -250,6 +250,8 @@ public actor GitService {
         case .commit(let message):
             guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw GitFailure(message: "Enter a commit message.") }
             args = ["commit", "-m", message]
+        case .amend(let plan, let includeStaged, let message):
+            return try amendCommit(directory, plan: plan, includeStaged: includeStaged, message: message)
         case .branch(let name, let commit):
             try validateBranch(directory, name)
             if let commit { try validateCommit(commit) }

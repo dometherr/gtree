@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Amend the latest commit from Changes with an edited message, staged changes, or both.
+
 - Pause new GitLab connections while account setup is being verified.
 
 ## 0.7.1

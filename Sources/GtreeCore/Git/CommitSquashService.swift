@@ -88,9 +88,9 @@ extension GitService {
         try gitStateExists(directory, name: "rebase-merge") || gitStateExists(directory, name: "rebase-apply")
     }
 
-    private func historyOperationInProgress(_ directory: URL) throws -> Bool {
+    func historyOperationInProgress(_ directory: URL) throws -> Bool {
         if try rebaseInProgress(directory) { return true }
-        for state in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer"] {
+        for state in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "BISECT_START"] {
             if try gitStateExists(directory, name: state) { return true }
         }
         return false
