@@ -46,6 +46,11 @@ struct Inspector: View {
                 Spacer()
                 GlyphButton(symbol: "arrow.clockwise", label: "Refresh changes", action: model.refresh)
             }.padding(16)
+            if model.tab == .changes && !repo.changes.isEmpty {
+                LocalReviewButton(model: model, repository: repo.path, connection: model.agentConnection)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 16).padding(.bottom, 12)
+            }
             ChangedFileFilter(query: $fileQuery, groupByFolder: $groupByFolder)
                 .padding(.horizontal, 13).padding(.bottom, 12)
 

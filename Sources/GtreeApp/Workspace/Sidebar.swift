@@ -48,9 +48,6 @@ struct Sidebar: View {
                 ForEach(WorkspaceTab.allCases, id: \.self) { tab in
                     nav(tab, count: tab == .changes ? repo.changes.count : nil)
                 }
-                if model.tab == .changes && !repo.changes.isEmpty {
-                    LocalReviewButton(model: model, repository: repo.path, compact: false, connection: model.agentConnection)
-                }
             }
             Rectangle().fill(Theme.border).frame(height: 1)
             HStack {
