@@ -4,6 +4,8 @@
 
 ## 0.7.1
 
+- Recover complete automated-review results across Codex notification ordering and terminal turn payloads. Distinguish usage, model, provider and response failures with sanitized local diagnostics.
+
 - Restore opening new local repositories with a native folder chooser that works independently of the macOS Open and Save Panel service, including path entry, multi-folder selection, and recoverable directory errors.
 
 ## 0.7.0
