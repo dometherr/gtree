@@ -3,6 +3,7 @@ import Foundation
 
 public struct GitOperationState: Equatable, Sendable {
     public enum Kind: String, Sendable { case merge = "Merge", rebase = "Rebase" }
+    public enum MessageEdit: Equatable, Sendable { case reword(String), squash(String) }
     public let kind: Kind
     public let head: String
     public let originalBranch: String
@@ -11,7 +12,11 @@ public struct GitOperationState: Equatable, Sendable {
     public let total: Int?
     public let canManage: Bool
     public let paths: [String]
+    public let messageEdit: MessageEdit?
     let primaryMarker: String
+    let todo: String?
+    let completedTodo: String?
+    let amendMarker: String?
 }
 
 public enum GitOperationAction: String, Sendable {
@@ -50,17 +55,38 @@ extension GitService {
         guard let paths = String(data: pathList, encoding: .utf8) else {
             throw GitFailure(message: "An unresolved path cannot be represented as UTF-8.")
         }
-        let incoming = try merge ?? gitStateText(directory, name: "REBASE_HEAD")
+        let incoming = try merge ?? gitStateText(directory, name: "REBASE_HEAD") ??
+            (rebase == nil ? nil : gitStateText(directory, name: "rebase-merge/stopped-sha"))
         let step = try rebase == nil ? nil : gitStateText(directory, name: "rebase-merge/msgnum").flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let total = try rebase == nil ? nil : gitStateText(directory, name: "rebase-merge/end").flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
         let marker = try merge ?? gitStateText(directory, name: rebase != nil ? "rebase-merge/orig-head" : "rebase-apply/orig-head")
+        let todo = try rebase == nil ? nil : gitStateText(directory, name: "rebase-merge/git-rebase-todo", limit: 256_000)
+        let done = try rebase == nil ? nil : gitStateText(directory, name: "rebase-merge/done", limit: 256_000)
+        let lastAction = done?.split(separator: "\n").last?.split(whereSeparator: \.isWhitespace).first.map(String.init)
+        let amend = try rebase == nil ? nil : gitStateText(directory, name: "rebase-merge/amend")
+        let messageEdit: GitOperationState.MessageEdit?
+        if ["reword", "r"].contains(lastAction ?? "") {
+            let original = try gitStateText(directory, name: "rebase-merge/message", limit: 64_000)
+            messageEdit = .reword(try original ?? git(directory, ["show", "--no-notes", "--no-show-signature", "--pretty=format:%B",
+                                                                 "--no-patch", head, "--"], outputLimit: 64_000))
+        } else if ["squash", "s", "fixup", "f"].contains(lastAction ?? ""),
+                  let combined = try gitStateText(directory, name: "rebase-merge/message-squash", limit: 64_000) {
+            messageEdit = .squash(combined)
+        } else {
+            messageEdit = nil
+        }
+        let supportedTodo = todo?.split(separator: "\n").allSatisfy { row in
+            guard let command = row.split(whereSeparator: \.isWhitespace).first, !command.hasPrefix("#") else { return true }
+            return ["pick", "p", "reword", "r", "edit", "e", "squash", "s", "fixup", "f", "drop", "d", "noop"].contains(command)
+        } ?? false
         return GitOperationState(kind: kind, head: head, originalBranch: originalBranch,
                                  incoming: incoming?.trimmingCharacters(in: .newlines),
-                                 step: step, total: total, canManage: kind == .merge || rebase != nil,
-                                 paths: paths.split(separator: "\0").map(String.init), primaryMarker: marker ?? "")
+                                 step: step, total: total, canManage: kind == .merge || supportedTodo,
+                                 paths: paths.split(separator: "\0").map(String.init), messageEdit: messageEdit,
+                                 primaryMarker: marker ?? "", todo: todo, completedTodo: done, amendMarker: amend)
     }
 
-    func finishOperation(_ directory: URL, state: GitOperationState, action: GitOperationAction) throws -> GitResult {
+    func finishOperation(_ directory: URL, state: GitOperationState, action: GitOperationAction, message: String?) throws -> GitResult {
         guard state.canManage, try operationState(directory) == state else {
             throw GitFailure(message: "The Git operation changed. Refresh and review the current state.")
         }
@@ -69,12 +95,16 @@ extension GitService {
         switch action {
         case .proceed:
             guard state.paths.isEmpty else { throw GitFailure(message: "Resolve and stage every conflict before continuing.") }
+            guard state.messageEdit == nil || message != nil else { throw GitFailure(message: "Review the commit message before continuing.") }
             option = "--continue"
         case .skip:
             guard state.kind == .rebase else { throw GitFailure(message: "Only a rebase can skip a commit.") }
             option = "--skip"
         case .abort:
             option = "--abort"
+        }
+        if state.kind == .rebase {
+            return try resumeInteractiveRebase(directory, state: state, option: option, message: message)
         }
         let output = try git(directory, [command, option], environment: ["GIT_EDITOR": "true"], includeDiagnostics: true)
         return GitResult(command: "git \(command) \(option)", output: output)
@@ -159,17 +189,17 @@ extension GitService {
         try runner.runData(directory, ["ls-files", "--unmerged", "-z", "--", path], literalPaths: true, outputLimit: 32_000)
     }
 
-    func gitStateText(_ directory: URL, name: String) throws -> String? {
+    func gitStateText(_ directory: URL, name: String, limit: Int = 8_000) throws -> String? {
         let raw = try git(directory, ["rev-parse", "--path-format=absolute", "--git-path", name], outputLimit: 16_000)
         guard raw.last == "\n" else { throw conflictIOFailure }
-        return try readGitStatePath(String(raw.dropLast()))
+        return try readGitStatePath(String(raw.dropLast()), limit: limit)
     }
 
-    private func readGitStatePath(_ path: String) throws -> String? {
+    private func readGitStatePath(_ path: String, limit: Int = 8_000) throws -> String? {
         let file = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         if file < 0 && errno == ENOENT { return nil }
         guard file >= 0 else { throw conflictIOFailure }
-        return try readConflictDescriptor(file, limit: 8_000).text
+        return try readConflictDescriptor(file, limit: limit).text
     }
 
     private func conflictMode(_ stages: Data) -> mode_t {

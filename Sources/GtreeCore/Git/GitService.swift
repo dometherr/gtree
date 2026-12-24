@@ -253,8 +253,10 @@ public actor GitService {
             args = ["commit", "-m", message]
         case .amend(let plan, let includeStaged, let message):
             return try amendCommit(directory, plan: plan, includeStaged: includeStaged, message: message)
-        case .operation(let state, let action):
-            return try finishOperation(directory, state: state, action: action)
+        case .operation(let state, let action, let message):
+            return try finishOperation(directory, state: state, action: action, message: message)
+        case .interactiveRebase(let plan, let todo):
+            return try startInteractiveRebase(directory, plan: plan, todo: todo)
         case .branch(let name, let commit):
             try validateBranch(directory, name)
             if let commit { try validateCommit(commit) }

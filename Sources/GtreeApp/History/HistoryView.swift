@@ -8,6 +8,7 @@ struct HistoryView: View {
     @State private var squashPlan: CommitSquashPlan?
     @State private var squashCount = 0
     @State private var loadingSquash = false
+    @State private var rebaseBase: Commit?
     private let rowHeight: CGFloat = 48
     var body: some View {
         let presentation = model.historyPresentation(for: repo)
@@ -92,6 +93,11 @@ struct HistoryView: View {
         .onChange(of: repo.headCommit) { _, _ in cancelSquash() }
         .onChange(of: repo.changes) { _, changes in if !changes.isEmpty { cancelSquash() } }
         .onChange(of: model.ref?.id) { _, reference in if reference != nil { cancelSquash() } }
+        .sheet(item: $rebaseBase) { base in
+            InteractiveRebaseView(repository: repo.path, base: base, git: model.git) { plan, todo in
+                model.run(.interactiveRebase(plan, todo), in: plan.repository)
+            }
+        }
     }
 
     private func startSquash(_ anchor: Commit) {
@@ -216,6 +222,8 @@ struct HistoryView: View {
         }.buttonStyle(InteractiveStyle())
             .help(commit.subject)
             .contextMenu {
+                Button("Interactive Rebase from Here…") { rebaseBase = commit }
+                    .disabled(model.busy || repo.operation != nil || repo.headCommit == commit.id)
                 Button("Merge with…") { startSquash(commit) }
                     .disabled(model.busy || loadingSquash)
                 Divider()
