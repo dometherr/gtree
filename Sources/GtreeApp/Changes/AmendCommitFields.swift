@@ -1,10 +1,17 @@
 import GtreeCore
 import SwiftUI
 
-struct AmendDraft {
+@Observable
+final class AmendDraft {
     let plan: CommitAmendPlan
     var message: String
     var includeStaged: Bool
+
+    init(plan: CommitAmendPlan) {
+        self.plan = plan
+        message = plan.message
+        includeStaged = plan.hasStagedChanges
+    }
 
     var editedMessage: String? {
         message.trimmingCharacters(in: .whitespacesAndNewlines) !=
@@ -21,7 +28,7 @@ struct AmendDraft {
 }
 
 struct AmendCommitFields: View {
-    @Binding var draft: AmendDraft
+    @Bindable var draft: AmendDraft
     let isCurrent: Bool
 
     var body: some View {

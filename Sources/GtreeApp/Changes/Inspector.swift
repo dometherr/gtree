@@ -193,8 +193,8 @@ struct Inspector: View {
                     .toggleStyle(.checkbox).font(.system(size: 12)).foregroundStyle(Theme.text)
                     .disabled(model.busy || (!isAmending && !canStartAmend))
                 if isAmending {
-                    if let draft = Binding($amendDraft) {
-                        AmendCommitFields(draft: draft, isCurrent: isCurrent(draft.wrappedValue.plan))
+                    if let amendDraft {
+                        AmendCommitFields(draft: amendDraft, isCurrent: isCurrent(amendDraft.plan))
                     } else if let amendError {
                         Text(amendError).font(.caption).foregroundStyle(Theme.red)
                             .fixedSize(horizontal: false, vertical: true)
@@ -252,7 +252,7 @@ struct Inspector: View {
         do {
             let plan = try await model.git.amendPlan(path)
             guard !Task.isCancelled, amendRepository == path, model.repo?.path == path else { return }
-            amendDraft = AmendDraft(plan: plan, message: plan.message, includeStaged: plan.hasStagedChanges)
+            amendDraft = AmendDraft(plan: plan)
         } catch {
             guard !Task.isCancelled, amendRepository == path, model.repo?.path == path else { return }
             amendError = error.localizedDescription
