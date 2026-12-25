@@ -57,12 +57,6 @@ struct RepositorySession {
     let activity: [ActivityEntry]
 }
 
-struct BranchComparisonRequest: Equatable {
-    let repository: URL
-    let sourceID: String
-    let id = UUID()
-}
-
 struct SelectedFile: Equatable {
     let change: Change
     let staged: Bool
@@ -100,7 +94,7 @@ final class WorkspaceModel: ObservableObject {
     private var repositoryGeneration = UUID()
     private var drafts: [String: String] = UserDefaults.standard.dictionary(forKey: "commitDrafts") as? [String: String] ?? [:]
     @Published var tab: WorkspaceTab = .history
-    @Published private(set) var comparisonRequest: BranchComparisonRequest?
+    @Published private var comparisonSelections: [URL: BranchComparisonSelection] = [:]
     @Published var commit: Commit?
     @Published var commitDetail: CommitDetail?
     @Published var selectedFile: SelectedFile?
@@ -233,6 +227,7 @@ final class WorkspaceModel: ObservableObject {
         reviewSessions.removeValue(forKey: entry.path)?.cancelRead()
         historyPresentations.removeValue(forKey: entry.path)
         branchFileSessions.removeValue(forKey: entry.path)
+        comparisonSelections.removeValue(forKey: entry.path)
         lastWorkingFiles.removeValue(forKey: entry.id)
         historyLimits.removeValue(forKey: entry.id)
         persistTabs()
@@ -439,9 +434,25 @@ final class WorkspaceModel: ObservableObject {
         if destination == .files || destination == .activity || destination == .reviews || destination == .compare { clearChangePreview() }
     }
 
+    func comparisonSelection(for repository: Repository, branches: [Ref]) -> BranchComparisonSelection {
+        (comparisonSelections[repository.path] ?? BranchComparisonSelection())
+            .resolved(in: branches, checkedOutBranch: repository.branch)
+    }
+
+    func updateComparisonSelection(in path: URL, _ update: (inout BranchComparisonSelection) -> Void) {
+        guard let repo, repo.path == path else { return }
+        let available = Set(BranchComparisonSelection.branches(in: repo).map(\.id))
+        var selection = comparisonSelections[path] ?? BranchComparisonSelection()
+        update(&selection)
+        if let id = selection.sourceID, !available.contains(id) { selection.sourceID = nil }
+        if let id = selection.targetID, !available.contains(id) { selection.targetID = nil }
+        if selection != comparisonSelections[path] { comparisonSelections[path] = selection }
+    }
+
     func compareBranch(_ reference: Ref) {
-        guard let repository = repo, reference.kind == "local" || reference.kind == "remote" else { return }
-        comparisonRequest = BranchComparisonRequest(repository: repository.path, sourceID: reference.id)
+        guard let repository = repo,
+              BranchComparisonSelection.branches(in: repository).contains(where: { $0.id == reference.id }) else { return }
+        updateComparisonSelection(in: repository.path) { $0.selectSource(reference.id) }
         navigate(.compare)
     }
 
