@@ -6,15 +6,15 @@
 
 - Ask ChatGPT for a text conflict suggestion after reviewing the exact input, then decide whether to copy it into the result editor.
 
-- Review staged, unstaged and untracked local changes privately from the Changes inspector, with an exact consent preview.
+- Review staged, unstaged and untracked local changes privately through AI Review in the Changes inspector, with an exact consent preview and a disabled state when there are no changes.
 
 - Reorder and edit a linear range from History with interactive rebase, including native commit-message and conflict stops.
 
 - Open History previews and prepare an amend faster by checking Git operation markers together for the current worktree.
 
-- Inspect and resolve text conflicts in Changes, with separate Save Result and Mark Resolved actions and native merge continuation or abort.
+- Find unresolved files in the searchable Changes picker, compare and edit their text in the resolver, then save and stage explicitly. The resolver follows the workspace translucency preference. History highlights the link to Changes while conflicts remain.
 
-- Amend the latest commit from Changes with an edited message, staged changes, or both.
+- Use the Amend Last Commit checkbox and inline preview in the Changes composer to amend the latest commit with a message, staged changes, or both.
 
 - Pause new GitLab connections while account setup is being verified.
 

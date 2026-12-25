@@ -10,6 +10,8 @@ struct ConflictResolverView: View {
     let refresh: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.translucentWorkspace) private var translucent
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var snapshot: ConflictSnapshot?
     @State private var side: Side = .current
     @State private var sourceLines: [Side: [DiffLine]] = [:]
@@ -64,7 +66,7 @@ struct ConflictResolverView: View {
         }
         .frame(minWidth: 620, idealWidth: 1320, maxWidth: .infinity,
                minHeight: 560, idealHeight: 860, maxHeight: .infinity)
-        .background(Theme.panel)
+        .background { WorkspaceBackdrop(translucent: translucent && !reduceTransparency, opaqueFill: Theme.panel) }
         .background(ResizableSheet(minimum: NSSize(width: 620, height: 560),
                                    initial: NSSize(width: 1320, height: 860)))
         .preferredColorScheme(.dark)

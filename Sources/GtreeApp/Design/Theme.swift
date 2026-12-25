@@ -34,15 +34,16 @@ struct SoftButton: ButtonStyle {
     var active = false
     var compact = false
     var minimumHeight: CGFloat? = nil
+    var activeTint = Theme.accent
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: compact ? 11 : 12, weight: .medium))
-            .foregroundStyle(active ? Theme.accent : Theme.secondary)
+            .foregroundStyle(active ? activeTint : Theme.secondary)
             .padding(.horizontal, compact ? 8 : 11)
             .padding(.vertical, compact ? 6 : 8)
             .frame(minHeight: minimumHeight)
-            .background(configuration.isPressed ? Theme.soft : active ? Theme.accent.opacity(0.08) : Theme.panelRaised, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? Theme.accent.opacity(0.28) : Theme.border, lineWidth: 1))
+            .background(configuration.isPressed ? Theme.soft : active ? activeTint.opacity(0.08) : Theme.panelRaised, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(active ? activeTint.opacity(0.28) : Theme.border, lineWidth: 1))
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.96 : 1)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: configuration.isPressed)
             .modifier(HoverLift(radius: 8, strong: active))

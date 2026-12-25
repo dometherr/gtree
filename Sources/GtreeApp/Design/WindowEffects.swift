@@ -14,6 +14,7 @@ extension EnvironmentValues {
 
 struct WorkspaceBackdrop: View {
     let translucent: Bool
+    var opaqueFill = Theme.window
 
     var body: some View {
         ZStack {
@@ -25,7 +26,7 @@ struct WorkspaceBackdrop: View {
                 RadialGradient(colors: [Theme.accent.opacity(0.045), .clear], center: .topLeading,
                     startRadius: 20, endRadius: 650)
             } else {
-                Theme.window
+                opaqueFill
                 WindowMaterialView(enabled: false).opacity(0.001)
             }
         }.ignoresSafeArea().allowsHitTesting(false)
