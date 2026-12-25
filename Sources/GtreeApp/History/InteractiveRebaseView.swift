@@ -51,10 +51,12 @@ struct InteractiveRebaseView: View {
                         .frame(width: showSideBySide ? floor(geometry.size.width * 0.49) : nil)
                     }
                 }
+                .frame(maxHeight: .infinity, alignment: .topLeading)
                 if showPlan { footer }
             }
             .padding(18)
         }
+        .ignoresSafeArea(.container, edges: .top)
         .background {
             WorkspaceBackdrop(translucent: useMaterial, opaqueFill: Theme.panel,
                               translucentTitlebar: nil, tintOpacity: 0.48)
@@ -107,11 +109,13 @@ struct InteractiveRebaseView: View {
                 }
             }
             WindowDragRegion()
-                .frame(minWidth: 42, maxWidth: .infinity, minHeight: 44)
+                .frame(height: 44)
+                .frame(minWidth: 42, maxWidth: .infinity)
                 .accessibilityHidden(true)
             GlyphButton(symbol: "xmark", label: "Close rebase planner") { session.requestClose() }
                 .keyboardShortcut("w", modifiers: .command)
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder private var planner: some View {

@@ -4,13 +4,20 @@ import SwiftUI
 
 @MainActor
 final class RebasePlannerWindow: NSObject, NSWindowDelegate {
+    struct Anchor: NSViewRepresentable {
+        let view: NSView
+
+        func makeNSView(context: Context) -> NSView { view }
+        func updateNSView(_ view: NSView, context: Context) {}
+    }
+
     private var window: NSWindow?
     private weak var workspace: NSWindow?
     private var repository: URL?
     private var baseID: String?
     private var session: RebasePlannerSession?
 
-    func open(model: WorkspaceModel, repository: URL, base: Commit) {
+    func open(model: WorkspaceModel, repository: URL, base: Commit, workspace parent: NSWindow?) {
         if let window {
             window.makeKeyAndOrderFront(nil)
             if self.repository != repository || baseID != base.id {
@@ -19,7 +26,7 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
             return
         }
 
-        let workspace = NSApp.keyWindow ?? NSApp.mainWindow
+        let workspace = parent ?? NSApp.mainWindow ?? NSApp.keyWindow
         let screen = workspace?.screen ?? NSScreen.main
         let available = screen?.visibleFrame.insetBy(dx: 24, dy: 24)
         let parentSize = workspace?.contentView?.bounds.size ?? .zero
@@ -45,8 +52,10 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
         baseID = base.id
         window.delegate = self
         let session = RebasePlannerSession { [weak self] in self?.finish() }
-        window.contentViewController = NSHostingController(rootView:
+        let host = NSHostingController(rootView:
             InteractiveRebaseView(model: model, repository: repository, base: base, session: session))
+        host.sizingOptions = []
+        window.contentViewController = host
         self.session = session
         window.setContentSize(size)
         if let available {

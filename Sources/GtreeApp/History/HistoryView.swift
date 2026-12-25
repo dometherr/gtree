@@ -8,6 +8,7 @@ struct HistoryView: View {
     @State private var squashPlan: CommitSquashPlan?
     @State private var squashCount = 0
     @State private var loadingSquash = false
+    @State private var rebaseAnchor = NSView()
     private let rowHeight: CGFloat = 48
 
     var body: some View {
@@ -88,6 +89,10 @@ struct HistoryView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(alignment: .topLeading) {
+            RebasePlannerWindow.Anchor(view: rebaseAnchor)
+                .frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true)
         }
         .onChange(of: repo.path) { _, _ in cancelSquash() }
         .onChange(of: repo.headCommit) { _, _ in cancelSquash() }
@@ -218,7 +223,8 @@ struct HistoryView: View {
             .help(commit.subject)
             .contextMenu {
                 Button("Interactive Rebase from Here…") {
-                    model.rebasePlannerWindow.open(model: model, repository: repo.path, base: commit)
+                    model.rebasePlannerWindow.open(model: model, repository: repo.path, base: commit,
+                                                   workspace: rebaseAnchor.window)
                 }
                     .disabled(model.busy || repo.operation != nil || repo.headCommit == commit.id)
                 Button("Merge with…") { startSquash(commit) }
