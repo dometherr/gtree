@@ -82,7 +82,9 @@ struct CommitSquashTests {
         #expect(try await git.historyOperationInProgress(linked))
         #expect(try await !git.historyOperationInProgress(main))
         await #expect(throws: GitFailure.self) { try await git.squashPlan(linked, anchor: base) }
-        await #expect(throws: GitFailure.self) { try await git.interactiveRebasePlan(linked, base: base) }
+        await #expect(throws: InteractiveRebasePlanningError.unsupportedOperation) {
+            try await git.interactiveRebasePlan(linked, base: base)
+        }
         #expect(try await git.squashPlan(main, anchor: base).descendants.count == 1)
         #expect(try await git.interactiveRebasePlan(main, base: base).instructions.count == 1)
 

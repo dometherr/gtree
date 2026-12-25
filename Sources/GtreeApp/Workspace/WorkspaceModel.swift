@@ -62,6 +62,11 @@ struct SelectedFile: Equatable {
     let staged: Bool
 }
 
+enum RebaseHistoryFeedback {
+    case checking
+    case blocked(String, reviewChanges: Bool)
+}
+
 @MainActor
 final class WorkspaceModel: ObservableObject {
     let git = GitService()
@@ -70,7 +75,14 @@ final class WorkspaceModel: ObservableObject {
     let hosting = HostingAccountService()
     let agentConnection = AgentConnectionStatus()
     lazy var setupAgent = PrivateAgentReview(connection: agentConnection)
-    @Published var repo: Repository?
+    @Published var repo: Repository? {
+        didSet {
+            if oldValue?.path != repo?.path {
+                clearRebaseCheck()
+                operationReviewRequest = nil
+            }
+        }
+    }
     @Published var showingWelcome = false
     @Published var showingRepositoryPicker = false
     @Published private(set) var repositoryTabs: [RepositoryTab] = []
@@ -94,7 +106,11 @@ final class WorkspaceModel: ObservableObject {
     private var refreshRequestedOnSwitch = false
     private var repositoryGeneration = UUID()
     private var drafts: [String: String] = UserDefaults.standard.dictionary(forKey: "commitDrafts") as? [String: String] ?? [:]
-    @Published var tab: WorkspaceTab = .history
+    @Published var tab: WorkspaceTab = .history {
+        didSet { if oldValue != tab { clearRebaseCheck() } }
+    }
+    @Published private(set) var rebaseFeedback: RebaseHistoryFeedback?
+    private var rebaseCheck: Task<Void, Never>?
     @Published private var comparisonSelections: [URL: BranchComparisonSelection] = [:]
     @Published var commit: Commit?
     @Published var commitDetail: CommitDetail?
@@ -109,7 +125,9 @@ final class WorkspaceModel: ObservableObject {
             UserDefaults.standard.set(drafts, forKey: "commitDrafts")
         }
     }
-    @Published var busy = false
+    @Published var busy = false {
+        didSet { if busy { clearRebaseCheck() } }
+    }
     @Published var activity: [ActivityEntry] = []
     @Published var notice: String?
     @Published var noticeError = false
@@ -367,12 +385,26 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
-    func openRebasePlanner(from commit: Commit, in path: URL, workspace: NSWindow?) {
-        openRebaseContext(in: path, base: commit, workspace: workspace)
+    func openRebasePlanner(from base: String, in path: URL, workspace: NSWindow?,
+                           replacing replacement: RebasePlannerWindow.DraftReplacement? = nil) {
+        guard tab == .history else { return }
+        openRebaseContext(in: path, base: base, workspace: workspace, replacing: replacement)
     }
 
     func reviewOperation(in path: URL, workspace: NSWindow? = nil) {
         openRebaseContext(in: path, base: nil, workspace: workspace)
+    }
+
+    func clearRebaseCheck() {
+        rebaseCheck?.cancel()
+        rebaseCheck = nil
+        if rebaseFeedback != nil { rebaseFeedback = nil }
+    }
+
+    func reviewChangesForRebase() {
+        guard case .blocked(_, true) = rebaseFeedback, tab == .history else { return }
+        navigate(.changes)
+        refresh()
     }
 
     func consumeOperationReview(_ request: UUID, in path: URL) -> Bool {
@@ -381,32 +413,94 @@ final class WorkspaceModel: ObservableObject {
         return true
     }
 
-    private func openRebaseContext(in path: URL, base: Commit?, workspace: NSWindow?) {
+    private func openRebaseContext(in path: URL, base: String?, workspace: NSWindow?,
+                                   replacing replacement: RebasePlannerWindow.DraftReplacement? = nil) {
         guard repo?.path == path, !busy else { return }
-        busy = true
+        clearRebaseCheck()
         repositoryGeneration = UUID()
-        Task {
-            defer { busy = false }
+        if base != nil { rebaseFeedback = .checking }
+        rebaseCheck = Task { [weak workspace] in
+            defer {
+                if !Task.isCancelled {
+                    rebaseCheck = nil
+                    if case .checking = rebaseFeedback { rebaseFeedback = nil }
+                }
+            }
             do {
-                let active = try await git.operationState(path)
-                guard repo?.path == path else { return }
-                if active == nil, let base {
-                    rebasePlannerWindow.open(model: self, repository: path, base: base, workspace: workspace)
+                let plan: InteractiveRebasePlan?
+                if let base {
+                    do {
+                        plan = try await git.interactiveRebasePlan(path, base: base)
+                    } catch InteractiveRebasePlanningError.operationInProgress(_) {
+                        plan = nil
+                    }
                 } else {
-                    try await refreshRepository(path)
-                    guard repo?.path == path else { return }
-                    guard repo?.operation != nil else {
-                        show("The Git operation has ended. Choose a base commit in History to plan a new rebase.")
+                    plan = nil
+                }
+                try Task.checkCancellation()
+                guard repo?.path == path, !busy else { return }
+                if let plan {
+                    guard plan.repository.path == path.path else {
+                        rebaseFeedback = .blocked("The worktree location changed. Reopen the repository before planning a rebase.",
+                                                  reviewChanges: false)
                         return
                     }
-                    navigate(.history)
-                    rebasePlannerWindow.returnToWorkspace(at: workspace)
-                    operationReviewRequest = UUID()
+                    if !matchesRebasePlan(plan) {
+                        let updated = try await rebaseOverview(path)
+                        if updated.operation != nil {
+                            presentOperationReview(at: workspace)
+                            return
+                        }
+                        guard updated.changes.isEmpty else { throw InteractiveRebasePlanningError.dirtyWorktree }
+                        guard matchesRebasePlan(plan) else {
+                            rebaseFeedback = .blocked("The branch tip changed. Choose a base commit again.", reviewChanges: false)
+                            return
+                        }
+                    }
+                    rebasePlannerWindow.open(model: self, repository: path, plan: plan, workspace: workspace,
+                                             replacing: replacement)
+                } else {
+                    let updated = try await rebaseOverview(path)
+                    guard updated.operation != nil else {
+                        let message = "The Git operation has ended. Choose a base commit in History to plan a new rebase."
+                        if tab == .history { rebaseFeedback = .blocked(message, reviewChanges: false) }
+                        else { show(message) }
+                        return
+                    }
+                    presentOperationReview(at: workspace)
                 }
             } catch {
-                if repo?.path == path { show(error.localizedDescription, error: true) }
+                guard !Task.isCancelled, repo?.path == path else { return }
+                if base != nil {
+                    let reason = error as? InteractiveRebasePlanningError
+                    rebaseFeedback = .blocked(error.localizedDescription, reviewChanges: reason == .dirtyWorktree)
+                    if replacement != nil { rebasePlannerWindow.returnToWorkspace(at: workspace) }
+                } else {
+                    show(error.localizedDescription, error: true)
+                }
             }
         }
+    }
+
+    private func matchesRebasePlan(_ plan: InteractiveRebasePlan) -> Bool {
+        guard let repo else { return false }
+        return repo.headCommit == plan.head && repo.branch == plan.branch && repo.changes.isEmpty && repo.operation == nil
+    }
+
+    private func rebaseOverview(_ path: URL) async throws -> Repository {
+        let updated = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
+        try Task.checkCancellation()
+        guard repo?.path == path, updated.path == path, !busy else { throw CancellationError() }
+        applyRepositoryRefresh(updated)
+        try Task.checkCancellation()
+        return updated
+    }
+
+    private func presentOperationReview(at workspace: NSWindow?) {
+        clearRebaseCheck()
+        navigate(.history)
+        rebasePlannerWindow.returnToWorkspace(at: workspace)
+        operationReviewRequest = UUID()
     }
 
     func resolveConflict(in path: URL, snapshot: ConflictSnapshot, text: String?) async throws -> ConflictResolutionOutcome {
@@ -433,6 +527,10 @@ final class WorkspaceModel: ObservableObject {
     private func refreshRepository(_ path: URL) async throws {
         let updated = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
         guard repo?.path == path else { return }
+        applyRepositoryRefresh(updated)
+    }
+
+    private func applyRepositoryRefresh(_ updated: Repository) {
         repo = updated
         if let commit, !updated.commits.contains(where: { $0.id == commit.id }) { selectWorktree() }
         else if let selectedFile { updateSelectedFile(selectedFile) }

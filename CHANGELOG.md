@@ -12,6 +12,8 @@
 
 - Inspect full commit messages and committed diffs in the adjustable Interactive Rebase inspector. Planner rows show author dates alongside commit hashes. Drag commits into order or use paired reorder controls, then choose how Git should replay them. Return to the active worktree’s rebase controls for edits, messages and conflicts.
 
+- Check Interactive Rebase eligibility in History. Get guidance on the commit range or open Changes to review local edits before planning.
+
 - Open History previews and prepare an amend faster by checking Git operation markers together for the current worktree.
 
 - Open a movable resolver directly from Changes. Drag its Gtree header, switch unresolved files, browse reference versions in a 40/60 split with Result, and jump between conflict regions. Resolve Conflict saves and stages the selected file once the result is free of conflict markers or removal is confirmed. Continue remains a separate action. Operation details sit at the upper right, and the AI action stays disabled while the next file loads.

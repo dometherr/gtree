@@ -37,54 +37,123 @@ public struct InteractiveRebasePlan: Equatable, Sendable {
 
 public enum InteractiveRebasePlanningError: LocalizedError, Equatable {
     case operationInProgress(GitOperationState.Kind)
+    case unsupportedOperation
+    case dirtyWorktree
+    case detachedHead
+    case unbornHead
+    case checkoutChanged
+    case invalidRange
+    case nonLinearRange
 
     public var errorDescription: String? {
         switch self {
         case .operationInProgress(let kind):
             return "A \(kind.rawValue.lowercased()) is already in progress in this worktree."
+        case .unsupportedOperation:
+            return "Use Git in the terminal to finish the active operation before planning a rebase."
+        case .dirtyWorktree:
+            return "Commit or stash your changes before planning a rebase."
+        case .detachedHead:
+            return "Check out a local branch before planning a rebase."
+        case .unbornHead:
+            return "This branch has no commits yet. Rebase needs an earlier base and at least one newer commit."
+        case .checkoutChanged:
+            return "The checkout changed while preparing the rebase. Choose a base commit again."
+        case .invalidRange:
+            return "Choose an earlier commit on the checked-out branch with 1 to 200 newer commits."
+        case .nonLinearRange:
+            return "Choose a linear range on the checked-out branch without merge commits."
         }
     }
 }
 
 extension GitService {
     public func interactiveRebasePlan(_ directory: URL, base: String) throws -> InteractiveRebasePlan {
+        try Task.checkCancellation()
         let root = try repository(directory)
-        guard (base.count == 40 || base.count == 64), base.utf8.allSatisfy({
-            (48...57).contains($0) || (97...102).contains($0)
-        }) else { throw GitFailure(message: "Choose a commit from the checked-out branch as the rebase base.") }
-        let branch = try git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"], accepted: [0, 1])
-            .trimmingCharacters(in: .newlines)
-        if try historyOperationInProgress(root) {
+        let gitDirectory = try worktreeGitDirectory(root)
+        func checkOperation() throws {
+            guard historyOperationInProgress(at: gitDirectory) else { return }
             if let operation = try operationState(root) {
                 throw InteractiveRebasePlanningError.operationInProgress(operation.kind)
             }
-            throw GitFailure(message: "Use Git in the terminal to finish the active operation before planning a rebase.")
+            // Read the markers again in case the operation ended while reading its state.
+            if historyOperationInProgress(at: gitDirectory) {
+                throw InteractiveRebasePlanningError.unsupportedOperation
+            }
         }
-        guard !branch.isEmpty else {
-            throw GitFailure(message: "Check out a local branch before planning a rebase.")
-        }
-        guard try git(root, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"], outputLimit: 2_000_000).isEmpty else {
-            throw GitFailure(message: "Commit or stash working changes before starting a rebase.")
-        }
-        let head = try git(root, ["rev-parse", "--verify", "HEAD"]).trimmingCharacters(in: .newlines)
-        let output = try git(root, ["log", "--first-parent", "-n", "201", "-z", "--format=%H%x00%P%x00%aI%x00%s",
+
+        try checkOperation()
+        let result = Result { try readInteractiveRebaseRange(root, base: base) }
+        try Task.checkCancellation()
+        // An external rebase can start while Git is reading status or the range.
+        try checkOperation()
+        return try result.get()
+    }
+
+    private func readInteractiveRebaseRange(_ root: URL, base: String) throws -> InteractiveRebasePlan {
+        guard (base.count == 40 || base.count == 64), base.utf8.allSatisfy({
+            (48...57).contains($0) || (97...102).contains($0)
+        }) else { throw InteractiveRebasePlanningError.invalidRange }
+        let (branch, head) = try cleanRebaseCheckout(root)
+        guard head != base else { throw InteractiveRebasePlanningError.invalidRange }
+        let output: String
+        do {
+            output = try git(root, ["log", "--first-parent", "-n", "201", "-z", "--format=%H%x00%P%x00%aI%x00%s",
                                     "\(base)..\(head)", "--"], outputLimit: 1_000_000)
+        } catch {
+            // History can still display a commit that disappeared after an external ref update.
+            let existing = try git(root, ["rev-parse", "--verify", "--quiet", "\(base)^{commit}"], accepted: [0, 1])
+            if existing.isEmpty { throw InteractiveRebasePlanningError.invalidRange }
+            throw error
+        }
         let data = output.components(separatedBy: "\0")
         let fieldsPerCommit = 4
         guard data.count > 1, data.last == "", (data.count - 1).isMultiple(of: fieldsPerCommit),
               (data.count - 1) / fieldsPerCommit <= 200 else {
-            throw GitFailure(message: "Choose a base with 1 to 200 newer commits on the checked-out branch.")
+            throw InteractiveRebasePlanningError.invalidRange
         }
         let rows = stride(from: 0, to: data.count - 1, by: fieldsPerCommit)
         let lastRow = data.count - 1 - fieldsPerCommit
-        guard data[lastRow + 1] == base,
-              rows.allSatisfy({ data[$0 + 1].split(separator: " ").count == 1 }) else {
-            throw GitFailure(message: "Choose a linear range on the checked-out branch without merge commits.")
+        guard data[lastRow + 1].split(separator: " ").contains(Substring(base)) else {
+            throw InteractiveRebasePlanningError.invalidRange
+        }
+        guard rows.allSatisfy({ data[$0 + 1].split(separator: " ").count == 1 }) else {
+            throw InteractiveRebasePlanningError.nonLinearRange
         }
         let instructions = rows.reversed().map { row in
             RebaseInstruction(id: data[row], subject: data[row + 3], authorDate: dateParser.date(from: data[row + 2]))
         }
+        try Task.checkCancellation()
+        let latest = try cleanRebaseCheckout(root)
+        guard latest == (branch, head) else { throw InteractiveRebasePlanningError.checkoutChanged }
         return InteractiveRebasePlan(repository: root, branch: branch, head: head, base: base, instructions: instructions)
+    }
+
+    private func cleanRebaseCheckout(_ root: URL) throws -> (branch: String, head: String) {
+        let output = try git(root, ["--no-optional-locks", "status", "--porcelain=v2", "--branch",
+                                    "--no-ahead-behind", "-z", "--untracked-files=all"], outputLimit: 2_000_000)
+        let records = output.split(separator: "\0")
+        let headers = records.prefix(while: { $0.hasPrefix("# ") })
+        let branchPrefix = "# branch.head "
+        let headPrefix = "# branch.oid "
+        guard let branchLine = headers.first(where: { $0.hasPrefix(branchPrefix) }),
+              let headLine = headers.first(where: { $0.hasPrefix(headPrefix) }) else {
+            throw GitFailure(message: "Could not read the current branch and tip. Refresh History and try again.")
+        }
+        var branch = String(branchLine.dropFirst(branchPrefix.count))
+        if branch == "(detached)" {
+            // Git also permits a literal local branch named (detached).
+            branch = try git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"], accepted: [0, 1])
+                .trimmingCharacters(in: .newlines)
+            guard !branch.isEmpty else { throw InteractiveRebasePlanningError.detachedHead }
+        }
+        let head = String(headLine.dropFirst(headPrefix.count))
+        guard head != "(initial)" else { throw InteractiveRebasePlanningError.unbornHead }
+        guard headers.endIndex == records.endIndex else {
+            throw InteractiveRebasePlanningError.dirtyWorktree
+        }
+        return (branch, head)
     }
 
     func startInteractiveRebase(_ directory: URL, plan: InteractiveRebasePlan, todo: [RebaseInstruction]) throws -> GitResult {

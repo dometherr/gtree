@@ -31,6 +31,76 @@ struct InteractiveRebaseTests {
         #expect(try await git.headSummary(root).id == plan.head)
     }
 
+    @Test func planningRejectsTipMissingAndUnrelatedCommits() async throws {
+        let git = GitService()
+        let (root, base) = try await fixture(git)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plan = try await git.interactiveRebasePlan(root, base: base)
+        let unrelated = try await git.git(root, ["commit-tree", "HEAD^{tree}", "-m", "Unrelated"])
+            .trimmingCharacters(in: .newlines)
+        for candidate in [plan.head, unrelated, String(repeating: "f", count: plan.head.count)] {
+            await #expect(throws: InteractiveRebasePlanningError.invalidRange) {
+                try await git.interactiveRebasePlan(root, base: candidate)
+            }
+        }
+        _ = try await git.git(root, ["switch", "--detach", plan.head])
+        await #expect(throws: InteractiveRebasePlanningError.detachedHead) {
+            try await git.interactiveRebasePlan(root, base: base)
+        }
+        _ = try await git.git(root, ["switch", "--orphan", "unborn"])
+        await #expect(throws: InteractiveRebasePlanningError.unbornHead) {
+            try await git.interactiveRebasePlan(root, base: base)
+        }
+    }
+
+    @Test func planningAcceptsTwoHundredCommitsAndRejectsOlderBases() async throws {
+        let git = GitService()
+        let (root, base) = try await fixture(git)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = try await git.headSummary(root).id
+        let tree = try await git.git(root, ["rev-parse", "HEAD^{tree}"]).trimmingCharacters(in: .newlines)
+        let nextBase = try await git.git(root, ["rev-parse", "HEAD~2"]).trimmingCharacters(in: .newlines)
+        var head = original
+        for index in 4...201 {
+            head = try await git.git(root, ["commit-tree", tree, "-p", head, "-m", "Commit \(index)"])
+                .trimmingCharacters(in: .newlines)
+        }
+        _ = try await git.git(root, ["update-ref", "HEAD", head, original])
+        #expect(try await git.interactiveRebasePlan(root, base: nextBase).instructions.count == 200)
+        await #expect(throws: InteractiveRebasePlanningError.invalidRange) {
+            try await git.interactiveRebasePlan(root, base: base)
+        }
+    }
+
+    @Test func dirtyPreflightAndStaleStartPreserveAllWorkingChanges() async throws {
+        let git = GitService()
+        let (root, base) = try await fixture(git)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plan = try await git.interactiveRebasePlan(root, base: base)
+        let tracked = root.appendingPathComponent("First")
+        try "Unstaged edit\n".write(to: tracked, atomically: true, encoding: .utf8)
+        for status in [" M First\n", "M  First\n", "?? New.txt\n"] {
+            switch status {
+            case "M  First\n":
+                _ = try await git.git(root, ["add", "--", "First"])
+            case "?? New.txt\n":
+                _ = try await git.git(root, ["restore", "--staged", "--worktree", "--", "First"])
+                try "Untracked\n".write(to: root.appendingPathComponent("New.txt"), atomically: true, encoding: .utf8)
+            default: break
+            }
+            #expect(try await git.git(root, ["status", "--porcelain"]) == status)
+            await #expect(throws: InteractiveRebasePlanningError.dirtyWorktree) {
+                try await git.interactiveRebasePlan(root, base: base)
+            }
+            await #expect(throws: InteractiveRebasePlanningError.dirtyWorktree) {
+                try await git.perform(root, .interactiveRebase(plan, plan.instructions))
+            }
+            #expect(try await git.git(root, ["status", "--porcelain"]) == status)
+            #expect(try await git.headSummary(root).id == plan.head)
+            #expect(try await git.operationState(root) == nil)
+        }
+    }
+
     @Test func reordersAndDropsOnlySelectedCommits() async throws {
         let git = GitService()
         let (root, base) = try await fixture(git)

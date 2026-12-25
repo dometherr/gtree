@@ -11,32 +11,40 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
         func updateNSView(_ view: NSView, context: Context) {}
     }
 
+    struct DraftReplacement {
+        let session: RebasePlannerSession
+        let revision: UUID
+        let nextPlan: InteractiveRebasePlan
+    }
+
     private var window: NSWindow?
     private weak var workspace: NSWindow?
-    private var repository: URL?
-    private var baseID: String?
+    private var plan: InteractiveRebasePlan?
     private var session: RebasePlannerSession?
 
-    func open(model: WorkspaceModel, repository: URL, base: Commit, workspace parent: NSWindow?) {
+    func open(model: WorkspaceModel, repository: URL, plan: InteractiveRebasePlan, workspace parent: NSWindow?,
+              replacing replacement: DraftReplacement?) {
+        if let replacement, self.session !== replacement.session { return }
+        let mayReplaceDraft = replacement.map { $0.revision == $0.session.draftRevision && $0.nextPlan == plan } ?? false
         if let window {
             guard let session else { return }
-            if (self.repository == repository && baseID == base.id) || session.isStarting {
+            if (self.plan == plan && !mayReplaceDraft) || session.isStarting {
                 window.makeKeyAndOrderFront(nil)
                 return
             }
-            if session.hasDraft {
+            if session.hasDraft && !mayReplaceDraft {
                 window.makeKeyAndOrderFront(nil)
                 guard session.closePrompt == nil else { return }
                 session.closePrompt = .init(
                     title: "Open a different rebase plan?",
-                    message: "Discard the current changes to the commit order and actions to open \(repository.lastPathComponent) from \(base.short).",
+                    message: "Discard the current changes to the commit order and actions to open \(repository.lastPathComponent) from \(plan.base.prefix(8)).",
                     discardTitle: "Discard and Open"
                 ) { [weak self, weak session, weak model, weak parent] in
                     Task { @MainActor in
-                        guard let self, let session, self.session === session, let model,
-                              model.repo?.path == repository, !model.busy else { return }
-                        self.finish()
-                        model.openRebasePlanner(from: base, in: repository, workspace: parent)
+                        guard let self, let session, self.session === session else { return }
+                        // Keep the existing draft until the new range passes a fresh check.
+                        let replacement = DraftReplacement(session: session, revision: session.draftRevision, nextPlan: plan)
+                        model?.openRebasePlanner(from: plan.base, in: repository, workspace: parent, replacing: replacement)
                     }
                 }
                 return
@@ -61,12 +69,11 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
         window.contentMinSize = NSSize(width: min(480, size.width), height: min(390, size.height))
         self.window = window
         self.workspace = workspace
-        self.repository = repository
-        baseID = base.id
+        self.plan = plan
         window.delegate = self
         let session = RebasePlannerSession { [weak window] in window?.close() }
         let host = NSHostingController(rootView:
-            InteractiveRebaseView(model: model, repository: repository, base: base, session: session))
+            InteractiveRebaseView(model: model, repository: repository, plan: plan, session: session))
         host.sizingOptions = []
         window.contentViewController = host
         self.session = session
@@ -109,8 +116,7 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
         let target = workspace
         window = nil
         session = nil
-        repository = nil
-        baseID = nil
+        plan = nil
         workspace = nil
         if returnFocus {
             Task { @MainActor [weak self, weak target] in
@@ -156,6 +162,7 @@ final class RebasePlannerSession {
 
     var closePrompt: ClosePrompt?
     var hasDraft = false
+    var draftRevision = UUID()
     var isStarting = false
     private let close: () -> Void
 

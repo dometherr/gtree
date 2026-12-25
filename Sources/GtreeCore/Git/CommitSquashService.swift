@@ -86,8 +86,11 @@ extension GitService {
 
     func historyOperationInProgress(_ directory: URL) throws -> Bool {
         // These markers belong to the selected worktree, including during a bisect.
-        let gitDirectory = try worktreeGitDirectory(directory)
-        return rebaseInProgress(at: gitDirectory) ||
+        historyOperationInProgress(at: try worktreeGitDirectory(directory))
+    }
+
+    func historyOperationInProgress(at gitDirectory: URL) -> Bool {
+        rebaseInProgress(at: gitDirectory) ||
             ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "BISECT_START"].contains {
                 fm.fileExists(atPath: gitDirectory.appendingPathComponent($0).path)
         }
