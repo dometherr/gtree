@@ -71,11 +71,12 @@ struct AccentButton: ButtonStyle {
 struct GlyphButton: View {
     var symbol: String
     var label: String
+    var size: CGFloat = 30
     var action: () -> Void
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Theme.secondary).frame(width: 30, height: 30)
+                .foregroundStyle(Theme.secondary).frame(width: size, height: size)
                 .contentShape(Rectangle())
         }
         .buttonStyle(InteractiveStyle(radius: 10, animatedControl: true))

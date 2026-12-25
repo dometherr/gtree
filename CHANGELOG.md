@@ -4,7 +4,7 @@
 
 - Show a pointing-hand cursor and close-positioned Gtree action tooltips on icon-only controls, including the floating dock, with keyboard and accessibility support.
 
-- Request a conflict suggestion from the right end of the resolver’s file controls after reviewing the exact text to send, then decide whether to copy the suggestion into the result editor.
+- Request a conflict suggestion from the right end of the resolver’s unified file toolbar after reviewing the exact text to send, then decide whether to copy the suggestion into the result editor.
 
 - Review staged, unstaged and untracked local changes privately through AI Review in the Changes inspector, with an exact consent preview and a disabled state when there are no changes.
 
@@ -12,7 +12,7 @@
 
 - Open History previews and prepare an amend faster by checking Git operation markers together for the current worktree.
 
-- Open a movable resolver directly from Changes. Drag its Gtree header, switch unresolved files, browse reference versions in a wider pane beside Result, and jump between conflict regions. Resolve Conflict saves and stages the selected file. Continue remains a separate action.
+- Open a movable resolver directly from Changes. Drag its Gtree header, switch unresolved files, browse reference versions in a 40/60 split with Result, and jump between conflict regions. Resolve Conflict saves and stages the selected file. Continue remains a separate action.
 - See the active branch, incoming revision and unresolved count in the Changes operation banner, with a destructive Abort treatment in both Changes and History.
 
 - Use the Amend Last Commit checkbox and inline preview in the Changes composer to amend the latest commit with a message, staged changes, or both.

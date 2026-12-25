@@ -37,6 +37,8 @@ struct ConflictResolverView: View {
     @State private var error: String?
     @State private var suggestion: Suggestion?
 
+    private let toolbarControlHeight: CGFloat = 32
+
     private var git: GitService { model.git }
     private var busy: Bool { session.busy }
     private var translucent: Bool { translucentWindow && !reduceTransparency }
@@ -56,7 +58,7 @@ struct ConflictResolverView: View {
                     let referenceHeight = min(max(versionHeight, 135), max(135, geometry.size.height - 185))
                     let minimumWidth = 295.0
                     let maximumWidth = max(minimumWidth, geometry.size.width - 420)
-                    let defaultWidth = (geometry.size.width - 10) * 0.45
+                    let defaultWidth = (geometry.size.width - 10) * 0.40
                     let width = min(max(referenceWidth ?? defaultWidth, minimumWidth), maximumWidth)
                     layout {
                         if referenceVisible {
@@ -135,7 +137,7 @@ struct ConflictResolverView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.amber)
                     .frame(width: 36, height: 36)
@@ -147,22 +149,14 @@ struct ConflictResolverView: View {
                     Text(verbatim: path)
                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.secondary)
                         .lineLimit(2).truncationMode(.middle).textSelection(.enabled).help(path)
+                    if let operation = snapshot?.operation {
+                        operationContext(operation)
+                    }
                 }
                 WindowDragRegion()
                     .frame(minWidth: 32, maxWidth: .infinity)
-                    .frame(height: 40)
+                    .frame(height: 54)
                     .accessibilityHidden(true)
-                if let operation = snapshot?.operation {
-                    VStack(alignment: .trailing, spacing: 5) {
-                        Text("\(operation.kind.rawValue) in progress")
-                            .font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.amber)
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(Theme.amber.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
-                        Text(operationSummary(operation))
-                            .font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.secondary)
-                            .lineLimit(1)
-                    }
-                }
             }
             resolverControls
             if snapshot?.operation.kind == .rebase {
@@ -172,6 +166,22 @@ struct ConflictResolverView: View {
         }
         .padding(.horizontal, 15).padding(.vertical, 11)
         .background(Theme.panelRaised.opacity(0.66))
+    }
+
+    private func operationContext(_ operation: GitOperationState) -> some View {
+        let summary = operationSummary(operation)
+        return HStack(spacing: 8) {
+            Text("\(operation.kind.rawValue) in progress")
+                .font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.amber)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(Theme.amber.opacity(0.09), in: RoundedRectangle(cornerRadius: 6))
+                .fixedSize()
+            if !summary.isEmpty {
+                Text(summary)
+                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.secondary)
+                    .lineLimit(1).truncationMode(.middle).help(summary)
+            }
+        }
     }
 
     private func operationSummary(_ operation: GitOperationState) -> String {
@@ -190,21 +200,23 @@ struct ConflictResolverView: View {
                 referenceVisible.toggle()
             } label: {
                 Label(referenceVisible ? "Hide Reference" : "Show Reference", systemImage: "sidebar.left")
-            }.buttonStyle(SoftButton(compact: true))
-                .fixedSize()
+            }
+            .buttonStyle(SoftButton(compact: true, minimumHeight: toolbarControlHeight))
+            .fixedSize()
             ReviewChooser(label: (path as NSString).lastPathComponent,
                           symbol: "doc.text", options: remaining, selection: index == nil ? nil : path,
-                          action: selectFile, searchText: { $0 }, searchPlaceholder: "Search conflicted files") { file in
+                          action: selectFile, searchText: { $0 }, searchPlaceholder: "Search conflicted files",
+                          minimumHeight: toolbarControlHeight) { file in
                 Text(verbatim: file).font(.system(size: 12)).foregroundStyle(Theme.text)
                     .lineLimit(1).truncationMode(.middle)
             }
             .accessibilityLabel("Conflicted files")
             .accessibilityValue(Text(verbatim: path))
             .disabled(remaining.isEmpty || busy)
-            GlyphButton(symbol: "chevron.left", label: "Previous Conflicted File") {
+            GlyphButton(symbol: "chevron.left", label: "Previous Conflicted File", size: toolbarControlHeight) {
                 if let index, index > 0 { selectFile(remaining[index - 1]) }
             }.disabled(busy || index == nil || index == 0)
-            GlyphButton(symbol: "chevron.right", label: "Next Conflicted File") {
+            GlyphButton(symbol: "chevron.right", label: "Next Conflicted File", size: toolbarControlHeight) {
                 if let index {
                     if index + 1 < remaining.count { selectFile(remaining[index + 1]) }
                 } else if let first = remaining.first { selectFile(first) }
@@ -390,9 +402,17 @@ struct ConflictResolverView: View {
                     suggestionActions
                 }
             }
-            Text(aiUnavailable ?? "Review the exact text before sending.")
-                .font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                .multilineTextAlignment(.trailing).lineLimit(2)
+            if let aiUnavailable {
+                Text(aiUnavailable)
+                    .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                    .multilineTextAlignment(.trailing).lineLimit(2)
+            }
+        }
+        .padding(6)
+        .background(Theme.panel.opacity(translucent ? 0.70 : 1), in: RoundedRectangle(cornerRadius: 10))
+        .overlay {
+            RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border, lineWidth: 1)
+                .allowsHitTesting(false)
         }
     }
 
@@ -400,7 +420,7 @@ struct ConflictResolverView: View {
         HStack(spacing: 8) {
             if !connection.connected {
                 Button("Connect ChatGPT", action: openAgentSettings)
-                    .buttonStyle(SoftButton(compact: true))
+                    .buttonStyle(SoftButton(compact: true, minimumHeight: toolbarControlHeight))
                     .accessibilityHint("Opens AI Agent settings")
             }
             Button {
@@ -410,7 +430,7 @@ struct ConflictResolverView: View {
             } label: {
                 Label("Suggest Resolution with AI", systemImage: "sparkles")
             }
-            .buttonStyle(SoftButton(active: aiUnavailable == nil, minimumHeight: 36))
+            .buttonStyle(SoftButton(active: aiUnavailable == nil, minimumHeight: toolbarControlHeight))
             .disabled(aiUnavailable != nil)
             .accessibilityHint(aiUnavailable ?? "Previews the exact text before sending")
         }
