@@ -113,6 +113,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var activity: [ActivityEntry] = []
     @Published var notice: String?
     @Published var noticeError = false
+    @Published private(set) var operationReviewRequest: UUID?
     @Published var prompt: Prompt?
     @Published var branchPrompt: BranchPrompt?
     @Published var palette = false
@@ -366,6 +367,48 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
+    func openRebasePlanner(from commit: Commit, in path: URL, workspace: NSWindow?) {
+        openRebaseContext(in: path, base: commit, workspace: workspace)
+    }
+
+    func reviewOperation(in path: URL, workspace: NSWindow? = nil) {
+        openRebaseContext(in: path, base: nil, workspace: workspace)
+    }
+
+    func consumeOperationReview(_ request: UUID, in path: URL) -> Bool {
+        guard operationReviewRequest == request, repo?.path == path else { return false }
+        operationReviewRequest = nil
+        return true
+    }
+
+    private func openRebaseContext(in path: URL, base: Commit?, workspace: NSWindow?) {
+        guard repo?.path == path, !busy else { return }
+        busy = true
+        repositoryGeneration = UUID()
+        Task {
+            defer { busy = false }
+            do {
+                let active = try await git.operationState(path)
+                guard repo?.path == path else { return }
+                if active == nil, let base {
+                    rebasePlannerWindow.open(model: self, repository: path, base: base, workspace: workspace)
+                } else {
+                    try await refreshRepository(path)
+                    guard repo?.path == path else { return }
+                    guard repo?.operation != nil else {
+                        show("The Git operation has ended. Choose a base commit in History to plan a new rebase.")
+                        return
+                    }
+                    navigate(.history)
+                    rebasePlannerWindow.returnToWorkspace(at: workspace)
+                    operationReviewRequest = UUID()
+                }
+            } catch {
+                if repo?.path == path { show(error.localizedDescription, error: true) }
+            }
+        }
+    }
+
     func resolveConflict(in path: URL, snapshot: ConflictSnapshot, text: String?) async throws -> ConflictResolutionOutcome {
         guard repo?.path == path, !busy else {
             throw ConflictResolverError.inactiveWorktree
@@ -610,7 +653,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func run(_ action: GitAction, in expectedRepository: URL? = nil,
-             onFailure: ((String) -> Void)? = nil, onSuccess: (() -> Void)? = nil) {
+             onFailure: ((Error) -> Void)? = nil, onSuccess: (() -> Void)? = nil) {
         guard let path = repo?.path, !busy else { return }
         guard expectedRepository == nil || expectedRepository == path else {
             show("The active repository changed. Repeat the operation in the intended repository.", error: true)
@@ -630,7 +673,7 @@ final class WorkspaceModel: ObservableObject {
                 show("Git operation completed")
             } catch {
                 activity.insert(ActivityEntry(command: "Git operation", output: error.localizedDescription, success: false), at: 0)
-                onFailure?(error.localizedDescription)
+                onFailure?(error)
                 if let updated = try? await git.overview(path, historyLimit: historyLimits[path.path] ?? 180) {
                     repo = updated
                     if let selectedFile { updateSelectedFile(selectedFile) }

@@ -222,11 +222,15 @@ struct HistoryView: View {
         }.buttonStyle(InteractiveStyle())
             .help(commit.subject)
             .contextMenu {
-                Button("Interactive Rebase from Here…") {
-                    model.rebasePlannerWindow.open(model: model, repository: repo.path, base: commit,
-                                                   workspace: rebaseAnchor.window)
+                if let operation = repo.operation {
+                    Button("Show \(operation.kind.rawValue) Controls") {
+                        model.reviewOperation(in: repo.path, workspace: rebaseAnchor.window)
+                    }.disabled(model.busy)
+                } else {
+                    Button("Interactive Rebase from Here…") {
+                        model.openRebasePlanner(from: commit, in: repo.path, workspace: rebaseAnchor.window)
+                    }.disabled(model.busy || repo.headCommit == commit.id)
                 }
-                    .disabled(model.busy || repo.operation != nil || repo.headCommit == commit.id)
                 Button("Merge with…") { startSquash(commit) }
                     .disabled(model.busy || loadingSquash)
                 Divider()

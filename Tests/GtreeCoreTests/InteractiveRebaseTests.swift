@@ -54,7 +54,11 @@ struct InteractiveRebaseTests {
         todo[0].action = .reword
         todo[1].action = .squash
         _ = try await git.perform(root, .interactiveRebase(plan, todo))
-        let firstStop = try #require(await git.operationState(root))
+        let reopened = GitService()
+        let firstStop = try #require(await reopened.operationState(root))
+        await #expect(throws: InteractiveRebasePlanningError.operationInProgress(.rebase)) {
+            try await reopened.interactiveRebasePlan(root, base: base)
+        }
         if case .reword(let message) = firstStop.messageEdit {
             #expect(message.trimmingCharacters(in: .newlines) == "First")
         } else {
@@ -102,9 +106,13 @@ struct InteractiveRebaseTests {
         let plan = try await git.interactiveRebasePlan(root, base: base)
         let todo = Array(plan.instructions.reversed())
         _ = try await git.perform(root, .interactiveRebase(plan, todo))
-        var state = try #require(await git.operationState(root))
+        let reopened = GitService()
+        var state = try #require(await reopened.operationState(root))
         #expect(state.kind == .rebase)
         #expect(state.paths == ["work.txt"])
+        await #expect(throws: InteractiveRebasePlanningError.operationInProgress(.rebase)) {
+            try await reopened.interactiveRebasePlan(root, base: base)
+        }
         _ = try await git.perform(root, .operation(state, .abort))
         #expect(try await git.headSummary(root).id == plan.head)
         _ = try await git.perform(root, .interactiveRebase(plan, todo))
@@ -120,6 +128,62 @@ struct InteractiveRebaseTests {
         _ = try await git.perform(root, .operation(state, .skip))
         #expect(try await git.operationState(root) == nil)
         #expect(try await git.git(root, ["show", "HEAD:work.txt"]) == "reordered\n")
+    }
+
+    @Test func pausedEditBlocksStalePlansOnlyInTheSelectedLinkedWorktree() async throws {
+        let git = GitService()
+        let (root, base) = try await fixture(git)
+        let linked = root.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
+        defer {
+            try? FileManager.default.removeItem(at: linked)
+            try? FileManager.default.removeItem(at: root)
+        }
+        _ = try await git.git(root, ["worktree", "add", linked.path, "other"])
+        let plan = try await git.interactiveRebasePlan(linked, base: base)
+        let main = try await git.interactiveRebasePlan(root, base: base)
+        var todo = plan.instructions
+        todo[0].action = .edit
+        _ = try await git.perform(linked, .interactiveRebase(plan, todo))
+
+        let reopened = GitService()
+        let state = try #require(await reopened.operationState(linked))
+        #expect(state.isEditStop && state.canManage)
+        #expect(try await reopened.operationState(root) == nil)
+        #expect(try await reopened.interactiveRebasePlan(root, base: base) == main)
+        await #expect(throws: InteractiveRebasePlanningError.operationInProgress(.rebase)) {
+            try await reopened.perform(linked, .interactiveRebase(plan, todo))
+        }
+        #expect(try await reopened.operationState(linked) == state)
+        #expect(try await reopened.headSummary(root).id == main.head)
+
+        _ = try await reopened.perform(linked, .operation(state, .abort))
+        #expect(try await reopened.interactiveRebasePlan(linked, base: base) == plan)
+    }
+
+    @Test func surfacesUnsupportedApplyRebaseWithoutAllowingNativeMutation() async throws {
+        let git = GitService()
+        let (root, base) = try await fixture(git, conflicting: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let feature = try await git.headSummary(root).id
+        _ = try await git.git(root, ["switch", "-c", "upstream", base])
+        try "Upstream\n".write(to: root.appendingPathComponent("work.txt"), atomically: true, encoding: .utf8)
+        _ = try await git.perform(root, .stageAll)
+        _ = try await git.perform(root, .commit("Upstream"))
+        _ = try await git.git(root, ["switch", "main"])
+        _ = try await git.git(root, ["rebase", "--apply", "upstream"], accepted: [1])
+
+        let reopened = GitService()
+        let active = try #require(await reopened.operationState(root))
+        #expect(active.kind == .rebase && !active.canManage)
+        await #expect(throws: InteractiveRebasePlanningError.operationInProgress(.rebase)) {
+            try await reopened.interactiveRebasePlan(root, base: base)
+        }
+        await #expect(throws: GitFailure.self) {
+            try await reopened.perform(root, .operation(active, .abort))
+        }
+        #expect(try await reopened.operationState(root) == active)
+        _ = try await git.git(root, ["rebase", "--abort"])
+        #expect(try await git.headSummary(root).id == feature)
     }
 
     @Test func inspectsOriginalCommitMessageAndRenameWhilePlanningAndPaused() async throws {

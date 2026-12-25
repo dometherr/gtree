@@ -35,6 +35,17 @@ public struct InteractiveRebasePlan: Equatable, Sendable {
     }
 }
 
+public enum InteractiveRebasePlanningError: LocalizedError, Equatable {
+    case operationInProgress(GitOperationState.Kind)
+
+    public var errorDescription: String? {
+        switch self {
+        case .operationInProgress(let kind):
+            return "A \(kind.rawValue.lowercased()) is already in progress in this worktree."
+        }
+    }
+}
+
 extension GitService {
     public func interactiveRebasePlan(_ directory: URL, base: String) throws -> InteractiveRebasePlan {
         let root = try repository(directory)
@@ -43,8 +54,14 @@ extension GitService {
         }) else { throw GitFailure(message: "Choose a commit from the checked-out branch as the rebase base.") }
         let branch = try git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"], accepted: [0, 1])
             .trimmingCharacters(in: .newlines)
-        guard !branch.isEmpty, try !historyOperationInProgress(root) else {
-            throw GitFailure(message: "Check out a local branch and finish any active Git operation first.")
+        if try historyOperationInProgress(root) {
+            if let operation = try operationState(root) {
+                throw InteractiveRebasePlanningError.operationInProgress(operation.kind)
+            }
+            throw GitFailure(message: "Use Git in the terminal to finish the active operation before planning a rebase.")
+        }
+        guard !branch.isEmpty else {
+            throw GitFailure(message: "Check out a local branch before planning a rebase.")
         }
         guard try git(root, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"], outputLimit: 2_000_000).isEmpty else {
             throw GitFailure(message: "Commit or stash working changes before starting a rebase.")

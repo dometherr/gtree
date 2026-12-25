@@ -14,6 +14,7 @@ struct InteractiveRebaseView: View {
     @State private var todo: [RebaseInstruction] = []
     @State private var error: String?
     @State private var startError: String?
+    @State private var blockedOperation: GitOperationState.Kind?
     @State private var inspectedCommitID: String?
     @State private var compactInspectorVisible = false
     @State private var inspectorExpanded = true
@@ -32,7 +33,12 @@ struct InteractiveRebaseView: View {
             && repo.changes.isEmpty && repo.operation == nil && !model.busy
     }
 
-    private var canStart: Bool { isCurrent && plan?.accepts(todo) == true }
+    private var operationToReview: GitOperationState.Kind? {
+        if model.repo?.path == repository, let active = model.repo?.operation { return active.kind }
+        return blockedOperation
+    }
+
+    private var canStart: Bool { isCurrent && operationToReview == nil && plan?.accepts(todo) == true }
     private var selectedCommitID: String? { inspectedCommitID ?? plan?.instructions.first?.id }
     private var inspectedCommit: RebaseInstruction? {
         plan?.instructions.first { $0.id == selectedCommitID }
@@ -75,16 +81,18 @@ struct InteractiveRebaseView: View {
         }
         .background {
             WorkspaceBackdrop(translucent: useMaterial, opaqueFill: Theme.panel,
-                              translucentTitlebar: nil, tintOpacity: 0.48, showsGradients: false)
+                              translucentTitlebar: nil, showsGradients: false)
         }
         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .environment(\.translucentWorkspace, useMaterial)
         .preferredColorScheme(.dark)
-        .alert("Discard this rebase plan?", isPresented: $session.confirmingClose) {
+        .alert(session.closePrompt?.title ?? "Rebase plan", isPresented: Binding(
+            get: { session.closePrompt != nil }, set: { if !$0 { session.closePrompt = nil } }
+        ), presenting: session.closePrompt) { prompt in
             Button("Keep Editing", role: .cancel) {}
-            Button("Discard Plan", role: .destructive) { session.finish() }
-        } message: {
-            Text("Your changes to the commit order and actions will be lost.")
+            Button(prompt.discardTitle, role: .destructive, action: prompt.discard)
+        } message: { prompt in
+            Text(prompt.message)
         }
         .task {
             do {
@@ -93,7 +101,7 @@ struct InteractiveRebaseView: View {
                 plan = loaded
                 todo = loaded.instructions
             } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
+                if !Task.isCancelled { self.error = capturePlanningError(error) }
             }
         }
     }
@@ -185,7 +193,15 @@ struct InteractiveRebaseView: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 9) {
             Rectangle().fill(Theme.border).frame(height: 1)
-            if plan != nil {
+            if let operation = operationToReview {
+                Button {
+                    model.reviewOperation(in: repository)
+                } label: {
+                    Label("Show \(operation.rawValue) Controls", systemImage: "arrow.turn.up.left")
+                }
+                .buttonStyle(SoftButton(active: true))
+                .disabled(model.repo?.path != repository || model.busy)
+            } else if plan != nil {
                 Text(isCurrent
                      ? "Starting rewrites commits on this branch. Any published history may diverge from the remote."
                      : "Return to this worktree with the original branch tip, a clean working tree, and no Git operation in progress.")
@@ -210,10 +226,13 @@ struct InteractiveRebaseView: View {
                         guard canStart else { return }
                         startError = nil
                         session.isStarting = true
-                        model.run(.interactiveRebase(plan, todo), in: repository, onFailure: { message in
+                        model.run(.interactiveRebase(plan, todo), in: repository, onFailure: { error in
                             session.isStarting = false
-                            startError = message
-                        }, onSuccess: session.finish)
+                            startError = capturePlanningError(error)
+                        }, onSuccess: {
+                            session.finish()
+                            model.navigate(.history)
+                        })
                     } label: {
                         Text("Start Rebase").frame(width: 100)
                     }
@@ -222,6 +241,13 @@ struct InteractiveRebaseView: View {
                 }
             }
         }
+    }
+
+    private func capturePlanningError(_ error: Error) -> String {
+        if case .operationInProgress(let kind) = error as? InteractiveRebasePlanningError {
+            blockedOperation = kind
+        }
+        return error.localizedDescription
     }
 
     private func instructionRow(_ instruction: RebaseInstruction) -> some View {

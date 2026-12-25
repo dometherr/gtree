@@ -19,11 +19,29 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
 
     func open(model: WorkspaceModel, repository: URL, base: Commit, workspace parent: NSWindow?) {
         if let window {
-            window.makeKeyAndOrderFront(nil)
-            if self.repository != repository || baseID != base.id {
-                model.show("Close the open rebase plan before opening a different range.")
+            guard let session else { return }
+            if (self.repository == repository && baseID == base.id) || session.isStarting {
+                window.makeKeyAndOrderFront(nil)
+                return
             }
-            return
+            if session.hasDraft {
+                window.makeKeyAndOrderFront(nil)
+                guard session.closePrompt == nil else { return }
+                session.closePrompt = .init(
+                    title: "Open a different rebase plan?",
+                    message: "Discard the current changes to the commit order and actions to open \(repository.lastPathComponent) from \(base.short).",
+                    discardTitle: "Discard and Open"
+                ) { [weak self, weak session, weak model, weak parent] in
+                    Task { @MainActor in
+                        guard let self, let session, self.session === session, let model,
+                              model.repo?.path == repository, !model.busy else { return }
+                        self.finish()
+                        model.openRebasePlanner(from: base, in: repository, workspace: parent)
+                    }
+                }
+                return
+            }
+            finish()
         }
 
         let workspace = parent ?? NSApp.mainWindow ?? NSApp.keyWindow
@@ -46,7 +64,7 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
         self.repository = repository
         baseID = base.id
         window.delegate = self
-        let session = RebasePlannerSession { [weak self] in self?.finish() }
+        let session = RebasePlannerSession { [weak window] in window?.close() }
         let host = NSHostingController(rootView:
             InteractiveRebaseView(model: model, repository: repository, base: base, session: session))
         host.sizingOptions = []
@@ -67,7 +85,7 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard sender.attachedSheet == nil, session?.isStarting != true else { return false }
         if session?.hasDraft == true {
-            session?.confirmingClose = true
+            session?.requestClose()
             return false
         }
         return true
@@ -86,13 +104,29 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, closing === window else { return }
         let returnFocus = window?.isKeyWindow == true || NSApp.keyWindow == nil
+        let target = workspace
         window = nil
         session = nil
         repository = nil
         baseID = nil
-        if returnFocus, let workspace, workspace.isVisible { workspace.makeKeyAndOrderFront(nil) }
         workspace = nil
+        if returnFocus {
+            Task { @MainActor [weak self, weak target] in
+                if self?.window == nil, let target, target.isVisible { target.makeKeyAndOrderFront(nil) }
+            }
+        }
+    }
+
+    func returnToWorkspace(at parent: NSWindow?) {
+        let target = parent ?? workspace
+        if session?.hasDraft == true {
+            window?.orderOut(nil)
+        } else {
+            finish()
+        }
+        target?.makeKeyAndOrderFront(nil)
     }
 
     private func finish() {
@@ -113,7 +147,14 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
 @MainActor
 @Observable
 final class RebasePlannerSession {
-    var confirmingClose = false
+    struct ClosePrompt {
+        let title: String
+        let message: String
+        let discardTitle: String
+        let discard: () -> Void
+    }
+
+    var closePrompt: ClosePrompt?
     var hasDraft = false
     var isStarting = false
     private let close: () -> Void
@@ -121,9 +162,14 @@ final class RebasePlannerSession {
     init(close: @escaping () -> Void) { self.close = close }
 
     func requestClose() {
-        guard !isStarting else { return }
-        if hasDraft { confirmingClose = true }
-        else { close() }
+        guard !isStarting, closePrompt == nil else { return }
+        if hasDraft {
+            closePrompt = ClosePrompt(title: "Discard this rebase plan?",
+                                      message: "Your changes to the commit order and actions will be lost.",
+                                      discardTitle: "Discard Plan") { [weak self] in
+                Task { @MainActor in self?.finish() }
+            }
+        } else { close() }
     }
 
     func finish() { close() }

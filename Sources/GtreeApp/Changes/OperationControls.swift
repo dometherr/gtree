@@ -9,10 +9,14 @@ struct OperationControls: View {
     @Environment(\.openSettings) private var openSettings
     @State private var confirmation: GitOperationAction?
     @State private var messagePrompt: Prompt?
+    @FocusState private var recoveryFocus: RecoveryFocus?
+    @AccessibilityFocusState private var statusFocused: Bool
+
+    private enum RecoveryFocus: Hashable { case resolve, proceed }
 
     var body: some View {
         VStack(alignment: .leading, spacing: showsResolver ? 7 : 12) {
-            operationHeader
+            operationHeader.accessibilityFocused($statusFocused)
             if !state.canManage {
                 Text("Use Git in the terminal to complete this operation.").foregroundStyle(Theme.secondary)
             } else if state.isEditStop && state.paths.isEmpty {
@@ -56,6 +60,11 @@ struct OperationControls: View {
                 .allowsHitTesting(false)
         }
         .sheet(item: $messagePrompt) { prompt in RebaseMessageView(prompt: prompt) }
+        .onChange(of: model.operationReviewRequest, initial: true) { _, request in
+            guard let request, model.consumeOperationReview(request, in: repository) else { return }
+            statusFocused = true
+            if state.canManage { recoveryFocus = state.paths.isEmpty ? .proceed : .resolve }
+        }
         .confirmationDialog("Confirm Git operation", isPresented: Binding(
             get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
         ), titleVisibility: .visible) {
@@ -187,6 +196,7 @@ struct OperationControls: View {
         }
         .buttonStyle(SoftButton(active: true, minimumHeight: 36, activeTint: Theme.amber))
         .fixedSize(horizontal: true, vertical: false)
+        .focused($recoveryFocus, equals: .resolve)
     }
 
     private var abortButton: some View {
@@ -207,12 +217,14 @@ struct OperationControls: View {
             Button { openConflict() } label: {
                 Label("Resolve Conflict", systemImage: "doc.text")
             }.buttonStyle(SoftButton(active: true, minimumHeight: 36, activeTint: Theme.amber))
+                .focused($recoveryFocus, equals: .resolve)
         }
     }
 
     private var continueButton: some View {
         Button(state.messageEdit == nil ? "Continue" : "Edit Message…", action: proceed)
             .buttonStyle(AccentButton(minimumHeight: 36)).disabled(!state.paths.isEmpty)
+            .focused($recoveryFocus, equals: .proceed)
     }
 
     private func openConflict() {
