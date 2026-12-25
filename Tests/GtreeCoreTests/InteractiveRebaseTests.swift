@@ -94,6 +94,39 @@ struct InteractiveRebaseTests {
         #expect(try await git.git(root, ["show", "HEAD:work.txt"]) == "reordered\n")
     }
 
+    @Test func inspectsOriginalCommitMessageAndRenameWhilePlanningAndPaused() async throws {
+        let git = GitService()
+        let (root, base) = try await fixture(git)
+        defer { try? FileManager.default.removeItem(at: root) }
+        _ = try await git.git(root, ["mv", "--", "First", "First revised"])
+        try "Third changed\n".write(to: root.appendingPathComponent("Third"), atomically: true, encoding: .utf8)
+        _ = try await git.perform(root, .stageAll)
+        _ = try await git.git(root, ["commit", "-m", "Rename planning input", "-m", "Keep the original message body."])
+        let plan = try await git.interactiveRebasePlan(root, base: base)
+        let instruction = try #require(plan.instructions.last)
+        let detail = try await git.detail(root, instruction.id)
+        #expect(detail.message == "Rename planning input\n\nKeep the original message body.")
+        let renamed = try #require(detail.files.first { $0.path == "First revised" })
+        #expect(renamed.original == "First" && renamed.status == "R")
+        let rename = try await git.commitFileDiff(root, instruction.id, renamed.path, original: renamed.original)
+        #expect(rename.contains("rename from First\nrename to First revised"))
+        let modified = try #require(detail.files.first { $0.path == "Third" })
+        let diff = try await git.commitFileDiff(root, instruction.id, modified.path)
+        #expect(diff.contains("-Third\n+Third changed"))
+        #expect(try await git.headSummary(root).id == plan.head)
+        #expect(try await git.git(root, ["status", "--porcelain"]).isEmpty)
+
+        var todo = plan.instructions
+        todo[todo.count - 1].action = .edit
+        _ = try await git.perform(root, .interactiveRebase(plan, todo))
+        let paused = try #require(await git.operationState(root))
+        #expect(paused.isEditStop)
+        #expect(try await git.detail(root, instruction.id).message == detail.message)
+        #expect(try await git.commitFileDiff(root, instruction.id, renamed.path, original: renamed.original) == rename)
+        _ = try await git.perform(root, .operation(paused, .abort))
+        #expect(try await git.headSummary(root).id == plan.head)
+    }
+
     private func fixture(_ git: GitService, conflicting: Bool = false) async throws -> (URL, String) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
