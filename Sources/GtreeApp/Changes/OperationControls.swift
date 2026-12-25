@@ -52,9 +52,8 @@ struct OperationControls: View {
         .padding(showsResolver ? 10 : 13).frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: showsResolver ? 9 : 13))
         .overlay {
-            if !showsResolver {
-                RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.border, lineWidth: 1).allowsHitTesting(false)
-            }
+            RoundedRectangle(cornerRadius: showsResolver ? 9 : 13).strokeBorder(Theme.border, lineWidth: 1)
+                .allowsHitTesting(false)
         }
         .sheet(item: $messagePrompt) { prompt in RebaseMessageView(prompt: prompt) }
         .confirmationDialog("Confirm Git operation", isPresented: Binding(
@@ -75,19 +74,21 @@ struct OperationControls: View {
 
     private var operationHeader: some View {
         HStack(spacing: 9) {
-            if !showsResolver {
-                Image(systemName: state.kind == .merge ? "arrow.triangle.merge" : "arrow.triangle.branch")
-                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(statusTint)
-                    .frame(width: 34, height: 34)
-                    .background(statusTint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                    .accessibilityHidden(true)
-            }
+            Image(systemName: state.kind == .merge ? "arrow.triangle.merge" : "arrow.triangle.branch")
+                .font(.system(size: showsResolver ? 12 : 15, weight: .semibold)).foregroundStyle(statusTint)
+                .frame(width: showsResolver ? 28 : 34, height: showsResolver ? 28 : 34)
+                .background(statusTint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(state.kind.rawValue) in progress")
                     .font(.system(size: showsResolver ? 13 : 15, weight: .semibold)).foregroundStyle(Theme.text)
-                Text(operationDetail)
-                    .font(.caption.monospaced()).foregroundStyle(Theme.secondary)
-                    .lineLimit(2).truncationMode(.tail)
+                if showsResolver {
+                    changesOperationDetail
+                } else {
+                    Text(operationDetail(incomingLimit: 12))
+                        .font(.caption.monospaced()).foregroundStyle(Theme.secondary)
+                        .lineLimit(2).truncationMode(.tail)
+                }
             }
             Spacer(minLength: 5)
             Text(state.paths.isEmpty ? "No unresolved files" : "\(state.paths.count) unresolved")
@@ -100,11 +101,49 @@ struct OperationControls: View {
 
     private var statusTint: Color { state.paths.isEmpty ? Theme.accent : Theme.amber }
 
-    private var operationDetail: String {
-        var details = [state.originalBranch.isEmpty ? "Detached HEAD" : "Branch \(state.originalBranch)"]
+    private var operationBranch: String { state.originalBranch.isEmpty ? "Detached HEAD" : state.originalBranch }
+
+    private var changesOperationDetail: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                branchLabel.fixedSize()
+                incomingLabel.fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                branchLabel
+                incomingLabel
+            }
+        }
+        .font(.caption.monospaced())
+        .lineLimit(1)
+        .help(operationDetail(incomingLimit: 64))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(operationDetail(incomingLimit: 64))
+    }
+
+    private var branchLabel: some View {
+        Label(operationBranch, systemImage: "arrow.triangle.branch")
+            .foregroundStyle(Theme.accent)
+            .truncationMode(.middle)
+    }
+
+    private var incomingLabel: some View {
+        HStack(spacing: 8) {
+            if let incoming = state.incoming {
+                Label(String(incoming.prefix(12)), systemImage: "number")
+                    .foregroundStyle(Theme.secondary)
+            }
+            if let step = state.step, let total = state.total {
+                Text("Commit \(step) of \(total)").foregroundStyle(Theme.secondary)
+            }
+        }
+    }
+
+    private func operationDetail(incomingLimit: Int) -> String {
+        var details = [state.originalBranch.isEmpty ? operationBranch : "Branch \(operationBranch)"]
         if let step = state.step, let total = state.total { details.append("Commit \(step) of \(total)") }
         if let incoming = state.incoming {
-            details.append((state.kind == .merge ? "Incoming " : "Replaying ") + incoming.prefix(12))
+            details.append((state.kind == .merge ? "Incoming " : "Replaying ") + incoming.prefix(incomingLimit))
         }
         return details.joined(separator: " · ")
     }
@@ -152,7 +191,7 @@ struct OperationControls: View {
 
     private var abortButton: some View {
         Button("Abort", role: .destructive) { confirmation = .abort }
-            .buttonStyle(SoftButton(active: !showsResolver, minimumHeight: 36, activeTint: Theme.red))
+            .buttonStyle(SoftButton(active: true, minimumHeight: 36, activeTint: Theme.red))
             .fixedSize(horizontal: true, vertical: false)
     }
 
