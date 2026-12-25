@@ -164,8 +164,7 @@ struct ConflictResolverView: View {
                     }
                 }
             }
-            fileNavigation
-            suggestionActions
+            resolverControls
             if snapshot?.operation.kind == .rebase {
                 Text("Current shows the history you are rebasing onto. Incoming shows the commit being replayed.")
                     .font(.system(size: 11)).foregroundStyle(Theme.secondary)
@@ -378,8 +377,32 @@ struct ConflictResolverView: View {
         return nil
     }
 
+    private var resolverControls: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    fileNavigation.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    suggestionActions
+                }
+                VStack(alignment: .trailing, spacing: 6) {
+                    fileNavigation.frame(maxWidth: .infinity, alignment: .leading)
+                    suggestionActions
+                }
+            }
+            Text(aiUnavailable ?? "Review the exact text before sending.")
+                .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                .multilineTextAlignment(.trailing).lineLimit(2)
+        }
+    }
+
     private var suggestionActions: some View {
         HStack(spacing: 8) {
+            if !connection.connected {
+                Button("Connect ChatGPT", action: openAgentSettings)
+                    .buttonStyle(SoftButton(compact: true))
+                    .accessibilityHint("Opens AI Agent settings")
+            }
             Button {
                 if let snapshot, let suggestionInput {
                     suggestion = Suggestion(snapshot: snapshot, input: suggestionInput)
@@ -390,16 +413,8 @@ struct ConflictResolverView: View {
             .buttonStyle(SoftButton(active: aiUnavailable == nil, minimumHeight: 36))
             .disabled(aiUnavailable != nil)
             .accessibilityHint(aiUnavailable ?? "Previews the exact text before sending")
-            if !connection.connected {
-                Button("Connect ChatGPT", action: openAgentSettings)
-                    .buttonStyle(SoftButton(compact: true))
-                    .accessibilityHint("Opens AI Agent settings")
-            }
-            Text(aiUnavailable ?? "Review the exact text before sending.")
-                .font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                .lineLimit(2)
-            Spacer(minLength: 0)
         }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var footer: some View {

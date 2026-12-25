@@ -4,7 +4,7 @@
 
 - Show a pointing-hand cursor and close-positioned Gtree action tooltips on icon-only controls, including the floating dock, with keyboard and accessibility support.
 
-- Request a conflict suggestion from the resolver header after reviewing the exact text to send, then decide whether to copy the suggestion into the result editor.
+- Request a conflict suggestion from the right end of the resolver’s file controls after reviewing the exact text to send, then decide whether to copy the suggestion into the result editor.
 
 - Review staged, unstaged and untracked local changes privately through AI Review in the Changes inspector, with an exact consent preview and a disabled state when there are no changes.
 
