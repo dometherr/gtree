@@ -41,6 +41,7 @@ struct ConflictResolverView: View {
 
     private var git: GitService { model.git }
     private var busy: Bool { session.busy }
+    private var isReadingSnapshot: Bool { snapshot == nil && error == nil }
     private var translucent: Bool { translucentWindow && !reduceTransparency }
     private var isCurrent: Bool {
         guard model.repo?.path == repository, let live = model.repo?.operation else { return false }
@@ -81,7 +82,7 @@ struct ConflictResolverView: View {
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .frame(maxHeight: .infinity)
             } else {
-                if busy {
+                if isReadingSnapshot {
                     ProgressView("Reading conflict versions…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -149,18 +150,17 @@ struct ConflictResolverView: View {
                     Text(verbatim: path)
                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.secondary)
                         .lineLimit(2).truncationMode(.middle).textSelection(.enabled).help(path)
-                    if let operation = snapshot?.operation {
-                        operationContext(operation)
-                    }
                 }
                 .layoutPriority(1)
                 WindowDragRegion()
-                    .frame(minWidth: 84, maxWidth: .infinity)
-                    .frame(height: 54)
+                    .frame(minWidth: 54, maxWidth: .infinity)
+                    .frame(height: 44)
                     .accessibilityHidden(true)
+                operationContext(operation)
+                    .layoutPriority(1)
             }
             resolverControls
-            if snapshot?.operation.kind == .rebase {
+            if operation.kind == .rebase {
                 Text("Current shows the history you are rebasing onto. Incoming shows the commit being replayed.")
                     .font(.system(size: 11)).foregroundStyle(Theme.secondary)
             }
@@ -171,7 +171,7 @@ struct ConflictResolverView: View {
 
     private func operationContext(_ operation: GitOperationState) -> some View {
         let summary = operationSummary(operation)
-        return HStack(spacing: 8) {
+        return VStack(alignment: .trailing, spacing: 5) {
             Text("\(operation.kind.rawValue) in progress")
                 .font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.amber)
                 .padding(.horizontal, 8).padding(.vertical, 4)
@@ -180,9 +180,11 @@ struct ConflictResolverView: View {
             if !summary.isEmpty {
                 Text(summary)
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.secondary)
-                    .lineLimit(1).truncationMode(.middle).help(summary)
+                    .lineLimit(2).multilineTextAlignment(.trailing)
+                    .truncationMode(.middle).help(summary)
             }
         }
+        .frame(maxWidth: 300, alignment: .trailing)
     }
 
     private func operationSummary(_ operation: GitOperationState) -> String {
@@ -196,6 +198,7 @@ struct ConflictResolverView: View {
 
     private var fileNavigation: some View {
         let index = remaining.firstIndex(of: path)
+        let canNavigate = !busy && !isReadingSnapshot
         return HStack(spacing: 6) {
             Button {
                 referenceVisible.toggle()
@@ -213,15 +216,15 @@ struct ConflictResolverView: View {
             }
             .accessibilityLabel("Conflicted files")
             .accessibilityValue(Text(verbatim: path))
-            .disabled(remaining.isEmpty || busy)
+            .disabled(remaining.isEmpty || !canNavigate)
             GlyphButton(symbol: "chevron.left", label: "Previous Conflicted File", size: toolbarControlHeight) {
                 if let index, index > 0 { selectFile(remaining[index - 1]) }
-            }.disabled(busy || index == nil || index == 0)
+            }.disabled(!canNavigate || index == nil || index == 0)
             GlyphButton(symbol: "chevron.right", label: "Next Conflicted File", size: toolbarControlHeight) {
                 if let index {
                     if index + 1 < remaining.count { selectFile(remaining[index + 1]) }
                 } else if let first = remaining.first { selectFile(first) }
-            }.disabled(busy || remaining.isEmpty || index == remaining.count - 1)
+            }.disabled(!canNavigate || remaining.isEmpty || index == remaining.count - 1)
             Text(index.map { "File \($0 + 1) of \(remaining.count)" } ?? "\(remaining.count) unresolved")
                 .font(.caption).foregroundStyle(Theme.secondary)
         }
@@ -382,12 +385,23 @@ struct ConflictResolverView: View {
         }.fixedSize(horizontal: true, vertical: false)
     }
 
-    private var aiUnavailable: String? {
-        if busy { return "Wait for the resolver to finish." }
-        if !isCurrent { return "The selected conflict must still be active." }
+    private var suggestionGuidance: String? {
         if !connection.connected { return "Connect ChatGPT to preview an AI suggestion." }
+        if isReadingSnapshot || busy { return nil }
+        if !isCurrent { return "The selected conflict must still be active." }
+        if snapshot == nil { return "The conflict preview is unavailable." }
         if suggestionInput == nil { return "This conflict does not have eligible text for AI review." }
         return nil
+    }
+
+    private var canSuggest: Bool {
+        !isReadingSnapshot && !busy && suggestionGuidance == nil
+    }
+
+    private var suggestionHint: String {
+        if let suggestionGuidance { return suggestionGuidance }
+        if isReadingSnapshot { return "The conflict preview is being prepared" }
+        return canSuggest ? "Previews the exact text before sending" : "Wait for the resolver to finish"
     }
 
     private var resolverControls: some View {
@@ -403,17 +417,10 @@ struct ConflictResolverView: View {
                     suggestionActions
                 }
             }
-            if let aiUnavailable {
-                Text(aiUnavailable)
-                    .font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                    .multilineTextAlignment(.trailing).lineLimit(2)
-            }
-        }
-        .padding(6)
-        .background(Theme.panel.opacity(translucent ? 0.70 : 1), in: RoundedRectangle(cornerRadius: 10))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.border, lineWidth: 1)
-                .allowsHitTesting(false)
+            Text(suggestionGuidance ?? " ")
+                .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                .lineLimit(1, reservesSpace: true)
+                .accessibilityHidden(suggestionGuidance == nil)
         }
     }
 
@@ -425,15 +432,15 @@ struct ConflictResolverView: View {
                     .accessibilityHint("Opens AI Agent settings")
             }
             Button {
-                if let snapshot, let suggestionInput {
+                if canSuggest, let snapshot, let suggestionInput {
                     suggestion = Suggestion(snapshot: snapshot, input: suggestionInput)
                 }
             } label: {
                 Label("Suggest Resolution with AI", systemImage: "sparkles")
             }
-            .buttonStyle(SoftButton(active: aiUnavailable == nil, minimumHeight: toolbarControlHeight))
-            .disabled(aiUnavailable != nil)
-            .accessibilityHint(aiUnavailable ?? "Previews the exact text before sending")
+            .buttonStyle(SoftButton(active: canSuggest, minimumHeight: toolbarControlHeight))
+            .disabled(!canSuggest)
+            .accessibilityHint(suggestionHint)
         }
         .fixedSize(horizontal: true, vertical: false)
     }
