@@ -1,27 +1,35 @@
 import GtreeCore
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct InteractiveRebaseView: View {
+    @ObservedObject var model: WorkspaceModel
     let repository: URL
     let base: Commit
-    let git: GitService
-    let start: (InteractiveRebasePlan, [RebaseInstruction]) -> Void
+    @Bindable var session: RebasePlannerSession
 
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.translucentWorkspace) private var translucent
+    @AppStorage("translucentWindow") private var translucent = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var plan: InteractiveRebasePlan?
     @State private var todo: [RebaseInstruction] = []
     @State private var error: String?
+    @State private var startError: String?
     @State private var reviewedCommit: RebaseInstruction?
     @State private var reviewedFiles: [String: String] = [:]
     @State private var firstVisibleCommit: String?
-    @State private var dropTarget: String?
-    @State private var dragSession = UUID()
+    @State private var draggedCommit: String?
+    @State private var destination: Insertion?
+    @State private var wrapDiff = true
 
     private var useMaterial: Bool { translucent && !reduceTransparency }
-    private var minimumSize: CGSize { CGSize(width: 480, height: 390) }
+    private var git: GitService { model.git }
+    private var isCurrent: Bool {
+        guard let plan, let repo = model.repo else { return false }
+        return repo.path == repository && repo.headCommit == plan.head && repo.branch == plan.branch
+            && repo.changes.isEmpty && repo.operation == nil && !model.busy
+    }
+
+    private var canStart: Bool { isCurrent && plan?.accepts(todo) == true }
 
     var body: some View {
         GeometryReader { geometry in
@@ -36,7 +44,7 @@ struct InteractiveRebaseView: View {
                     }
                     if let commit = reviewedCommit {
                         RebaseCommitInspector(repository: repository, commit: commit, git: git, detailOnly: !showPlan,
-                                              rememberedPath: $reviewedFiles[commit.id]) {
+                                              rememberedPath: $reviewedFiles[commit.id], wrap: $wrapDiff) {
                             reviewedCommit = nil
                         }
                         .id(commit.id)
@@ -47,15 +55,19 @@ struct InteractiveRebaseView: View {
             }
             .padding(18)
         }
-        .frame(minWidth: minimumSize.width, idealWidth: 680, maxWidth: .infinity,
-               minHeight: minimumSize.height, idealHeight: 435, maxHeight: .infinity)
         .background {
-            WorkspaceBackdrop(translucent: useMaterial, opaqueFill: Theme.panel, translucentTitlebar: nil)
+            WorkspaceBackdrop(translucent: useMaterial, opaqueFill: Theme.panel,
+                              translucentTitlebar: nil, tintOpacity: 0.48)
         }
         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-        .presentationBackground(.clear)
-        .background(ResizableSheet(minimum: minimumSize, initial: CGSize(width: 680, height: 435),
-                                  initialParentWidthFraction: 0.65))
+        .environment(\.translucentWorkspace, useMaterial)
+        .preferredColorScheme(.dark)
+        .alert("Discard this rebase plan?", isPresented: $session.confirmingClose) {
+            Button("Keep Editing", role: .cancel) {}
+            Button("Discard Plan", role: .destructive) { session.finish() }
+        } message: {
+            Text("Your changes to the commit order and actions will be lost.")
+        }
         .task {
             do {
                 let loaded = try await git.interactiveRebasePlan(repository, base: base.id)
@@ -69,25 +81,37 @@ struct InteractiveRebaseView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Label {
-                Text("Interactive Rebase").foregroundStyle(Theme.text)
-            } icon: {
-                Image(systemName: "arrow.triangle.branch").foregroundStyle(Theme.accent)
-            }
-            .font(.system(size: 21, weight: .semibold))
-            .accessibilityAddTraits(.isHeader)
-            if let plan {
-                let boundaries = Text("Base ") + Text(base.short).foregroundColor(Theme.accent)
-                    + Text(" · Original tip ") + Text(plan.head.prefix(8)).foregroundColor(Theme.accent)
-                HStack(spacing: 8) {
-                    Text(plan.branch).lineLimit(1).truncationMode(.middle)
-                    boundaries.fixedSize()
+        HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 7) {
+                Label {
+                    Text("Interactive Rebase").foregroundStyle(Theme.text)
+                } icon: {
+                    Image(systemName: "arrow.triangle.branch").foregroundStyle(Theme.accent)
                 }
-                .font(.subheadline.monospaced()).foregroundStyle(Theme.secondary)
+                .font(.system(size: 21, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+                if let plan {
+                    let boundaries = Text("Base ") + Text(base.short).foregroundColor(Theme.accent)
+                        + Text(" · Original tip ") + Text(plan.head.prefix(8)).foregroundColor(Theme.accent)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            Text(plan.branch).fixedSize()
+                            boundaries.fixedSize()
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(plan.branch).lineLimit(1).truncationMode(.middle)
+                            boundaries
+                        }
+                    }
+                    .font(.subheadline.monospaced()).foregroundStyle(Theme.secondary)
+                }
             }
+            WindowDragRegion()
+                .frame(minWidth: 42, maxWidth: .infinity, minHeight: 44)
+                .accessibilityHidden(true)
+            GlyphButton(symbol: "xmark", label: "Close rebase planner") { session.requestClose() }
+                .keyboardShortcut("w", modifiers: .command)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private var planner: some View {
@@ -129,48 +153,95 @@ struct InteractiveRebaseView: View {
         VStack(alignment: .leading, spacing: 9) {
             Rectangle().fill(Theme.border).frame(height: 1)
             if plan != nil {
-                Text("Starting rewrites commits on this branch. Any published history may diverge from the remote.")
-                    .font(.caption).foregroundStyle(Theme.secondary)
+                Text(isCurrent
+                     ? "Starting rewrites commits on this branch. Any published history may diverge from the remote."
+                     : "Return to this worktree with the original branch tip, a clean working tree, and no Git operation in progress.")
+                    .font(.caption).foregroundStyle(isCurrent ? Theme.secondary : Theme.amber)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let startError {
+                Text(startError).font(.caption).foregroundStyle(Theme.red).lineLimit(3)
             }
             HStack(spacing: 8) {
                 Spacer()
                 Button {
-                    dismiss()
+                    session.requestClose()
                 } label: {
                     Text("Cancel").frame(width: 104)
                 }
                 .buttonStyle(SoftButton(minimumHeight: 36))
+                .disabled(session.isStarting)
                 .keyboardShortcut(.cancelAction)
                 if let plan {
                     Button {
-                        start(plan, todo)
-                        dismiss()
+                        guard canStart else { return }
+                        startError = nil
+                        session.isStarting = true
+                        model.run(.interactiveRebase(plan, todo), in: repository, onFailure: { message in
+                            session.isStarting = false
+                            startError = message
+                        }, onSuccess: session.finish)
                     } label: {
                         Text("Start Rebase").frame(width: 100)
                     }
                     .buttonStyle(AccentButton(minimumHeight: 36))
-                    .disabled(!plan.accepts(todo))
+                    .disabled(!canStart)
                 }
             }
         }
     }
 
     private func instructionRow(_ instruction: RebaseInstruction) -> some View {
+        let rowHeight: CGFloat = 46
+        return GeometryReader { row in
+            HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    DragGripDots()
+                        .foregroundStyle(draggedCommit == instruction.id ? Theme.accent : Theme.muted)
+                        .frame(width: 26)
+                        .accessibilityHidden(true)
+                    Text(instruction.id.prefix(8)).font(.caption.monospaced())
+                        .foregroundStyle(Theme.accent).fixedSize()
+                    Text(verbatim: instruction.subject)
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
+                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.leading, 6)
+                .frame(height: rowHeight)
+                .overlay {
+                    RebaseRowDragSource(width: row.size.width) {
+                        draggedCommit = instruction.id
+                    } didEnd: {
+                        draggedCommit = nil
+                        destination = nil
+                    }
+                    .help("Drag to reorder \(instruction.subject)")
+                    .accessibilityHidden(true)
+                }
+                rowControls(instruction).padding(.trailing, 6)
+            }
+            .frame(height: rowHeight)
+            .background(reviewedCommit?.id == instruction.id ? Theme.accent.opacity(0.08) : .clear)
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border.opacity(0.75)).frame(height: 1).allowsHitTesting(false) }
+            .overlay(alignment: destination?.after == true ? .bottom : .top) {
+                if destination?.target == instruction.id {
+                    Capsule().fill(Theme.accent).frame(height: 3).allowsHitTesting(false)
+                }
+            }
+            .contentShape(Rectangle())
+            .onDrop(of: [RebaseRowDragSource.type], delegate: RowDrop(
+                target: instruction.id, rowHeight: rowHeight, draggedCommit: $draggedCommit, insertion: $destination, perform: drop
+            ))
+        }
+        .frame(height: rowHeight)
+    }
+
+    private func rowControls(_ instruction: RebaseInstruction) -> some View {
         let actionLabel = instruction.action.rawValue.capitalized
         let isInspected = reviewedCommit?.id == instruction.id
-        let rowHeight: CGFloat = 46
         let canMoveEarlier = todo.first?.id != instruction.id
         let canMoveLater = todo.last?.id != instruction.id
         return HStack(spacing: 8) {
-            dragHandle(instruction)
-            Text(instruction.id.prefix(8))
-                .font(.caption.monospaced()).foregroundStyle(Theme.accent)
-                .fixedSize()
-            Text(verbatim: instruction.subject)
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
-                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                .help(instruction.subject)
             GlyphButton(symbol: "doc.text.magnifyingglass", label: "Inspect changes in \(instruction.subject)") {
                 reviewedCommit = instruction
             }
@@ -180,6 +251,7 @@ struct InteractiveRebaseView: View {
                           action: { action in
                 guard let current = todo.firstIndex(where: { $0.id == instruction.id }) else { return }
                 todo[current].action = action
+                updateDraft()
             }, expanded: true, compact: true, minimumHeight: 30) { action in
                 Text(action.rawValue.capitalized).font(.system(size: 12)).foregroundStyle(Theme.text)
             }
@@ -202,58 +274,63 @@ struct InteractiveRebaseView: View {
             .padding(2)
             .background(Theme.panelRaised.opacity(0.87), in: RoundedRectangle(cornerRadius: 8))
         }
-        .padding(.horizontal, 6).frame(height: rowHeight)
-        .background(isInspected ? Theme.accent.opacity(0.07) : .clear)
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1).allowsHitTesting(false) }
-        .overlay {
-            if dropTarget == instruction.id {
-                RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.accent.opacity(0.65), lineWidth: 1).allowsHitTesting(false)
-            }
-        }
-        .contentShape(Rectangle())
-        .dropDestination(for: RebaseCommitDrag.self) { items, location in
-            dropTarget = nil
-            guard items.count == 1, let drag = items.first, drag.session == dragSession else { return false }
-            return drop(drag.commit, relativeTo: instruction.id, after: location.y >= rowHeight / 2)
-        } isTargeted: { active in
-            if active { dropTarget = instruction.id }
-            else if dropTarget == instruction.id { dropTarget = nil }
-        }
-    }
-
-    private func dragHandle(_ instruction: RebaseInstruction) -> some View {
-        Image(systemName: "line.3.horizontal")
-            .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.muted)
-            .frame(width: 28, height: 30)
-            .contentShape(Rectangle())
-            .draggable(RebaseCommitDrag(session: dragSession, commit: instruction.id)) {
-                Label(instruction.subject, systemImage: "line.3.horizontal")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
-                    .padding(9).background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 8))
-            }
-            .help("Drag to reorder \(instruction.subject)")
-            .accessibilityHidden(true)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func move(_ id: String, by offset: Int) {
         guard let index = todo.firstIndex(where: { $0.id == id }), todo.indices.contains(index + offset) else { return }
         todo.swapAt(index, index + offset)
+        updateDraft()
     }
 
-    private func drop(_ id: String, relativeTo target: String, after: Bool) -> Bool {
-        guard id != target, let source = todo.firstIndex(where: { $0.id == id }),
-              let destination = todo.firstIndex(where: { $0.id == target }) else { return false }
-        todo.move(fromOffsets: IndexSet(integer: source), toOffset: destination + (after ? 1 : 0))
+    private func updateDraft() {
+        session.hasDraft = plan.map { $0.instructions != todo } ?? false
+    }
+
+    private func drop(_ id: String, at insertion: Insertion) -> Bool {
+        guard id != insertion.target, let source = todo.firstIndex(where: { $0.id == id }),
+              let destination = todo.firstIndex(where: { $0.id == insertion.target }) else { return false }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
+            todo.move(fromOffsets: IndexSet(integer: source), toOffset: destination + (insertion.after ? 1 : 0))
+        }
+        updateDraft()
         return true
     }
-}
 
-private struct RebaseCommitDrag: Codable, Transferable {
-    let session: UUID
-    let commit: String
+    private struct Insertion: Equatable {
+        let target: String
+        let after: Bool
+    }
 
-    static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: UTType(exportedAs: "dev.gtree.workspace.rebase-row", conformingTo: .data))
-            .visibility(.ownProcess)
+    private struct RowDrop: DropDelegate {
+        let target: String
+        let rowHeight: CGFloat
+        @Binding var draggedCommit: String?
+        @Binding var insertion: Insertion?
+        let perform: (String, Insertion) -> Bool
+
+        func validateDrop(info: DropInfo) -> Bool {
+            draggedCommit != nil && draggedCommit != target
+        }
+
+        func dropUpdated(info: DropInfo) -> DropProposal? {
+            guard validateDrop(info: info) else { return DropProposal(operation: .forbidden) }
+            insertion = placement(info)
+            return DropProposal(operation: .move)
+        }
+
+        func dropExited(info: DropInfo) {
+            if insertion?.target == target { insertion = nil }
+        }
+
+        func performDrop(info: DropInfo) -> Bool {
+            defer { insertion = nil }
+            guard validateDrop(info: info), let draggedCommit else { return false }
+            return perform(draggedCommit, placement(info))
+        }
+
+        private func placement(_ info: DropInfo) -> Insertion {
+            Insertion(target: target, after: info.location.y >= rowHeight / 2)
+        }
     }
 }

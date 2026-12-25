@@ -8,6 +8,9 @@ struct RebaseCommitInspector: View {
     let git: GitService
     let detailOnly: Bool
     @Binding var rememberedPath: String?
+    @Binding var wrap: Bool
+    @Environment(\.translucentWorkspace) private var translucent
+    @State private var messageHeight: CGFloat = 38
     let close: () -> Void
 
     @State private var detail: CommitDetail?
@@ -30,7 +33,7 @@ struct RebaseCommitInspector: View {
     }
 
     var body: some View {
-        Panel {
+        Panel(translucentOpacity: 0.20) {
             VStack(alignment: .leading, spacing: 10) {
                 header
                 if let detail {
@@ -80,24 +83,27 @@ struct RebaseCommitInspector: View {
     }
 
     private func message(_ body: String) -> some View {
-        let text = Text(verbatim: body.isEmpty ? commit.subject : body)
-            .font(.system(size: 12)).foregroundStyle(Theme.text)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        return VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             SectionTitle(text: "Commit message")
-            ViewThatFits(in: .vertical) {
-                text.fixedSize(horizontal: false, vertical: true)
-                ScrollView { text }.compactScrollbars()
+            ScrollView {
+                Text(verbatim: body.isEmpty ? commit.subject : body)
+                    .font(.system(size: 12)).foregroundStyle(Theme.text)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { messageHeight = $0 }
             }
-            .frame(maxHeight: 94)
+            .frame(height: min(messageHeight, 102))
+            .compactScrollbars()
         }
+        .padding(.horizontal, 8).padding(.vertical, 7)
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border.opacity(0.75)).allowsHitTesting(false))
     }
 
     private func fileList(_ files: [CommitFile]) -> some View {
         let visible = ChangedFileNavigation.filtered(files, path: \.path, query: query)
         return VStack(alignment: .leading, spacing: 6) {
-            ChangedFileFilter(query: $query, groupByFolder: $groupByFolder)
+            ChangedFileFilter(query: $query, groupByFolder: $groupByFolder, backgroundOpacity: translucent ? 0.27 : 0.68)
             ScrollView {
                 ChangedFileRows(files: visible, path: \.path, status: { $0.status },
                                 selectedID: file?.id, groupByFolder: groupByFolder,
@@ -109,21 +115,26 @@ struct RebaseCommitInspector: View {
     private func diff(files: [CommitFile], showFilePanel: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if let file {
-                if showFilePanel {
-                    Label(file.path, systemImage: "doc.text")
-                        .font(.system(size: 12)).foregroundStyle(Theme.text)
-                        .lineLimit(1).truncationMode(.middle).help(file.path)
-                } else {
-                    ReviewChooser(label: file.path, symbol: "doc.text", options: files, selection: file,
-                                  action: { rememberedPath = $0.path }, searchText: \.path,
-                                  searchPlaceholder: "Search changed files", expanded: true) { item in
-                        HStack(spacing: 7) {
-                            FileStatus(status: item.status)
-                            Text(verbatim: item.path).font(.system(size: 12)).lineLimit(1)
+                HStack(spacing: 6) {
+                    if showFilePanel {
+                        Label(file.path, systemImage: "doc.text")
+                            .font(.system(size: 12)).foregroundStyle(Theme.text)
+                            .lineLimit(1).truncationMode(.middle).help(file.path)
+                        Spacer(minLength: 0)
+                    } else {
+                        ReviewChooser(label: file.path, symbol: "doc.text", options: files, selection: file,
+                                      action: { rememberedPath = $0.path }, searchText: \.path,
+                                      searchPlaceholder: "Search changed files", expanded: true) { item in
+                            HStack(spacing: 7) {
+                                FileStatus(status: item.status)
+                                Text(verbatim: item.path).font(.system(size: 12)).lineLimit(1)
+                            }
                         }
+                        .accessibilityLabel("Changed file")
+                        .accessibilityValue(file.path)
                     }
-                    .accessibilityLabel("Changed file")
-                    .accessibilityValue(file.path)
+                    GlyphButton(symbol: wrap ? "text.alignleft" : "arrow.left.and.right",
+                                label: wrap ? "Turn off line wrapping" : "Turn on line wrapping") { wrap.toggle() }
                 }
                 if let original = file.original {
                     Text(verbatim: (file.status == "C" ? "Copied from " : "Renamed from ") + original)
@@ -135,14 +146,14 @@ struct RebaseCommitInspector: View {
                         if let error = fileResult.error { placeholder(error, symbol: "exclamationmark.circle") }
                         else if fileResult.lines.isEmpty { placeholder("This file has no text diff.") }
                         else {
-                            NativeDiffEditor(lines: fileResult.lines, source: false, wrap: true,
+                            NativeDiffEditor(lines: fileResult.lines, source: false, wrap: wrap,
                                              scrollKey: file.path, scrollCache: scrollCache,
                                              accessibilityName: "Committed diff for \(file.path)", selection: $selection)
                         }
                     } else {
                         ProgressView("Reading committed diff…").frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                }.documentSurface()
+                }.documentSurface().environment(\.translucentWorkspace, false)
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

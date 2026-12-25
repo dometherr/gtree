@@ -4,10 +4,9 @@ import SwiftUI
 struct ResizableSheet: NSViewRepresentable {
     let minimum: NSSize
     var initial: NSSize? = nil
-    var initialParentWidthFraction: CGFloat? = nil
 
     func makeNSView(context: Context) -> Anchor {
-        Anchor(minimum: minimum, initial: initial, initialParentWidthFraction: initialParentWidthFraction)
+        Anchor(minimum: minimum, initial: initial)
     }
 
     func updateNSView(_ view: Anchor, context: Context) {}
@@ -15,14 +14,12 @@ struct ResizableSheet: NSViewRepresentable {
     final class Anchor: NSView {
         private let minimum: NSSize
         private let initial: NSSize?
-        private let initialParentWidthFraction: CGFloat?
         private weak var configuredWindow: NSWindow?
         private var correctingSize = false
 
-        init(minimum: NSSize, initial: NSSize?, initialParentWidthFraction: CGFloat?) {
+        init(minimum: NSSize, initial: NSSize?) {
             self.minimum = minimum
             self.initial = initial
-            self.initialParentWidthFraction = initialParentWidthFraction
             super.init(frame: .zero)
         }
 
@@ -43,14 +40,11 @@ struct ResizableSheet: NSViewRepresentable {
                 guard let self, let window, window.isSheet, configuredWindow !== window else { return }
                 configuredWindow = window
                 window.styleMask.insert(.resizable)
-                let available = (window.sheetParent?.screen ?? window.screen)?.visibleFrame.insetBy(dx: 20, dy: 28).size
+                let available = window.screen?.visibleFrame.insetBy(dx: 20, dy: 28).size
                 let minimum = clamped(minimum, to: available)
                 window.contentMinSize = minimum
                 window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-                if var initial {
-                    if let fraction = initialParentWidthFraction, let parentWidth = window.sheetParent?.contentView?.bounds.width {
-                        initial.width = max(initial.width, parentWidth * fraction)
-                    }
+                if let initial {
                     window.setContentSize(clamped(initial, to: available))
                     NotificationCenter.default.addObserver(self, selector: #selector(keepContentVisible),
                                                            name: NSWindow.didResizeNotification, object: window)

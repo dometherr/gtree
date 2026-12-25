@@ -66,6 +66,7 @@ struct SelectedFile: Equatable {
 final class WorkspaceModel: ObservableObject {
     let git = GitService()
     let conflictWindows = ConflictResolverWindows()
+    let rebasePlannerWindow = RebasePlannerWindow()
     let hosting = HostingAccountService()
     let agentConnection = AgentConnectionStatus()
     lazy var setupAgent = PrivateAgentReview(connection: agentConnection)
@@ -608,7 +609,8 @@ final class WorkspaceModel: ObservableObject {
         selectFile(change, staged: staged)
     }
 
-    func run(_ action: GitAction, in expectedRepository: URL? = nil, onSuccess: (() -> Void)? = nil) {
+    func run(_ action: GitAction, in expectedRepository: URL? = nil,
+             onFailure: ((String) -> Void)? = nil, onSuccess: (() -> Void)? = nil) {
         guard let path = repo?.path, !busy else { return }
         guard expectedRepository == nil || expectedRepository == path else {
             show("The active repository changed. Repeat the operation in the intended repository.", error: true)
@@ -628,6 +630,7 @@ final class WorkspaceModel: ObservableObject {
                 show("Git operation completed")
             } catch {
                 activity.insert(ActivityEntry(command: "Git operation", output: error.localizedDescription, success: false), at: 0)
+                onFailure?(error.localizedDescription)
                 if let updated = try? await git.overview(path, historyLimit: historyLimits[path.path] ?? 180) {
                     repo = updated
                     if let selectedFile { updateSelectedFile(selectedFile) }

@@ -2,6 +2,19 @@ import SwiftUI
 import AppKit
 import GtreeCore
 
+struct DragGripDots: View {
+    var body: some View {
+        VStack(spacing: 3) {
+            ForEach(0..<3) { _ in
+                HStack(spacing: 3) {
+                    Circle().frame(width: 3, height: 3)
+                    Circle().frame(width: 3, height: 3)
+                }
+            }
+        }
+    }
+}
+
 // The native title bar follows the system double-click preference; this empty
 // toolbar area additionally supports moving and zooming the workspace window.
 struct WindowDragRegion: NSViewRepresentable {

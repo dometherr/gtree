@@ -16,12 +16,13 @@ struct WorkspaceBackdrop: View {
     let translucent: Bool
     var opaqueFill = Theme.window
     var translucentTitlebar: Bool? = true
+    var tintOpacity = 0.40
 
     var body: some View {
         ZStack {
             if translucent {
                 WindowMaterialView(enabled: true, translucentTitlebar: translucentTitlebar)
-                Theme.window.opacity(0.40)
+                Theme.window.opacity(tintOpacity)
                 LinearGradient(colors: [Color.white.opacity(0.035), .clear, Color.black.opacity(0.11)],
                     startPoint: .topLeading, endPoint: .bottomTrailing)
                 RadialGradient(colors: [Theme.accent.opacity(0.045), .clear], center: .topLeading,

@@ -8,14 +8,8 @@ struct HistoryView: View {
     @State private var squashPlan: CommitSquashPlan?
     @State private var squashCount = 0
     @State private var loadingSquash = false
-    @State private var rebaseRequest: RebaseRequest?
     private let rowHeight: CGFloat = 48
 
-    private struct RebaseRequest: Identifiable {
-        let id = UUID()
-        let repository: URL
-        let base: Commit
-    }
     var body: some View {
         let presentation = model.historyPresentation(for: repo)
         Panel {
@@ -95,18 +89,10 @@ struct HistoryView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .onChange(of: repo.path) { _, _ in
-            cancelSquash()
-            rebaseRequest = nil
-        }
+        .onChange(of: repo.path) { _, _ in cancelSquash() }
         .onChange(of: repo.headCommit) { _, _ in cancelSquash() }
         .onChange(of: repo.changes) { _, changes in if !changes.isEmpty { cancelSquash() } }
         .onChange(of: model.ref?.id) { _, reference in if reference != nil { cancelSquash() } }
-        .sheet(item: $rebaseRequest) { request in
-            InteractiveRebaseView(repository: request.repository, base: request.base, git: model.git) { plan, todo in
-                model.run(.interactiveRebase(plan, todo), in: plan.repository)
-            }
-        }
     }
 
     private func startSquash(_ anchor: Commit) {
@@ -232,7 +218,7 @@ struct HistoryView: View {
             .help(commit.subject)
             .contextMenu {
                 Button("Interactive Rebase from Here…") {
-                    rebaseRequest = RebaseRequest(repository: repo.path, base: commit)
+                    model.rebasePlannerWindow.open(model: model, repository: repo.path, base: commit)
                 }
                     .disabled(model.busy || repo.operation != nil || repo.headCommit == commit.id)
                 Button("Merge with…") { startSquash(commit) }
