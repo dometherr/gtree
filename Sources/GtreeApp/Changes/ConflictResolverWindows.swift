@@ -4,13 +4,19 @@ import SwiftUI
 
 @MainActor
 final class ConflictResolverWindows {
-    private var windows: [URL: (NSWindow, ConflictResolverSession)] = [:]
+    private var windows: [URL: (window: NSWindow, session: ConflictResolverSession, operation: GitOperationState)] = [:]
 
     func open(model: WorkspaceModel, repository: URL, path: String, operation: GitOperationState,
               openAgentSettings: @escaping () -> Void) {
-        if let (window, _) = windows[repository] {
-            window.makeKeyAndOrderFront(nil)
-            return
+        if let existing = windows[repository] {
+            existing.window.makeKeyAndOrderFront(nil)
+            if existing.operation.isSameOperation(as: operation) { return }
+
+            existing.session.requestClose()
+            if windows[repository] != nil {
+                model.show("Close the resolver for the previous Git operation, then reopen Resolve Conflict.")
+                return
+            }
         }
 
         let screen = NSApp.keyWindow?.screen ?? NSScreen.main
@@ -34,7 +40,7 @@ final class ConflictResolverWindows {
         )
         window.setContentSize(size)
         window.center()
-        windows[repository] = (window, session)
+        windows[repository] = (window, session, operation)
         window.makeKeyAndOrderFront(nil)
     }
 }
