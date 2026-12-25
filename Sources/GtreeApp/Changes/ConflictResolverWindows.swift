@@ -4,13 +4,17 @@ import SwiftUI
 
 @MainActor
 final class ConflictResolverWindows {
+    private var confirmingQuit = false
     private var windows: [URL: (window: NSWindow, session: ConflictResolverSession, operation: GitOperationState)] = [:]
 
     func open(model: WorkspaceModel, repository: URL, path: String, operation: GitOperationState,
               openAgentSettings: @escaping () -> Void) {
         if let existing = windows[repository] {
             existing.window.makeKeyAndOrderFront(nil)
-            if existing.operation.isSameOperation(as: operation) { return }
+            if existing.operation.isSameOperation(as: operation) {
+                existing.session.requestFile(path, remaining: operation.paths)
+                return
+            }
 
             existing.session.requestClose()
             if windows[repository] != nil {
@@ -36,12 +40,12 @@ final class ConflictResolverWindows {
         window.contentMinSize = NSSize(width: 620, height: 560)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
-        let session = ConflictResolverSession(window: window, workspace: workspace) { [weak self] in
+        let session = ConflictResolverSession(path: path, window: window, workspace: workspace) { [weak self] in
             self?.windows.removeValue(forKey: repository)
         }
         window.delegate = session
         window.contentViewController = NSHostingController(rootView:
-            ConflictWorkspace(model: model, repository: repository, path: path, operation: operation,
+            ConflictWorkspace(model: model, repository: repository, operation: operation,
                               session: session, openAgentSettings: openAgentSettings)
         )
         window.setContentSize(size)
@@ -54,6 +58,33 @@ final class ConflictResolverWindows {
         windows[repository] = (window, session, operation)
         window.makeKeyAndOrderFront(nil)
     }
+
+    func canQuit() -> Bool {
+        guard !confirmingQuit else { return false }
+        confirmingQuit = true
+        defer { confirmingQuit = false }
+        return Self.canQuit(sessions: windows.values.map(\.session)) { count in
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = count == 1 ? "Discard the conflict result draft and quit?"
+                : "Discard \(count) conflict result drafts and quit?"
+            alert.informativeText = "Edits that have not been written to the working files will be lost."
+            alert.addButton(withTitle: "Keep Editing")
+            alert.addButton(withTitle: "Discard and Quit")
+            return alert.runModal() == .alertSecondButtonReturn
+        }
+    }
+
+    static func canQuit(sessions: [ConflictResolverSession], confirmDiscard: (Int) -> Bool) -> Bool {
+        if let pending = sessions.first(where: { $0.blocksQuit }) {
+            pending.bringForward()
+            return false
+        }
+        let drafts = sessions.filter(\.hasDraft)
+        guard let first = drafts.first else { return true }
+        first.bringForward()
+        return confirmDiscard(drafts.count)
+    }
 }
 
 private struct ConflictWorkspace: View {
@@ -62,18 +93,6 @@ private struct ConflictWorkspace: View {
     let operation: GitOperationState
     let session: ConflictResolverSession
     let openAgentSettings: () -> Void
-    @State private var path: String
-    @State private var pendingPath: String?
-
-    init(model: WorkspaceModel, repository: URL, path: String, operation: GitOperationState,
-         session: ConflictResolverSession, openAgentSettings: @escaping () -> Void) {
-        self.model = model
-        self.repository = repository
-        self.operation = operation
-        self.session = session
-        self.openAgentSettings = openAgentSettings
-        _path = State(initialValue: path)
-    }
 
     private var remaining: [String] {
         guard model.repo?.path == repository, let refreshed = model.repo?.operation,
@@ -82,43 +101,40 @@ private struct ConflictWorkspace: View {
     }
 
     var body: some View {
-        ConflictResolverView(model: model, repository: repository, path: path, operation: operation,
+        ConflictResolverView(model: model, repository: repository, path: session.path, operation: operation,
                              connection: model.agentConnection, session: session, openAgentSettings: openAgentSettings,
-                             remaining: remaining, selectFile: selectFile, didResolve: advanceAfterResolution)
-            .id(path)
+                             remaining: remaining, selectFile: { session.requestFile($0, remaining: remaining) },
+                             didResolve: advanceAfterResolution)
+            .id(session.path)
             .alert("Discard the result draft and switch files?", isPresented: Binding(
-                get: { pendingPath != nil }, set: { if !$0 { pendingPath = nil } }
-            ), presenting: pendingPath) { target in
-                Button("Keep Editing", role: .cancel) {}
+                get: { session.fileSwitch != nil }, set: { if !$0 { session.cancelFileSwitch() } }
+            ), presenting: session.fileSwitch) { request in
+                Button("Keep Editing", role: .cancel, action: session.cancelFileSwitch)
                 Button("Discard Draft", role: .destructive) {
-                    if remaining.contains(target) { switchFile(to: target) }
+                    session.confirmFileSwitch(request, remaining: remaining)
                 }
             } message: { _ in
                 Text("Edits that have not been written to the working file will be discarded.")
             }
     }
 
-    private func selectFile(_ target: String) {
-        guard target != path, remaining.contains(target), !session.busy else { return }
-        if session.hasDraft { pendingPath = target }
-        else { switchFile(to: target) }
-    }
-
-    private func switchFile(to target: String) {
-        session.hasDraft = false
-        path = target
-    }
-
     private func advanceAfterResolution(index: Int) {
-        let paths = remaining.filter { $0 != path }
+        let paths = remaining.filter { $0 != session.path }
         if paths.isEmpty { session.finish() }
-        else { switchFile(to: paths[min(index, paths.count - 1)]) }
+        else { session.switchFile(to: paths[min(index, paths.count - 1)]) }
     }
 }
 
 @MainActor
 @Observable
 final class ConflictResolverSession: NSObject, NSWindowDelegate {
+    struct FileSwitch {
+        let source: String
+        let target: String
+    }
+
+    private(set) var path: String
+    private(set) var fileSwitch: FileSwitch?
     var busy = false
     var hasDraft = false
     var confirmingClose = false
@@ -126,10 +142,40 @@ final class ConflictResolverSession: NSObject, NSWindowDelegate {
     @ObservationIgnored private weak var workspace: NSWindow?
     @ObservationIgnored private let didClose: () -> Void
 
-    init(window: NSWindow, workspace: NSWindow?, didClose: @escaping () -> Void) {
+    init(path: String, window: NSWindow?, workspace: NSWindow?, didClose: @escaping () -> Void) {
+        self.path = path
         self.window = window
         self.workspace = workspace
         self.didClose = didClose
+    }
+
+    var blocksQuit: Bool {
+        busy || confirmingClose || fileSwitch != nil || window?.attachedSheet != nil
+    }
+
+    func bringForward() {
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    func requestFile(_ target: String, remaining: [String]) {
+        guard target != path, remaining.contains(target), !blocksQuit else { return }
+        if hasDraft { fileSwitch = FileSwitch(source: path, target: target) }
+        else { switchFile(to: target) }
+    }
+
+    func cancelFileSwitch() {
+        fileSwitch = nil
+    }
+
+    func confirmFileSwitch(_ request: FileSwitch, remaining: [String]) {
+        guard path == request.source, remaining.contains(request.target), !busy, !confirmingClose else { return }
+        switchFile(to: request.target)
+    }
+
+    fileprivate func switchFile(to target: String) {
+        fileSwitch = nil
+        hasDraft = false
+        path = target
     }
 
     func requestClose() {
@@ -152,7 +198,7 @@ final class ConflictResolverSession: NSObject, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard !busy, sender.attachedSheet == nil else { return false }
+        guard !blocksQuit else { return false }
         if hasDraft {
             confirmingClose = true
             return false

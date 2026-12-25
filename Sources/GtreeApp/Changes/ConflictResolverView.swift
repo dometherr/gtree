@@ -46,7 +46,7 @@ struct ConflictResolverView: View {
     private var isReadingSnapshot: Bool { snapshot == nil && error == nil }
     private var translucent: Bool { translucentWindow && !reduceTransparency }
     private var isCurrent: Bool {
-        guard model.repo?.path == repository, let live = model.repo?.operation else { return false }
+        guard path == session.path, model.repo?.path == repository, let live = model.repo?.operation else { return false }
         return live.isSameOperation(as: operation) && live.paths.contains(path) && !needsReopen
     }
 
