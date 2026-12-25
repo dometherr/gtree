@@ -25,6 +25,7 @@ final class ConflictResolverWindows {
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false, screen: screen)
+        window.appearance = NSAppearance(named: .darkAqua)
         window.title = "Resolve Conflict — " + (path as NSString).lastPathComponent
         window.contentMinSize = NSSize(width: 620, height: 560)
         window.isReleasedWhenClosed = false
