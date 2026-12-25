@@ -35,26 +35,28 @@ struct InteractiveRebaseView: View {
         GeometryReader { geometry in
             let showSideBySide = geometry.size.width >= 1_030
             let showPlan = reviewedCommit == nil || showSideBySide
-            VStack(spacing: 14) {
+            VStack(spacing: 0) {
                 header
-                HStack(spacing: 14) {
-                    if showPlan {
-                        planner
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    }
-                    if let commit = reviewedCommit {
-                        RebaseCommitInspector(repository: repository, commit: commit, git: git, detailOnly: !showPlan,
-                                              rememberedPath: $reviewedFiles[commit.id], wrap: $wrapDiff) {
-                            reviewedCommit = nil
+                VStack(spacing: 12) {
+                    HStack(spacing: 14) {
+                        if showPlan {
+                            planner
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         }
-                        .id(commit.id)
-                        .frame(width: showSideBySide ? floor(geometry.size.width * 0.49) : nil)
+                        if let commit = reviewedCommit {
+                            RebaseCommitInspector(repository: repository, commit: commit, git: git, detailOnly: !showPlan,
+                                                  rememberedPath: $reviewedFiles[commit.id], wrap: $wrapDiff) {
+                                reviewedCommit = nil
+                            }
+                            .id(commit.id)
+                            .frame(width: showSideBySide ? floor(geometry.size.width * 0.49) : nil)
+                        }
                     }
+                    .frame(maxHeight: .infinity, alignment: .topLeading)
+                    if showPlan { footer }
                 }
-                .frame(maxHeight: .infinity, alignment: .topLeading)
-                if showPlan { footer }
+                .padding(.horizontal, 16).padding(.vertical, 12)
             }
-            .padding(18)
         }
         .ignoresSafeArea(.container, edges: .top)
         .background {
@@ -83,15 +85,16 @@ struct InteractiveRebaseView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 7) {
-                Label {
-                    Text("Interactive Rebase").foregroundStyle(Theme.text)
-                } icon: {
-                    Image(systemName: "arrow.triangle.branch").foregroundStyle(Theme.accent)
-                }
-                .font(.system(size: 21, weight: .semibold))
-                .accessibilityAddTraits(.isHeader)
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: "arrow.triangle.branch")
+                .font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.accent)
+                .frame(width: 36, height: 36)
+                .background(Theme.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Interactive Rebase")
+                    .font(.system(size: 19, weight: .semibold)).tracking(-0.5)
+                    .foregroundStyle(Theme.text).accessibilityAddTraits(.isHeader)
                 if let plan {
                     let boundaries = Text("Base ") + Text(base.short).foregroundColor(Theme.accent)
                         + Text(" · Original tip ") + Text(plan.head.prefix(8)).foregroundColor(Theme.accent)
@@ -115,6 +118,9 @@ struct InteractiveRebaseView: View {
             GlyphButton(symbol: "xmark", label: "Close rebase planner") { session.requestClose() }
                 .keyboardShortcut("w", modifiers: .command)
         }
+        .padding(.horizontal, 15).padding(.vertical, 10)
+        .background(Theme.panelRaised.opacity(useMaterial ? 0.92 : 1))
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1).allowsHitTesting(false) }
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -197,47 +203,49 @@ struct InteractiveRebaseView: View {
 
     private func instructionRow(_ instruction: RebaseInstruction) -> some View {
         let rowHeight: CGFloat = 46
-        return GeometryReader { row in
-            HStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    DragGripDots()
-                        .foregroundStyle(draggedCommit == instruction.id ? Theme.accent : Theme.muted)
-                        .frame(width: 26)
-                        .accessibilityHidden(true)
-                    Text(instruction.id.prefix(8)).font(.caption.monospaced())
-                        .foregroundStyle(Theme.accent).fixedSize()
-                    Text(verbatim: instruction.subject)
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
-                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.leading, 6)
-                .frame(height: rowHeight)
-                .overlay {
-                    RebaseRowDragSource(width: row.size.width) {
+        let isInspected = reviewedCommit?.id == instruction.id
+        return HStack(spacing: 8) {
+            Capsule()
+                .fill(draggedCommit == instruction.id ? Theme.accent : Theme.muted.opacity(0.75))
+                .frame(width: 3, height: 17).frame(width: 22)
+                .accessibilityHidden(true)
+            Text(instruction.id.prefix(8)).font(.caption.monospaced())
+                .foregroundStyle(Theme.accent).fixedSize()
+            Text(verbatim: instruction.subject)
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
+                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            rowControls(instruction)
+        }
+        .padding(.horizontal, 6)
+        .frame(height: rowHeight)
+        .overlay(alignment: .leading) {
+            if isInspected {
+                RoundedRectangle(cornerRadius: 2).fill(Theme.accent).frame(width: 2, height: 24).allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border.opacity(0.75)).frame(height: 1).allowsHitTesting(false) }
+        .overlay(alignment: destination?.after == true ? .bottom : .top) {
+            if destination?.target == instruction.id {
+                Capsule().fill(Theme.accent).frame(height: 3).allowsHitTesting(false)
+            }
+        }
+        .overlayPreferenceValue(RebaseRowControlBounds.self) { controls in
+            if !controls.isEmpty {
+                GeometryReader { row in
+                    RebaseRowDragSource(excluded: controls.map { row[$0] }) {
                         draggedCommit = instruction.id
                     } didEnd: {
                         draggedCommit = nil
                         destination = nil
                     }
-                    .help("Drag to reorder \(instruction.subject)")
                     .accessibilityHidden(true)
                 }
-                rowControls(instruction).padding(.trailing, 6)
             }
-            .frame(height: rowHeight)
-            .background(reviewedCommit?.id == instruction.id ? Theme.accent.opacity(0.08) : .clear)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.border.opacity(0.75)).frame(height: 1).allowsHitTesting(false) }
-            .overlay(alignment: destination?.after == true ? .bottom : .top) {
-                if destination?.target == instruction.id {
-                    Capsule().fill(Theme.accent).frame(height: 3).allowsHitTesting(false)
-                }
-            }
-            .contentShape(Rectangle())
-            .onDrop(of: [RebaseRowDragSource.type], delegate: RowDrop(
-                target: instruction.id, rowHeight: rowHeight, draggedCommit: $draggedCommit, insertion: $destination, perform: drop
-            ))
         }
-        .frame(height: rowHeight)
+        .contentShape(Rectangle())
+        .onDrop(of: [RebaseRowDragSource.type], delegate: RowDrop(
+            target: instruction.id, rowHeight: rowHeight, draggedCommit: $draggedCommit, insertion: $destination, perform: drop
+        ))
     }
 
     private func rowControls(_ instruction: RebaseInstruction) -> some View {
@@ -251,6 +259,7 @@ struct InteractiveRebaseView: View {
             }
             .background(isInspected ? Theme.accent.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 8))
             .accessibilityAddTraits(isInspected ? .isSelected : [])
+            .anchorPreference(key: RebaseRowControlBounds.self, value: .bounds) { [$0] }
             ReviewChooser(label: actionLabel, options: RebaseAction.allCases, selection: instruction.action,
                           action: { action in
                 guard let current = todo.firstIndex(where: { $0.id == instruction.id }) else { return }
@@ -262,6 +271,7 @@ struct InteractiveRebaseView: View {
             .frame(width: 91)
             .accessibilityLabel("Action for \(instruction.subject)")
             .accessibilityValue(actionLabel)
+            .anchorPreference(key: RebaseRowControlBounds.self, value: .bounds) { [$0] }
 
             HStack(spacing: 2) {
                 GlyphButton(symbol: "arrow.up", label: "Move \(instruction.subject) earlier") {
@@ -269,11 +279,13 @@ struct InteractiveRebaseView: View {
                 }
                 .disabled(!canMoveEarlier)
                 .opacity(canMoveEarlier ? 1 : 0.4)
+                .anchorPreference(key: RebaseRowControlBounds.self, value: .bounds) { [$0] }
                 GlyphButton(symbol: "arrow.down", label: "Move \(instruction.subject) later") {
                     move(instruction.id, by: 1)
                 }
                 .disabled(!canMoveLater)
                 .opacity(canMoveLater ? 1 : 0.4)
+                .anchorPreference(key: RebaseRowControlBounds.self, value: .bounds) { [$0] }
             }
             .padding(2)
             .background(Theme.panelRaised.opacity(0.87), in: RoundedRectangle(cornerRadius: 8))
@@ -336,5 +348,13 @@ struct InteractiveRebaseView: View {
         private func placement(_ info: DropInfo) -> Insertion {
             Insertion(target: target, after: info.location.y >= rowHeight / 2)
         }
+    }
+}
+
+private struct RebaseRowControlBounds: PreferenceKey {
+    static var defaultValue: [Anchor<CGRect>] { [] }
+
+    static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) {
+        value.append(contentsOf: nextValue())
     }
 }

@@ -1,8 +1,27 @@
+import AppKit
 import Testing
 @testable import Gtree
 @testable import GtreeCore
 
 struct HistoryPresentationTests {
+    @MainActor @Test func rebaseRowDragLeavesTheControlHitRegionsOpen() {
+        let row = NSView(frame: NSRect(x: 0, y: 0, width: 490, height: 65))
+        let drag = RebaseRowDragSource.Handle(frame: NSRect(x: 10, y: 8, width: 470, height: 46))
+        row.addSubview(drag)
+        drag.updateExclusions([
+            CGRect(x: 315, y: 5, width: 30, height: 30),
+            CGRect(x: 352, y: 8, width: 72, height: 30),
+            CGRect(x: 430, y: 8, width: 30, height: 30)
+        ])
+
+        #expect(drag.hitTest(NSPoint(x: 80, y: 30)) === drag)
+        #expect(drag.hitTest(NSPoint(x: 357, y: 30)) === drag)
+        #expect(drag.hitTest(NSPoint(x: 475, y: 30)) === drag)
+        #expect(drag.hitTest(NSPoint(x: 330, y: 30)) == nil)
+        #expect(drag.hitTest(NSPoint(x: 385, y: 30)) == nil)
+        #expect(drag.hitTest(NSPoint(x: 450, y: 30)) == nil)
+    }
+
     @Test func filteredHistoryKeepsGraphAlignedAndInvalidatesChangedInputs() {
         func commit(_ id: String, parents: [String], subject: String) -> Commit {
             Commit(id: id, parents: parents, author: "Canopy", email: "", date: nil, subject: subject, refs: [])

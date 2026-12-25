@@ -76,7 +76,14 @@ struct FloatingControlDock<Content: View>: View {
     }
 
     private func grip(placement: DockPlacement, origin: CGPoint) -> some View {
-        DragGripDots()
+        VStack(spacing: 3) {
+            ForEach(0..<3) { _ in
+                HStack(spacing: 3) {
+                    Circle().frame(width: 3, height: 3)
+                    Circle().frame(width: 3, height: 3)
+                }
+            }
+        }
         .foregroundStyle(hoveringGrip || dragOffset != .zero ? Theme.accent : Theme.muted)
         .frame(width: 24, height: 32)
         .contentShape(Rectangle())
