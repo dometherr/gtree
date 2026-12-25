@@ -216,7 +216,7 @@ struct ConflictResolverView: View {
                 Text(verbatim: file).font(.system(size: 12)).foregroundStyle(Theme.text)
                     .lineLimit(1).truncationMode(.middle)
             }
-            .frame(maxWidth: compact ? 132 : 240, alignment: .leading)
+            .frame(maxWidth: compact ? 132 : nil, alignment: .leading)
             .accessibilityLabel("Conflicted files")
             .accessibilityValue(Text(verbatim: path))
             .disabled(remaining.isEmpty || !canNavigate)
