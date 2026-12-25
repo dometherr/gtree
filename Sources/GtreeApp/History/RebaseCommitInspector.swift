@@ -57,7 +57,7 @@ struct RebaseCommitInspector: View {
         }
         .task {
             do {
-                let result = try await git.detail(repository, commit.id)
+                let result = try await git.detail(repository, commit.id, outputLimit: 2_000_000)
                 try Task.checkCancellation()
                 detail = result
             } catch {

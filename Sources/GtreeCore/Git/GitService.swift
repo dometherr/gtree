@@ -111,12 +111,15 @@ public actor GitService {
                           operation: try? operationState(directory))
     }
 
-    public func detail(_ directory: URL, _ id: String) throws -> CommitDetail {
+    public func detail(_ directory: URL, _ id: String, outputLimit: Int? = nil) throws -> CommitDetail {
         try validateCommit(id)
-        let message = try git(directory, ["show", "-s", "--format=%B", id]).trimmingCharacters(in: .newlines)
-        let data = try runner.runData(directory, ["show", "--format=", "--name-status", "-z", "--diff-merges=first-parent", "--find-renames", "--no-ext-diff", "--no-textconv", id])
+        let message = try git(directory, ["show", "-s", "--format=%B", id], outputLimit: outputLimit)
+            .trimmingCharacters(in: .newlines)
+        let data = try runner.runData(directory, ["show", "--format=", "--name-status", "-z", "--diff-merges=first-parent", "--find-renames", "--no-ext-diff", "--no-textconv", id],
+                                      outputLimit: outputLimit)
         let files = try Self.parseCommitFiles(data)
-        let stats = try git(directory, ["show", "--format=", "--shortstat", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", id]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let stats = try git(directory, ["show", "--format=", "--shortstat", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", id],
+                            outputLimit: outputLimit).trimmingCharacters(in: .whitespacesAndNewlines)
         return CommitDetail(message: message, files: files, stats: stats)
     }
 

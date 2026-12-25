@@ -104,8 +104,9 @@ struct InteractiveRebaseTests {
         _ = try await git.git(root, ["commit", "-m", "Rename planning input", "-m", "Keep the original message body."])
         let plan = try await git.interactiveRebasePlan(root, base: base)
         let instruction = try #require(plan.instructions.last)
-        let detail = try await git.detail(root, instruction.id)
+        let detail = try await git.detail(root, instruction.id, outputLimit: 2_000_000)
         #expect(detail.message == "Rename planning input\n\nKeep the original message body.")
+        await #expect(throws: GitFailure.self) { try await git.detail(root, instruction.id, outputLimit: 16) }
         let renamed = try #require(detail.files.first { $0.path == "First revised" })
         #expect(renamed.original == "First" && renamed.status == "R")
         let rename = try await git.commitFileDiff(root, instruction.id, renamed.path, original: renamed.original)
