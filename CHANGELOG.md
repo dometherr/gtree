@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Show a pointing-hand cursor and Gtree action tooltips on icon-only controls, with keyboard and accessibility support.
+- Show a pointing-hand cursor and close-positioned Gtree action tooltips on icon-only controls, including the floating dock, with keyboard and accessibility support.
 
 - Request a conflict suggestion from the resolver header after reviewing the exact text to send, then decide whether to copy the suggestion into the result editor.
 

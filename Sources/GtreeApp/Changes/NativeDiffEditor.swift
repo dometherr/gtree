@@ -307,10 +307,20 @@ final class DiffTextView: NSTextView {
     private var anchor: Int?
     private var gutterSelection = false
     var fixedGutter = false
-    var reviewMarkers: [Int: Int] = [:]
+    var reviewMarkers: [Int: Int] = [:] {
+        didSet {
+            if reviewMarkers != oldValue { reviewTooltip.removeFromSuperview() }
+        }
+    }
     var markerStyles: [Int: ReviewLineMarker] = [:]
     var hasReviewGutter = false
-    var onReviewMarker: ((Int) -> Void)?
+    var onReviewMarker: ((Int) -> Void)? {
+        didSet {
+            if (onReviewMarker == nil) != (oldValue == nil) { updateTrackingAreas() }
+        }
+    }
+    private let reviewTooltip = TooltipAnchor()
+    private var reviewTracking: NSTrackingArea?
 
     /// Discussion paragraphs wrap to the visible panel even when code lines use
     /// an unbounded text container for horizontal scrolling.
@@ -349,8 +359,53 @@ final class DiffTextView: NSTextView {
 
     @objc private func clipBoundsChanged(_ notification: Notification) {
         if fixedGutter { needsDisplay = true }
+        if reviewTooltip.superview != nil { reviewTooltip.removeFromSuperview() }
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let reviewTracking { removeTrackingArea(reviewTracking); self.reviewTracking = nil }
+        guard onReviewMarker != nil else {
+            reviewTooltip.removeFromSuperview()
+            return
+        }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .inVisibleRect,
+                                                        .activeInKeyWindow], owner: self)
+        addTrackingArea(area)
+        reviewTracking = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let point = convert(event.locationInWindow, from: nil)
+        guard let row = reviewRow(at: point), let count = reviewMarkers[row.line.id],
+              let layout = layoutManager, let container = textContainer else {
+            if reviewTooltip.superview != nil { reviewTooltip.removeFromSuperview() }
+            return
+        }
+        let glyph = layout.glyphIndexForCharacter(at: row.range.location)
+        let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let x = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + container.lineFragmentPadding
+        let marker = markerStyles[row.line.id] ?? ReviewLineMarker(count: count)
+        let badge = markerRect(marker, x: x, y: fragment.minY + textContainerOrigin.y, height: fragment.height)
+        // Keep tracking across the entire clickable portion of the gutter row.
+        let hit = NSRect(x: visibleRect.minX, y: fragment.minY + textContainerOrigin.y,
+                         width: max(0, (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 30 - visibleRect.minX),
+                         height: fragment.height)
+        if reviewTooltip.frame != hit || reviewTooltip.superview == nil {
+            reviewTooltip.removeFromSuperview()
+            reviewTooltip.frame = hit
+            addSubview(reviewTooltip)
+        }
+        reviewTooltip.placementRect = convert(badge, to: reviewTooltip)
+        reviewTooltip.update(text: "Show line discussions · \(marker.label)", enabled: true, focused: false, pointerInside: false)
+        reviewTooltip.trackPointer(at: event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        reviewTooltip.removeFromSuperview()
+        super.mouseExited(with: event)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         drawDiscussionBubbles(in: dirtyRect)
@@ -401,8 +456,7 @@ final class DiffTextView: NSTextView {
 
     private func drawMarker(_ marker: ReviewLineMarker, x: CGFloat, y: CGFloat, height: CGFloat) {
         let color = NSColor(marker.color)
-        let width: CGFloat = marker.count > 1 ? 27 : 17
-        let badge = NSRect(x: x - 2, y: y + (height - 16) / 2, width: width, height: 16)
+        let badge = markerRect(marker, x: x, y: y, height: height)
         color.withAlphaComponent(0.12).setFill()
         NSBezierPath(roundedRect: badge, xRadius: 5, yRadius: 5).fill()
         if let image = NSImage(systemSymbolName: marker.symbol, accessibilityDescription: marker.label)?
@@ -480,17 +534,26 @@ final class DiffTextView: NSTextView {
         else { setSelectedRanges(ranges, affinity: .downstream, stillSelecting: false) }
     }
 
+    private func markerRect(_ marker: ReviewLineMarker, x: CGFloat, y: CGFloat, height: CGFloat) -> NSRect {
+        NSRect(x: x - 2, y: y + (height - 16) / 2, width: marker.count > 1 ? 27 : 17, height: 16)
+    }
+
+    private func reviewRow(at point: NSPoint) -> NativeDiffEditor.RenderedLine? {
+        let markerEdge = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 30
+        guard !source, onReviewMarker != nil, !reviewMarkers.isEmpty, point.x <= markerEdge,
+              visibleRect.contains(point) else { return nil }
+        let character = characterIndexForInsertion(at: NSPoint(x: textContainerOrigin.x + 5, y: point.y))
+        guard character >= 0, let row = rows(intersecting: NSRange(location: character, length: 1)).first,
+              reviewMarkers[row.line.id] != nil else { return nil }
+        return row
+    }
+
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if !source, point.x <= (fixedGutter ? visibleRect.minX : 0) + gutterWidth && !lineRanges.isEmpty {
-            let markerX = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 30
-            if point.x <= markerX, !reviewMarkers.isEmpty {
-                let markerCharacter = characterIndexForInsertion(at: NSPoint(x: textContainerOrigin.x + 5, y: point.y))
-                if markerCharacter >= 0, let row = rows(intersecting: NSRange(location: markerCharacter, length: 1)).first,
-                   reviewMarkers[row.line.id] != nil, let onReviewMarker {
-                    onReviewMarker(row.line.id)
-                    return
-                }
+            if let row = reviewRow(at: point), let onReviewMarker {
+                onReviewMarker(row.line.id)
+                return
             }
             let character = characterIndexForInsertion(at: point)
             guard selectLine(containing: character, event: event) else {
