@@ -29,6 +29,8 @@ struct ConflictResolverView: View {
     @State private var caret = 0
     @State private var jump: ConflictRegionJump?
     @State private var result = ""
+    @State private var resultHasMarkers: Bool?
+    @State private var deferredMarkerCheck: UUID?
     @State private var deleteResult = false
     @State private var confirmingRemoval = false
     @State private var savedButUnstaged = false
@@ -46,6 +48,10 @@ struct ConflictResolverView: View {
     private var isCurrent: Bool {
         guard model.repo?.path == repository, let live = model.repo?.operation else { return false }
         return live.isSameOperation(as: operation) && live.paths.contains(path) && !needsReopen
+    }
+
+    private var canResolve: Bool {
+        snapshot != nil && isCurrent && !busy && !model.busy && (deleteResult || resultHasMarkers == false)
     }
 
     var body: some View {
@@ -104,6 +110,9 @@ struct ConflictResolverView: View {
         .environment(\.translucentWorkspace, translucent)
         .preferredColorScheme(.dark)
         .task { await load() }
+        .task(id: deferredMarkerCheck) { [deferredMarkerCheck] in
+            await checkLargeResult(deferredMarkerCheck)
+        }
         .onChange(of: isCurrent) { _, current in
             if !current {
                 suggestion = nil
@@ -128,10 +137,8 @@ struct ConflictResolverView: View {
             ConflictSuggestionView(snapshot: suggestion.snapshot, input: suggestion.input,
                                    repository: repository, git: git, connection: connection,
                                    isCurrent: { isCurrent && connection.connected }) { suggested in
-                result = suggested
-                regions = []
+                updateDraft(suggested, markerSize: suggestion.snapshot.markerSize)
                 deleteResult = false
-                session.hasDraft = true
             }
         }
     }
@@ -258,7 +265,7 @@ struct ConflictResolverView: View {
         let next = regions.firstIndex { $0.location > caret }
         return HStack(spacing: 2) {
             Text(activeRegion.map { "Conflict \($0 + 1) of \(regions.count)" }
-                 ?? (regions.isEmpty ? "No conflict markers" : "\(regions.count) conflict regions"))
+                 ?? (regions.isEmpty ? markerStatus : "\(regions.count) conflict regions"))
                 .font(.caption).foregroundStyle(Theme.secondary)
             GlyphButton(symbol: "chevron.up", label: "Previous Conflict") {
                 if let previous { jump = ConflictRegionJump(location: regions[previous].location) }
@@ -347,9 +354,7 @@ struct ConflictResolverView: View {
             divider
             ZStack {
                 ConflictResultEditor(text: Binding(get: { result }, set: {
-                    result = $0
-                    regions = []
-                    session.hasDraft = true
+                    updateDraft($0, markerSize: snapshot.markerSize)
                 }), path: path, matches: lineMatches, editable: !busy && !deleteResult && isCurrent,
                     markerSize: snapshot.markerSize, jump: jump, regionUpdate: { regions = $0 },
                     caretUpdate: { caret = $0 })
@@ -468,10 +473,10 @@ struct ConflictResolverView: View {
             HStack(spacing: 8) {
                 if busy { ProgressView().controlSize(.small) }
                 if snapshot != nil {
-                    Text(savedButUnstaged && !session.hasDraft ? "Result saved. Resolve Conflict retries staging."
-                         : deleteResult ? "Removes the file and stages the removal."
-                         : "Saves the result and stages this file.")
-                        .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                    Text(resolutionHint)
+                        .font(.system(size: 11))
+                        .foregroundStyle(!deleteResult && resultHasMarkers == true ? Theme.amber : Theme.secondary)
+                        .lineLimit(1)
                 }
                 Spacer(minLength: 0)
                 Button("Close", action: { session.requestClose() })
@@ -480,12 +485,30 @@ struct ConflictResolverView: View {
                     if let snapshot { resolve(snapshot) }
                 }
                 .buttonStyle(AccentButton(minimumHeight: 36))
-                .disabled(snapshot == nil || !isCurrent || busy || model.busy)
-                .accessibilityHint(deleteResult ? "Removes the file and stages the removal" : "Saves and stages the result")
+                .disabled(!canResolve)
+                .accessibilityHint(resolutionHint)
             }
         }
         .padding(.horizontal, 13).padding(.vertical, 9)
         .background(Theme.panelRaised.opacity(0.66))
+    }
+
+    private var markerStatus: String {
+        switch resultHasMarkers {
+        case true?: return "Conflict markers remain"
+        case false?: return "No conflict markers"
+        case nil: return "Checking for markers…"
+        }
+    }
+
+    private var resolutionHint: String {
+        if savedButUnstaged && !session.hasDraft && (deleteResult || resultHasMarkers == false) {
+            return "Result saved. Resolve Conflict retries staging."
+        }
+        if deleteResult { return "Removes the file and stages the removal." }
+        if resultHasMarkers == nil { return "Checking the result for conflict markers…" }
+        if resultHasMarkers == true { return "Remove the remaining conflict markers to resolve this file." }
+        return "Saves the result and stages this file."
     }
 
     private var inactiveConflictMessage: String {
@@ -505,10 +528,38 @@ struct ConflictResolverView: View {
             confirmingRemoval = true
             return
         }
-        result = text
-        regions = []
+        updateDraft(text, markerSize: snapshot.markerSize)
         deleteResult = false
+    }
+
+    private func updateDraft(_ text: String, markerSize: Int) {
+        updateResult(text, markerSize: markerSize)
+        regions = []
         session.hasDraft = true
+    }
+
+    private func updateResult(_ text: String, markerSize: Int) {
+        result = text
+        // Small edits update the button immediately. Debounce large previews
+        // without letting the previous result's eligibility authorize a new one.
+        if text.utf8.count <= 64_000 {
+            deferredMarkerCheck = nil
+            resultHasMarkers = ConflictMarkers.contains(in: text, markerSize: markerSize)
+        } else {
+            resultHasMarkers = nil
+            deferredMarkerCheck = UUID()
+        }
+    }
+
+    private func checkLargeResult(_ request: UUID?) async {
+        guard let request, request == deferredMarkerCheck, let markerSize = snapshot?.markerSize else { return }
+        let text = result
+        do { try await Task.sleep(for: .milliseconds(55)) } catch { return }
+        guard request == deferredMarkerCheck else { return }
+        let hasMarkers = await Task.detached(priority: .userInitiated) {
+            ConflictMarkers.contains(in: text, markerSize: markerSize)
+        }.value
+        if !Task.isCancelled && request == deferredMarkerCheck { resultHasMarkers = hasMarkers }
     }
 
     private struct Suggestion: Identifiable {
@@ -552,7 +603,7 @@ struct ConflictResolverView: View {
             snapshot = loaded
             lineMatches = matches
             suggestionInput = input
-            result = loaded.working ?? ""
+            updateResult(loaded.working ?? "", markerSize: loaded.markerSize)
             regions = ConflictRegions.ranges(in: result, markerSize: loaded.markerSize)
             session.hasDraft = false
         } catch {
@@ -561,7 +612,7 @@ struct ConflictResolverView: View {
     }
 
     private func resolve(_ snapshot: ConflictSnapshot) {
-        guard isCurrent, !busy, !model.busy else { return }
+        guard canResolve else { return }
         let text: String? = deleteResult ? nil : result
         let index = remaining.firstIndex(of: path) ?? 0
         session.busy = true
@@ -574,6 +625,9 @@ struct ConflictResolverView: View {
                     didResolve(index)
                 case .savedButUnstaged(let saved, let reason):
                     self.snapshot = saved
+                    if saved.markerSize != snapshot.markerSize {
+                        updateResult(result, markerSize: saved.markerSize)
+                    }
                     savedButUnstaged = true
                     session.hasDraft = false
                     suggestionInput = await Task.detached { try? saved.suggestionInput() }.value

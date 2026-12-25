@@ -173,13 +173,7 @@ extension GitService {
         if let text {
             guard text.utf8.count <= filePreviewLimit, !text.contains("\0") else { throw unsupportedConflict }
             let markerSize = try conflictMarkerSize(directory, path: snapshot.path)
-            let minimum = min(7, markerSize)
-            let hasMarkers = text.split(whereSeparator: \.isNewline).contains { line in
-                guard let marker = line.first, "<|>".contains(marker) else { return false }
-                let run = line.prefix { $0 == marker }
-                return run.count >= minimum && (run.endIndex == line.endIndex || line[run.endIndex].isWhitespace)
-            }
-            guard !hasMarkers else {
+            guard !ConflictMarkers.contains(in: text, markerSize: markerSize) else {
                 throw GitFailure(message: "Remove the conflict markers from the result before resolving.")
             }
         } else if snapshot.base == nil || (snapshot.current != nil && snapshot.incoming != nil) {

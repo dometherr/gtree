@@ -3,6 +3,19 @@ import Testing
 @testable import GtreeCore
 
 struct ConflictResolutionTests {
+    @Test func detectsIndependentMarkersAndConfiguredWidths() {
+        #expect(ConflictMarkers.contains(in: "<<<<<<< HEAD\ncurrent\n", markerSize: 7))
+        #expect(ConflictMarkers.contains(in: "chosen\r\n>>>>>>> incoming", markerSize: 7))
+        #expect(ConflictMarkers.contains(in: "chosen\n||||||| base\n", markerSize: 7))
+        #expect(ConflictMarkers.contains(in: "chosen\n=======\n", markerSize: 7))
+        #expect(ConflictMarkers.contains(in: "===\nchosen", markerSize: 3))
+        #expect(ConflictMarkers.contains(in: "<<< HEAD\nchosen", markerSize: 3))
+        #expect(ConflictMarkers.contains(in: "chosen\n==========", markerSize: 10))
+        #expect(ConflictMarkers.contains(in: "chosen\n>>>>>>> old marker", markerSize: 10))
+        #expect(!ConflictMarkers.contains(in: "let value = x << 2\nchosen\n", markerSize: 3))
+        #expect(!ConflictMarkers.contains(in: "=== title\nchosen\n", markerSize: 3))
+    }
+
     @Test func resolvesTwoPathsWithOneActionEachAndRequiresExplicitContinuation() async throws {
         let git = GitService()
         let root = try await conflictedMerge(git, paths: ["conflict.txt", "second.txt"])
@@ -43,11 +56,15 @@ struct ConflictResolutionTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("conflict.txt")
         let attributes = root.appendingPathComponent(".gitattributes")
-        try "conflict.txt conflict-marker-size=3 filter=fixture\n".write(to: attributes, atomically: true, encoding: .utf8)
         let preview = try await git.conflictSnapshot(root, path: "conflict.txt")
-        await #expect(throws: GitFailure.self) {
-            try await git.resolveConflict(root, snapshot: preview, text: "<<< HEAD\nours\n")
+        try "conflict.txt conflict-marker-size=3 filter=fixture\n".write(to: attributes, atomically: true, encoding: .utf8)
+        for markedResult in ["<<< HEAD\nours\n", "ours\n===\n", "ours\n>>> other\n"] {
+            #expect(!ConflictMarkers.contains(in: markedResult, markerSize: preview.markerSize))
+            await #expect(throws: GitFailure.self) {
+                try await git.resolveConflict(root, snapshot: preview, text: markedResult)
+            }
         }
+        #expect(try await git.operationState(root)?.paths == ["conflict.txt"])
         let lock = root.appendingPathComponent(".git/index.lock")
         try Data().write(to: lock)
         await #expect(throws: GitFailure.self) {
