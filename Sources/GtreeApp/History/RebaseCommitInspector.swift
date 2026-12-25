@@ -33,7 +33,7 @@ struct RebaseCommitInspector: View {
     }
 
     var body: some View {
-        Panel(translucentOpacity: 0.20) {
+        Panel(translucentOpacity: 0.14) {
             VStack(alignment: .leading, spacing: 10) {
                 header
                 if let detail {
@@ -72,11 +72,16 @@ struct RebaseCommitInspector: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Button(action: close) {
-                Label("Back to plan", systemImage: "chevron.left")
+            if detailOnly {
+                Button(action: close) {
+                    Label("Back to plan", systemImage: "chevron.left")
+                }
+                .buttonStyle(SoftButton(compact: true))
+                .keyboardShortcut(.cancelAction)
+            } else {
+                Text("Commit Inspector").font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text).accessibilityAddTraits(.isHeader)
             }
-            .buttonStyle(SoftButton(compact: true))
-            .keyboardShortcut(detailOnly ? .cancelAction : nil)
             Spacer(minLength: 0)
             Text(commit.id.prefix(8)).font(.caption.monospaced()).foregroundStyle(Theme.accent)
         }

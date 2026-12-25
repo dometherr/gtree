@@ -20,6 +20,13 @@ struct HistoryPresentationTests {
         #expect(drag.hitTest(NSPoint(x: 330, y: 30)) == nil)
         #expect(drag.hitTest(NSPoint(x: 385, y: 30)) == nil)
         #expect(drag.hitTest(NSPoint(x: 450, y: 30)) == nil)
+
+        drag.updateTrackingAreas()
+        let tracking = drag.trackingAreas
+        #expect(tracking.allSatisfy { drag.bounds.contains($0.rect) })
+        #expect(tracking.contains { $0.rect.contains(NSPoint(x: 70, y: 22)) && $0.options.contains(.mouseMoved) })
+        #expect(tracking.contains { $0.rect.contains(NSPoint(x: 347, y: 22)) && $0.options.contains(.cursorUpdate) })
+        #expect(!tracking.contains { $0.rect.contains(NSPoint(x: 375, y: 22)) })
     }
 
     @Test func filteredHistoryKeepsGraphAlignedAndInvalidatesChangedInputs() {

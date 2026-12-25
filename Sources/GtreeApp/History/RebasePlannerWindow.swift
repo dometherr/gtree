@@ -37,6 +37,7 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
                                    styleMask: [.resizable], backing: .buffered, defer: false, screen: screen)
         window.title = "Interactive Rebase — " + repository.lastPathComponent
         window.appearance = NSAppearance(named: .darkAqua)
+        window.acceptsMouseMovedEvents = true
         window.tabbingMode = .disallowed
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: min(480, size.width), height: min(390, size.height))

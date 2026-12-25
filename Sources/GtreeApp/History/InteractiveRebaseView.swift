@@ -14,7 +14,8 @@ struct InteractiveRebaseView: View {
     @State private var todo: [RebaseInstruction] = []
     @State private var error: String?
     @State private var startError: String?
-    @State private var reviewedCommit: RebaseInstruction?
+    @State private var inspectedCommitID: String?
+    @State private var compactInspectorVisible = false
     @State private var reviewedFiles: [String: String] = [:]
     @State private var firstVisibleCommit: String?
     @State private var draggedCommit: String?
@@ -30,11 +31,16 @@ struct InteractiveRebaseView: View {
     }
 
     private var canStart: Bool { isCurrent && plan?.accepts(todo) == true }
+    private var selectedCommitID: String? { inspectedCommitID ?? plan?.instructions.first?.id }
+    private var inspectedCommit: RebaseInstruction? {
+        plan?.instructions.first { $0.id == selectedCommitID }
+    }
 
     var body: some View {
         GeometryReader { geometry in
             let showSideBySide = geometry.size.width >= 1_030
-            let showPlan = reviewedCommit == nil || showSideBySide
+            let showPlan = showSideBySide || !compactInspectorVisible
+            let showInspector = showSideBySide || compactInspectorVisible
             VStack(spacing: 0) {
                 header
                 VStack(spacing: 12) {
@@ -43,10 +49,10 @@ struct InteractiveRebaseView: View {
                             planner
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         }
-                        if let commit = reviewedCommit {
+                        if showInspector, let commit = inspectedCommit {
                             RebaseCommitInspector(repository: repository, commit: commit, git: git, detailOnly: !showPlan,
                                                   rememberedPath: $reviewedFiles[commit.id], wrap: $wrapDiff) {
-                                reviewedCommit = nil
+                                compactInspectorVisible = false
                             }
                             .id(commit.id)
                             .frame(width: showSideBySide ? floor(geometry.size.width * 0.49) : nil)
@@ -202,11 +208,11 @@ struct InteractiveRebaseView: View {
 
     private func instructionRow(_ instruction: RebaseInstruction) -> some View {
         let rowHeight: CGFloat = 46
-        let isInspected = reviewedCommit?.id == instruction.id
+        let isInspected = selectedCommitID == instruction.id
         return HStack(spacing: 8) {
             Capsule()
-                .fill(draggedCommit == instruction.id ? Theme.accent : Theme.muted.opacity(0.75))
-                .frame(width: 3, height: 17).frame(width: 22)
+                .fill(draggedCommit == instruction.id ? Theme.accent : Theme.muted.opacity(0.65))
+                .frame(width: 2, height: 16).frame(width: 22)
                 .accessibilityHidden(true)
             Text(instruction.id.prefix(8)).font(.caption.monospaced())
                 .foregroundStyle(Theme.accent).fixedSize()
@@ -232,6 +238,8 @@ struct InteractiveRebaseView: View {
             if !controls.isEmpty {
                 GeometryReader { row in
                     RebaseRowDragSource(excluded: controls.map { row[$0] }) {
+                        inspect(instruction)
+                    } didStart: {
                         draggedCommit = instruction.id
                     } didEnd: {
                         draggedCommit = nil
@@ -249,12 +257,12 @@ struct InteractiveRebaseView: View {
 
     private func rowControls(_ instruction: RebaseInstruction) -> some View {
         let actionLabel = instruction.action.rawValue.capitalized
-        let isInspected = reviewedCommit?.id == instruction.id
+        let isInspected = selectedCommitID == instruction.id
         let canMoveEarlier = todo.first?.id != instruction.id
         let canMoveLater = todo.last?.id != instruction.id
         return HStack(spacing: 8) {
             GlyphButton(symbol: "doc.text.magnifyingglass", label: "Inspect changes in \(instruction.subject)") {
-                reviewedCommit = instruction
+                inspect(instruction)
             }
             .background(isInspected ? Theme.accent.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 8))
             .accessibilityAddTraits(isInspected ? .isSelected : [])
@@ -290,6 +298,11 @@ struct InteractiveRebaseView: View {
             .background(Theme.panelRaised.opacity(0.87), in: RoundedRectangle(cornerRadius: 8))
         }
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func inspect(_ instruction: RebaseInstruction) {
+        inspectedCommitID = instruction.id
+        compactInspectorVisible = true
     }
 
     private func move(_ id: String, by offset: Int) {

@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct RebaseRowDragSource: NSViewRepresentable {
     static let type = UTType(exportedAs: "dev.gtree.workspace.rebase-row", conformingTo: .data)
     let excluded: [CGRect]
+    let didSelect: () -> Void
     let didStart: () -> Void
     let didEnd: () -> Void
 
@@ -13,20 +14,24 @@ struct RebaseRowDragSource: NSViewRepresentable {
 
     func updateNSView(_ view: Handle, context: Context) {
         view.updateExclusions(excluded)
+        view.didSelect = didSelect
         view.didStart = didStart
         view.didEnd = didEnd
     }
 
     final class Handle: NSView, NSDraggingSource {
         private var excluded: [CGRect] = []
+        var didSelect: (() -> Void)?
         var didStart: (() -> Void)?
         var didEnd: (() -> Void)?
         private var mouseDownLocation: NSPoint?
         private var dragging = false
+        private var cursorTrackers: [NSTrackingArea] = []
 
         func updateExclusions(_ controls: [CGRect]) {
             guard excluded != controls else { return }
             excluded = controls
+            updateTrackingAreas()
             window?.invalidateCursorRects(for: self)
         }
 
@@ -35,12 +40,20 @@ struct RebaseRowDragSource: NSViewRepresentable {
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
-            guard !controlRects.contains(where: { $0.contains(convert(point, from: superview)) }) else { return nil }
+            guard isDragPoint(convert(point, from: superview)) else { return nil }
             return super.hitTest(point)
         }
 
-        override func resetCursorRects() {
-            let rectangles = controlRects.reduce([bounds]) { regions, control in
+        private func isDragPoint(_ point: NSPoint) -> Bool {
+            bounds.contains(point) && visibleRect.contains(point) && !controlRects.contains { $0.contains(point) }
+        }
+
+        private var cursorRegions: [CGRect] {
+            // AppKit can report an unbounded visibleRect before clipping is installed.
+            // Clip independently to the finite row before splitting cursor regions.
+            let row = bounds.intersection(visibleRect)
+            guard !row.isNull, !row.isEmpty else { return [] }
+            return controlRects.reduce([row]) { regions, control in
                 regions.flatMap { region in
                     let overlap = region.intersection(control)
                     guard !overlap.isNull, !overlap.isEmpty else { return [region] }
@@ -52,7 +65,37 @@ struct RebaseRowDragSource: NSViewRepresentable {
                     ].filter { !$0.isEmpty }
                 }
             }
-            for rect in rectangles { addCursorRect(rect, cursor: dragging ? .closedHand : .openHand) }
+        }
+
+        override func resetCursorRects() {
+            for rect in cursorRegions { addCursorRect(rect, cursor: dragging ? .closedHand : .openHand) }
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            for tracker in cursorTrackers { removeTrackingArea(tracker) }
+            // SwiftUI and scroll views can reset window cursor rects. Explicit hover
+            // tracking also updates the cursor when the pointer moves into a row.
+            cursorTrackers = cursorRegions.map {
+                NSTrackingArea(rect: $0, options: [.activeInKeyWindow, .cursorUpdate, .mouseMoved, .mouseEnteredAndExited],
+                               owner: self, userInfo: nil)
+            }
+            for tracker in cursorTrackers { addTrackingArea(tracker) }
+        }
+
+        override func cursorUpdate(with event: NSEvent) { updateHoverCursor(event) }
+        override func mouseEntered(with event: NSEvent) { updateHoverCursor(event) }
+        override func mouseMoved(with event: NSEvent) { updateHoverCursor(event) }
+
+        override func mouseExited(with event: NSEvent) {
+            guard !dragging, !isDragPoint(convert(event.locationInWindow, from: nil)),
+                  NSCursor.current == .openHand else { return }
+            NSCursor.arrow.set()
+        }
+
+        private func updateHoverCursor(_ event: NSEvent) {
+            guard isDragPoint(convert(event.locationInWindow, from: nil)) else { return }
+            (dragging ? NSCursor.closedHand : NSCursor.openHand).set()
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -60,7 +103,12 @@ struct RebaseRowDragSource: NSViewRepresentable {
         }
 
         override func mouseUp(with event: NSEvent) {
-            mouseDownLocation = nil
+            defer { mouseDownLocation = nil }
+            let pointer = event.locationInWindow
+            if let start = mouseDownLocation, hypot(pointer.x - start.x, pointer.y - start.y) < 4,
+               isDragPoint(convert(pointer, from: nil)) {
+                didSelect?()
+            }
         }
 
         override func mouseDragged(with event: NSEvent) {
@@ -92,12 +140,16 @@ struct RebaseRowDragSource: NSViewRepresentable {
             context == .withinApplication ? .move : []
         }
 
+        func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {
+            if window?.frame.contains(screenPoint) == true { NSCursor.closedHand.set() }
+        }
+
         func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
             dragging = false
             window?.invalidateCursorRects(for: self)
             if let window {
                 let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-                if bounds.contains(point), !controlRects.contains(where: { $0.contains(point) }) {
+                if isDragPoint(point) {
                     NSCursor.openHand.set()
                 } else {
                     NSCursor.arrow.set()
