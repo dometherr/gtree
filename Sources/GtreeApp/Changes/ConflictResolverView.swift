@@ -358,9 +358,7 @@ struct ConflictResolverView: View {
                     .textSelection(.enabled).lineLimit(4)
             }
             if snapshot != nil && !isCurrent && !busy {
-                Text(model.repo?.path == repository
-                     ? "This conflict changed. Close and reopen the resolver to review the current Git state."
-                     : "Switch back to \(repository.lastPathComponent) to resolve this conflict.")
+                Text(inactiveConflictMessage)
                     .font(.system(size: 11)).foregroundStyle(Theme.amber)
             }
             HStack(spacing: 8) {
@@ -384,6 +382,16 @@ struct ConflictResolverView: View {
         }
         .padding(.horizontal, 13).padding(.vertical, 9)
         .background(Theme.panelRaised.opacity(0.66))
+    }
+
+    private var inactiveConflictMessage: String {
+        guard let active = model.repo, active.path == repository else {
+            return "Switch back to \(repository.lastPathComponent) to resolve this conflict."
+        }
+        if active.operation?.paths.contains(path) != true {
+            return "Git no longer lists this file as unresolved."
+        }
+        return "This conflict changed. Close and reopen the resolver to review the current Git state."
     }
 
     private var divider: some View { Rectangle().fill(Theme.border).frame(height: 1) }
