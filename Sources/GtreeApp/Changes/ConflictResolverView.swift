@@ -196,9 +196,11 @@ struct ConflictResolverView: View {
         return parts.joined(separator: " · ")
     }
 
-    private var fileNavigation: some View {
+    private func fileNavigation(compact: Bool) -> some View {
         let index = remaining.firstIndex(of: path)
         let canNavigate = !busy && !isReadingSnapshot
+        let position = index.map { "File \($0 + 1) of \(remaining.count)" } ?? "\(remaining.count) unresolved"
+        let shortPosition = index.map { "\($0 + 1)/\(remaining.count)" } ?? "\(remaining.count)"
         return HStack(spacing: 6) {
             Button {
                 referenceVisible.toggle()
@@ -214,6 +216,7 @@ struct ConflictResolverView: View {
                 Text(verbatim: file).font(.system(size: 12)).foregroundStyle(Theme.text)
                     .lineLimit(1).truncationMode(.middle)
             }
+            .frame(maxWidth: compact ? 132 : 240, alignment: .leading)
             .accessibilityLabel("Conflicted files")
             .accessibilityValue(Text(verbatim: path))
             .disabled(remaining.isEmpty || !canNavigate)
@@ -225,8 +228,10 @@ struct ConflictResolverView: View {
                     if index + 1 < remaining.count { selectFile(remaining[index + 1]) }
                 } else if let first = remaining.first { selectFile(first) }
             }.disabled(!canNavigate || remaining.isEmpty || index == remaining.count - 1)
-            Text(index.map { "File \($0 + 1) of \(remaining.count)" } ?? "\(remaining.count) unresolved")
+            Text(compact ? shortPosition : position)
                 .font(.caption).foregroundStyle(Theme.secondary)
+                .fixedSize()
+                .accessibilityLabel(position)
         }
     }
 
@@ -405,44 +410,49 @@ struct ConflictResolverView: View {
     }
 
     private var resolverControls: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    fileNavigation.fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: 0)
-                    suggestionActions
-                }
-                VStack(alignment: .trailing, spacing: 6) {
-                    fileNavigation.frame(maxWidth: .infinity, alignment: .leading)
-                    suggestionActions
-                }
-            }
-            Text(suggestionGuidance ?? " ")
-                .font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                .lineLimit(1, reservesSpace: true)
-                .accessibilityHidden(suggestionGuidance == nil)
+        ViewThatFits(in: .horizontal) {
+            resolverControls(compact: false)
+            resolverControls(compact: true)
         }
     }
 
-    private var suggestionActions: some View {
-        HStack(spacing: 8) {
-            if !connection.connected {
-                Button("Connect ChatGPT", action: openAgentSettings)
-                    .buttonStyle(SoftButton(compact: true, minimumHeight: toolbarControlHeight))
-                    .accessibilityHint("Opens AI Agent settings")
+    private func resolverControls(compact: Bool) -> some View {
+        VStack(alignment: .trailing, spacing: 3) {
+            HStack(spacing: 8) {
+                fileNavigation(compact: compact)
+                Spacer(minLength: 4)
+                if !compact && !connection.connected { connectButton }
+                suggestionButton(compact: compact)
             }
-            Button {
-                if canSuggest, let snapshot, let suggestionInput {
-                    suggestion = Suggestion(snapshot: snapshot, input: suggestionInput)
-                }
-            } label: {
-                Label("Suggest Resolution with AI", systemImage: "sparkles")
+            HStack(spacing: 8) {
+                if compact && !connection.connected { connectButton }
+                Text(suggestionGuidance ?? "Preview the exact text before sending.")
+                    .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                    .lineLimit(1)
             }
-            .buttonStyle(SoftButton(active: canSuggest, minimumHeight: toolbarControlHeight))
-            .disabled(!canSuggest)
-            .accessibilityHint(suggestionHint)
         }
-        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var connectButton: some View {
+        Button("Connect ChatGPT", action: openAgentSettings)
+            .buttonStyle(SoftButton(compact: true, minimumHeight: toolbarControlHeight))
+            .accessibilityHint("Opens AI Agent settings")
+            .fixedSize()
+    }
+
+    private func suggestionButton(compact: Bool) -> some View {
+        Button {
+            if canSuggest, let snapshot, let suggestionInput {
+                suggestion = Suggestion(snapshot: snapshot, input: suggestionInput)
+            }
+        } label: {
+            Label(compact ? "Suggest with AI" : "Suggest Resolution with AI", systemImage: "sparkles")
+        }
+        .buttonStyle(SoftButton(active: canSuggest, minimumHeight: toolbarControlHeight))
+        .disabled(!canSuggest)
+        .accessibilityLabel("Suggest Resolution with AI")
+        .accessibilityHint(suggestionHint)
+        .fixedSize()
     }
 
     private var footer: some View {
