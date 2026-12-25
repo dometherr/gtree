@@ -38,6 +38,7 @@ public struct ConflictSnapshot: Equatable, Sendable {
     public let current: String?
     public let incoming: String?
     public let working: String?
+    public let markerSize: Int
     let stages: Data
     let workingMode: mode_t?
 }
@@ -163,16 +164,16 @@ extension GitService {
             throw GitFailure(message: "The conflict changed. Reopen the resolver.")
         }
         return ConflictSnapshot(operation: latest, path: path, base: texts[1], current: texts[2],
-                                incoming: texts[3], working: working?.text, stages: index, workingMode: working?.mode)
+                                incoming: texts[3], working: working?.text,
+                                markerSize: try conflictMarkerSize(directory, path: path),
+                                stages: index, workingMode: working?.mode)
     }
 
     public func resolveConflict(_ directory: URL, snapshot: ConflictSnapshot, text: String?) throws -> ConflictResolutionOutcome {
         if let text {
             guard text.utf8.count <= filePreviewLimit, !text.contains("\0") else { throw unsupportedConflict }
-            let attributes = try git(directory, ["check-attr", "-z", "conflict-marker-size", "--", snapshot.path],
-                                     literalPaths: true, outputLimit: 16_000)
-            let markerSize = attributes.split(separator: "\0").last.flatMap { Int($0) } ?? 7
-            let minimum = markerSize > 0 ? min(7, markerSize) : 7
+            let markerSize = try conflictMarkerSize(directory, path: snapshot.path)
+            let minimum = min(7, markerSize)
             let hasMarkers = text.split(whereSeparator: \.isNewline).contains { line in
                 guard let marker = line.first, "<|>".contains(marker) else { return false }
                 let run = line.prefix { $0 == marker }
@@ -191,6 +192,7 @@ extension GitService {
         try saveConflict(directory, snapshot: snapshot, text: text)
         let saved = ConflictSnapshot(operation: snapshot.operation, path: snapshot.path, base: snapshot.base,
                                      current: snapshot.current, incoming: snapshot.incoming, working: text,
+                                     markerSize: snapshot.markerSize,
                                      stages: snapshot.stages,
                                      workingMode: text == nil ? nil : snapshot.workingMode ?? conflictMode(snapshot.stages))
         do {
@@ -266,6 +268,13 @@ extension GitService {
 
     private func conflictIndex(_ directory: URL, path: String) throws -> Data {
         try runner.runData(directory, ["ls-files", "--unmerged", "-z", "--", path], literalPaths: true, outputLimit: 32_000)
+    }
+
+    private func conflictMarkerSize(_ directory: URL, path: String) throws -> Int {
+        let output = try git(directory, ["check-attr", "-z", "conflict-marker-size", "--", path],
+                             literalPaths: true, outputLimit: 16_000)
+        let size = output.split(separator: "\0").last.flatMap { Int($0) } ?? 7
+        return size > 0 ? size : 7
     }
 
     private func readGitStatePath(_ path: String, limit: Int = 8_000) throws -> String? {

@@ -4,17 +4,11 @@ import SwiftUI
 
 @MainActor
 final class ConflictResolverWindows {
-    private struct Selection: Hashable {
-        let repository: URL
-        let path: String
-    }
-
-    private var windows: [Selection: (NSWindow, ConflictResolverSession)] = [:]
+    private var windows: [URL: (NSWindow, ConflictResolverSession)] = [:]
 
     func open(model: WorkspaceModel, repository: URL, path: String, operation: GitOperationState,
               openAgentSettings: @escaping () -> Void) {
-        let selection = Selection(repository: repository, path: path)
-        if let (window, _) = windows[selection] {
+        if let (window, _) = windows[repository] {
             window.makeKeyAndOrderFront(nil)
             return
         }
@@ -26,23 +20,82 @@ final class ConflictResolverWindows {
                               styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false, screen: screen)
         window.appearance = NSAppearance(named: .darkAqua)
-        window.title = "Resolve Conflict — " + (path as NSString).lastPathComponent
+        window.title = "Resolve Conflicts — " + repository.lastPathComponent
         window.contentMinSize = NSSize(width: 620, height: 560)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
         let session = ConflictResolverSession(window: window) { [weak self] in
-            self?.windows.removeValue(forKey: selection)
+            self?.windows.removeValue(forKey: repository)
         }
         window.delegate = session
         window.contentViewController = NSHostingController(rootView:
-            ConflictResolverView(model: model, repository: repository, path: path, operation: operation,
-                                 connection: model.agentConnection, session: session,
-                                 openAgentSettings: openAgentSettings)
+            ConflictWorkspace(model: model, repository: repository, path: path, operation: operation,
+                              session: session, openAgentSettings: openAgentSettings)
         )
         window.setContentSize(size)
         window.center()
-        windows[selection] = (window, session)
+        windows[repository] = (window, session)
         window.makeKeyAndOrderFront(nil)
+    }
+}
+
+private struct ConflictWorkspace: View {
+    @ObservedObject var model: WorkspaceModel
+    let repository: URL
+    let operation: GitOperationState
+    let session: ConflictResolverSession
+    let openAgentSettings: () -> Void
+    @State private var path: String
+    @State private var pendingPath: String?
+
+    init(model: WorkspaceModel, repository: URL, path: String, operation: GitOperationState,
+         session: ConflictResolverSession, openAgentSettings: @escaping () -> Void) {
+        self.model = model
+        self.repository = repository
+        self.operation = operation
+        self.session = session
+        self.openAgentSettings = openAgentSettings
+        _path = State(initialValue: path)
+    }
+
+    private var remaining: [String] {
+        guard model.repo?.path == repository, let refreshed = model.repo?.operation,
+              refreshed.isSameOperation(as: operation) else { return [] }
+        return refreshed.paths
+    }
+
+    var body: some View {
+        ConflictResolverView(model: model, repository: repository, path: path, operation: operation,
+                             connection: model.agentConnection, session: session, openAgentSettings: openAgentSettings,
+                             remaining: remaining, selectFile: selectFile, didResolve: advanceAfterResolution)
+            .id(path)
+            .alert("Discard the result draft and switch files?", isPresented: Binding(
+                get: { pendingPath != nil }, set: { if !$0 { pendingPath = nil } }
+            ), presenting: pendingPath) { target in
+                Button("Keep Editing", role: .cancel) {}
+                Button("Discard Draft", role: .destructive) {
+                    if remaining.contains(target) { switchFile(to: target) }
+                }
+            } message: { _ in
+                Text("Edits that have not been written to the working file will be discarded.")
+            }
+    }
+
+    private func selectFile(_ target: String) {
+        guard target != path, remaining.contains(target), !session.busy else { return }
+        if session.hasDraft { pendingPath = target }
+        else { switchFile(to: target) }
+    }
+
+    private func switchFile(to target: String) {
+        session.hasDraft = false
+        path = target
+    }
+
+    private func advanceAfterResolution(index: Int) {
+        let paths = remaining.filter { $0 != path }
+        if paths.isEmpty { session.close() }
+        else { switchFile(to: paths[min(index, paths.count - 1)]) }
     }
 }
 

@@ -9,6 +9,10 @@ struct ConflictResultEditor: NSViewRepresentable {
     let path: String
     let matches: ConflictLineMatches
     let editable: Bool
+    let markerSize: Int
+    let jump: ConflictRegionJump?
+    let regionUpdate: ([NSRange]) -> Void
+    let caretUpdate: (Int) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -67,6 +71,12 @@ struct ConflictResultEditor: NSViewRepresentable {
             coordinator.refresh(editor)
         }
         editor.isEditable = editable
+        if let jump, jump.id != coordinator.appliedJump, jump.location <= editor.string.utf16.count {
+            coordinator.appliedJump = jump.id
+            let selection = NSRange(location: jump.location, length: 0)
+            editor.setSelectedRange(selection)
+            editor.scrollRangeToVisible(selection)
+        }
     }
 
     static func dismantleNSView(_ view: DiffEditorContainer, coordinator: Coordinator) {
@@ -88,6 +98,7 @@ struct ConflictResultEditor: NSViewRepresentable {
         weak var container: DiffEditorContainer?
         var replacing = false
         var paint: Task<Void, Never>?
+        var appliedJump: UUID?
 
         init(parent: ConflictResultEditor) { self.parent = parent }
 
@@ -95,6 +106,14 @@ struct ConflictResultEditor: NSViewRepresentable {
             guard !replacing, let editor = notification.object as? DiffTextView else { return }
             parent.text = editor.string
             refresh(editor)
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let editor = notification.object as? DiffTextView else { return }
+            Task { @MainActor [weak self, weak editor] in
+                guard let self, let editor else { return }
+                parent.caretUpdate(editor.selectedRange().location)
+            }
         }
 
         func refresh(_ editor: DiffTextView) {
@@ -106,15 +125,17 @@ struct ConflictResultEditor: NSViewRepresentable {
             editor.layoutManager?.removeTemporaryAttribute(.foregroundColor, forCharacterRange: whole)
             let path = parent.path
             let matches = parent.matches
+            let markerSize = parent.markerSize
             paint = Task { @MainActor [weak self, weak editor] in
                 do { try await Task.sleep(for: .milliseconds(55)) } catch { return }
                 let style = await Task.detached(priority: .userInitiated) {
                     let rows = Self.rows(in: text)
                     let tokens = text.utf8.count <= 2_000_000 ? SourceSyntax(path: path)?.tokens(in: text) ?? [] : []
-                    return (rows, tokens, matches.inResult(text))
+                    return (rows, tokens, matches.inResult(text), ConflictRegions.ranges(in: text, markerSize: markerSize))
                 }.value
                 guard !Task.isCancelled, let self, let editor, editor.string.utf8.elementsEqual(text.utf8) else { return }
                 editor.lineRanges = style.0
+                parent.regionUpdate(style.3)
                 let digits = max(3, String(style.0.count).count)
                 let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
                 container?.setGutterWidth(CGFloat(digits + 2) * font.maximumAdvancement.width + 12)

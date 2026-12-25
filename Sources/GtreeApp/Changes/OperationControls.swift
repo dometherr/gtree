@@ -19,7 +19,7 @@ struct OperationControls: View {
                 Text("Rebase paused for edits. Stage any changes in Changes, then continue.")
                     .foregroundStyle(Theme.secondary)
             } else if showsResolver && !state.paths.isEmpty {
-                Text("Choose an unresolved file to open the conflict resolver.")
+                Text("Open the resolver to review the unresolved files.")
                     .font(.caption).foregroundStyle(Theme.secondary)
             }
             if state.canManage {
@@ -165,13 +165,9 @@ struct OperationControls: View {
 
     @ViewBuilder private var conflictPicker: some View {
         if !state.paths.isEmpty {
-            ReviewChooser(label: "Resolve Conflict", symbol: "doc.text", options: state.paths,
-                          selection: nil, action: { openConflict($0) },
-                          searchText: { $0 }, searchPlaceholder: "Search files", compact: false,
-                          minimumHeight: 36) { path in
-                Text(verbatim: path).font(.system(size: 12)).foregroundStyle(Theme.text)
-                    .lineLimit(1).truncationMode(.middle)
-            }
+            Button { openConflict() } label: {
+                Label("Resolve Conflict", systemImage: "doc.text")
+            }.buttonStyle(SoftButton(active: true, minimumHeight: 36, activeTint: Theme.amber))
         }
     }
 
@@ -180,16 +176,18 @@ struct OperationControls: View {
             .buttonStyle(AccentButton(minimumHeight: 36)).disabled(!state.paths.isEmpty)
     }
 
-    private func openConflict(_ path: String) {
+    private func openConflict() {
         Task {
             do {
                 guard let current = try await model.git.operationState(repository), current.canManage,
-                      current.isSameOperation(as: state), current.paths.contains(path) else {
+                      current.isSameOperation(as: state), let first = current.paths.first else {
                     if model.repo?.path == repository { model.refresh() }
-                    model.show("This file is no longer an unresolved conflict. Review the refreshed Changes list.", error: true)
+                    model.show("The conflict list changed. Review the refreshed Changes list.", error: true)
                     return
                 }
                 guard model.repo?.path == repository, model.tab == .changes, !model.busy else { return }
+                let selected = model.selectedFile?.change.path
+                let path = selected.flatMap { current.paths.contains($0) ? $0 : nil } ?? first
                 model.conflictWindows.open(model: model, repository: repository, path: path, operation: current) {
                     UserDefaults.standard.set(SettingsSection.agent.rawValue, forKey: "gtreeSettingsSection")
                     openSettings()

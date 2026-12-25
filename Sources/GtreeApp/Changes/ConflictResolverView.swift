@@ -10,6 +10,9 @@ struct ConflictResolverView: View {
     @ObservedObject var connection: AgentConnectionStatus
     @Bindable var session: ConflictResolverSession
     let openAgentSettings: () -> Void
+    let remaining: [String]
+    let selectFile: (String) -> Void
+    let didResolve: (Int) -> Void
 
     @AppStorage("translucentWindow") private var translucentWindow = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -20,8 +23,11 @@ struct ConflictResolverView: View {
     @State private var scrollCache = DiffScrollCache()
     @State private var wrapVersions = true
     @State private var versionHeight = 266.0
-    @State private var baseWidth: Double?
-    @State private var currentWidth: Double?
+    @AppStorage("conflictReferenceVisible") private var referenceVisible = true
+    @State private var referenceWidth = 390.0
+    @State private var regions: [NSRange] = []
+    @State private var caret = 0
+    @State private var jump: ConflictRegionJump?
     @State private var result = ""
     @State private var deleteResult = false
     @State private var confirmingRemoval = false
@@ -45,15 +51,25 @@ struct ConflictResolverView: View {
             divider
             if let snapshot {
                 GeometryReader { geometry in
-                    let lower = min(185, max(125, geometry.size.height * 0.34))
-                    let upper = max(lower, geometry.size.height - 225)
-                    let height = min(max(versionHeight, lower), upper)
-                    VStack(spacing: 0) {
-                        versions(snapshot).frame(height: height)
-                        PaneDivider(width: $versionHeight, renderedWidth: height, direction: -1,
-                                    minimum: lower, maximum: upper, defaultWidth: 266, axis: .vertical,
-                                    accessibilityName: "Resize versions and result")
-                        resolutionEditor(snapshot).frame(maxHeight: .infinity)
+                    let compact = geometry.size.width < 850
+                    let layout = compact ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                    let referenceHeight = min(max(versionHeight, 135), max(135, geometry.size.height - 185))
+                    let width = min(max(referenceWidth, 295), max(295, geometry.size.width - 420))
+                    layout {
+                        if referenceVisible {
+                            versions(snapshot)
+                                .frame(width: compact ? nil : width, height: compact ? referenceHeight : nil)
+                            if compact {
+                                PaneDivider(width: $versionHeight, renderedWidth: referenceHeight, direction: -1,
+                                            minimum: 135, maximum: max(135, geometry.size.height - 185), defaultWidth: 266,
+                                            axis: .vertical, accessibilityName: "Resize reference and result")
+                            } else {
+                                PaneDivider(width: $referenceWidth, renderedWidth: width, direction: 1,
+                                            minimum: 295, maximum: max(295, geometry.size.width - 420), defaultWidth: 390,
+                                            accessibilityName: "Resize reference and result")
+                            }
+                        }
+                        resolutionEditor(snapshot).frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
@@ -105,6 +121,7 @@ struct ConflictResolverView: View {
                                    repository: repository, git: git, connection: connection,
                                    isCurrent: { isCurrent && connection.connected }) { suggested in
                 result = suggested
+                regions = []
                 deleteResult = false
                 session.hasDraft = true
             }
@@ -139,6 +156,7 @@ struct ConflictResolverView: View {
                     }
                 }
             }
+            fileNavigation
             suggestionActions
             if snapshot?.operation.kind == .rebase {
                 Text("Current shows the history you are rebasing onto. Incoming shows the commit being replayed.")
@@ -158,47 +176,68 @@ struct ConflictResolverView: View {
         return parts.joined(separator: " · ")
     }
 
-    private func versions(_ snapshot: ConflictSnapshot) -> some View {
-        GeometryReader { geometry in
-            let wide = geometry.size.width >= 890
-            VStack(spacing: 7) {
-                HStack(spacing: 8) {
-                    SectionTitle(text: "Versions")
-                    Spacer(minLength: 8)
-                    if !wide {
-                        ReviewTabs(options: Side.allCases, selection: $side, title: { $0.rawValue })
-                            .frame(width: 223)
-                    }
-                    GlyphButton(symbol: wrapVersions ? "text.alignleft" : "arrow.left.and.right",
-                                label: wrapVersions ? "Turn off version line wrapping" : "Turn on version line wrapping") {
-                        wrapVersions.toggle()
-                    }
-                }.padding(.horizontal, 5)
-                if wide {
-                    versionColumns(snapshot, width: geometry.size.width)
-                } else {
-                    versionPane(side, snapshot: snapshot)
-                }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    private var fileNavigation: some View {
+        let index = remaining.firstIndex(of: path)
+        return HStack(spacing: 6) {
+            ReviewChooser(label: (path as NSString).lastPathComponent,
+                          symbol: "doc.text", options: remaining, selection: index == nil ? nil : path,
+                          action: selectFile, searchText: { $0 }, searchPlaceholder: "Search conflicted files") { file in
+                Text(verbatim: file).font(.system(size: 12)).foregroundStyle(Theme.text)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+            .accessibilityLabel("Conflicted files")
+            .accessibilityValue(Text(verbatim: path))
+            .disabled(remaining.isEmpty || busy)
+            GlyphButton(symbol: "chevron.left", label: "Previous Conflicted File") {
+                if let index, index > 0 { selectFile(remaining[index - 1]) }
+            }.disabled(busy || index == nil || index == 0)
+            GlyphButton(symbol: "chevron.right", label: "Next Conflicted File") {
+                if let index {
+                    if index + 1 < remaining.count { selectFile(remaining[index + 1]) }
+                } else if let first = remaining.first { selectFile(first) }
+            }.disabled(busy || remaining.isEmpty || index == remaining.count - 1)
+            Text(index.map { "File \($0 + 1) of \(remaining.count)" } ?? "\(remaining.count) unresolved")
+                .font(.caption).foregroundStyle(Theme.secondary)
+            Spacer(minLength: 4)
+            Button {
+                referenceVisible.toggle()
+            } label: {
+                Label(referenceVisible ? "Hide Reference" : "Show Reference", systemImage: "sidebar.left")
+            }.buttonStyle(SoftButton(compact: true))
         }
     }
 
-    private func versionColumns(_ snapshot: ConflictSnapshot, width: CGFloat) -> some View {
-        let available = width - 20
-        let minimum = 220.0
-        let equal = available / 3
-        let base = min(max(baseWidth ?? equal, minimum), available - 2 * minimum)
-        let current = min(max(currentWidth ?? equal, minimum), available - base - minimum)
-        return HStack(spacing: 0) {
-            versionPane(.base, snapshot: snapshot).frame(width: base)
-            PaneDivider(width: Binding(get: { base }, set: { baseWidth = $0 }), renderedWidth: base,
-                        direction: 1, minimum: minimum, maximum: available - current - minimum,
-                        defaultWidth: equal, accessibilityName: "Resize Base version")
-            versionPane(.current, snapshot: snapshot).frame(width: current)
-            PaneDivider(width: Binding(get: { current }, set: { currentWidth = $0 }), renderedWidth: current,
-                        direction: 1, minimum: minimum, maximum: available - base - minimum,
-                        defaultWidth: equal, accessibilityName: "Resize Current and Incoming versions")
-            versionPane(.incoming, snapshot: snapshot)
+    private func versions(_ snapshot: ConflictSnapshot) -> some View {
+        VStack(spacing: 7) {
+            HStack(spacing: 8) {
+                ReviewTabs(options: Side.allCases, selection: $side, title: { $0.rawValue })
+                Spacer(minLength: 0)
+                GlyphButton(symbol: wrapVersions ? "text.alignleft" : "arrow.left.and.right",
+                            label: wrapVersions ? "Turn off reference line wrapping" : "Turn on reference line wrapping") {
+                    wrapVersions.toggle()
+                }
+            }.padding(.horizontal, 4)
+            versionPane(side, snapshot: snapshot)
+        }
+    }
+
+    private var activeRegion: Int? {
+        regions.firstIndex { NSLocationInRange(caret, $0) }
+    }
+
+    private var regionNavigation: some View {
+        let previous = regions.lastIndex { NSMaxRange($0) <= caret }
+        let next = regions.firstIndex { $0.location > caret }
+        return HStack(spacing: 2) {
+            Text(activeRegion.map { "Conflict \($0 + 1) of \(regions.count)" }
+                 ?? (regions.isEmpty ? "No conflict markers" : "\(regions.count) conflict regions"))
+                .font(.caption).foregroundStyle(Theme.secondary)
+            GlyphButton(symbol: "chevron.up", label: "Previous Conflict") {
+                if let previous { jump = ConflictRegionJump(location: regions[previous].location) }
+            }.disabled(previous == nil || deleteResult || busy)
+            GlyphButton(symbol: "chevron.down", label: "Next Conflict") {
+                if let next { jump = ConflictRegionJump(location: regions[next].location) }
+            }.disabled(next == nil || deleteResult || busy)
         }
     }
 
@@ -261,7 +300,8 @@ struct ConflictResolverView: View {
                     Text("Result").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
                     Text("Working file resolution").font(.system(size: 10)).foregroundStyle(Theme.secondary)
                 }
-                Spacer()
+                Spacer(minLength: 4)
+                regionNavigation
                 if deleteResult {
                     Button("Keep Text Result") {
                         deleteResult = false
@@ -280,8 +320,11 @@ struct ConflictResolverView: View {
             ZStack {
                 ConflictResultEditor(text: Binding(get: { result }, set: {
                     result = $0
+                    regions = []
                     session.hasDraft = true
-                }), path: path, matches: lineMatches, editable: !busy && !deleteResult && isCurrent)
+                }), path: path, matches: lineMatches, editable: !busy && !deleteResult && isCurrent,
+                    markerSize: snapshot.markerSize, jump: jump, regionUpdate: { regions = $0 },
+                    caretUpdate: { caret = $0 })
                     .opacity(deleteResult ? 0 : 1)
                     .allowsHitTesting(!deleteResult).accessibilityHidden(deleteResult)
                 if deleteResult {
@@ -402,6 +445,7 @@ struct ConflictResolverView: View {
             return
         }
         result = text
+        regions = []
         deleteResult = false
         session.hasDraft = true
     }
@@ -448,6 +492,7 @@ struct ConflictResolverView: View {
             lineMatches = matches
             suggestionInput = input
             result = loaded.working ?? ""
+            regions = ConflictRegions.ranges(in: result, markerSize: loaded.markerSize)
             session.hasDraft = false
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
@@ -457,6 +502,7 @@ struct ConflictResolverView: View {
     private func resolve(_ snapshot: ConflictSnapshot) {
         guard isCurrent, !busy, !model.busy else { return }
         let text: String? = deleteResult ? nil : result
+        let index = remaining.firstIndex(of: path) ?? 0
         session.busy = true
         error = nil
         Task {
@@ -464,7 +510,7 @@ struct ConflictResolverView: View {
             do {
                 switch try await model.resolveConflict(in: repository, snapshot: snapshot, text: text) {
                 case .resolved:
-                    session.close()
+                    didResolve(index)
                 case .savedButUnstaged(let saved, let reason):
                     self.snapshot = saved
                     savedButUnstaged = true
