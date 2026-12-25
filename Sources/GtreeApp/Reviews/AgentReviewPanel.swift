@@ -71,7 +71,7 @@ struct AgentReviewPanel: View {
                 if model.request?.state == .open {
                     if agent.connected { Label("Connected", systemImage: "circle.fill").font(.system(size: 9)).foregroundStyle(Theme.accent) }
                     else { Button("Connect", action: agent.connect).buttonStyle(SoftButton(compact: true)).disabled(agent.running) }
-                    SetupSettingsButton(section: .agent) { Image(systemName: "gearshape").font(.system(size: 12)) }.buttonStyle(SoftButton(compact: true)).help("Configure ChatGPT")
+                    SetupSettingsButton(section: .agent) { Image(systemName: "gearshape").font(.system(size: 12)) }.buttonStyle(SoftButton(compact: true)).iconAction("Configure ChatGPT")
                 }
             }
             Text(model.request?.state == .open ? "Private review · Uses your local Codex sign-in" : "Private review history").font(.system(size: 10)).foregroundStyle(Theme.muted)
@@ -164,7 +164,7 @@ struct AgentReviewPanel: View {
                     Button { binding.selected.wrappedValue.toggle() } label: {
                         Image(systemName: item.selected ? "checkmark.square.fill" : "square")
                             .font(.system(size: 15)).foregroundStyle(item.selected ? Theme.accent : Theme.muted).frame(width: 26, height: 24)
-                    }.buttonStyle(InteractiveStyle()).accessibilityLabel("Select finding").accessibilityAddTraits(item.selected ? .isSelected : [])
+                    }.buttonStyle(InteractiveStyle()).iconAction(item.selected ? "Deselect finding" : "Select finding").accessibilityAddTraits(item.selected ? .isSelected : [])
                 }
                 else if item.publication == .published { Label(model.sample ? "Added" : "Published", systemImage: "checkmark").font(.system(size: 10)).foregroundStyle(Theme.accent) }
                 else if item.publication == .uncertain { Text("Check discussion").font(.system(size: 9)).foregroundStyle(Theme.amber) }
@@ -252,7 +252,7 @@ private struct AgentQuestionComposer: View {
                 Spacer()
                 if open {
                     Button(action: send) { Image(systemName: "arrow.up").font(.system(size: 13, weight: .semibold)) }
-                        .buttonStyle(AccentButton()).accessibilityLabel("Ask ChatGPT")
+                        .buttonStyle(AccentButton()).iconAction("Ask ChatGPT")
                         .disabled(!canSend || draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -267,6 +267,7 @@ struct AgentTransferConsent: View {
     let input: AgentReviewInput
     let modelName: String
     var reasoning: String? = nil
+    var isLocal = false
     let confirmTitle: String
     let confirm: () -> Void
     @Environment(\.dismiss) private var dismiss
@@ -316,7 +317,7 @@ struct AgentTransferConsent: View {
                         ForEach(input.context.files.indices, id: \.self) { index in
                             let file = input.context.files[index]
                             entry(file.path, symbol: file.format == .unifiedDiff ? "arrow.left.arrow.right" : "doc.text", value: .file(index),
-                                  detail: file.format == .unifiedDiff ? "Diff" : file.format == .selectedLines ? "Selected lines" : "Committed source")
+                                  detail: file.format == .unifiedDiff ? "Diff" : file.format == .selectedLines ? "Selected lines" : isLocal ? "Local text" : "Committed source")
                             if file.headSource != nil {
                                 entry("Full committed file", symbol: "doc.text", value: .source(index))
                                     .padding(.leading, 12)
@@ -337,7 +338,12 @@ struct AgentTransferConsent: View {
                     .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 10))
             }.frame(minHeight: 220, idealHeight: 370, maxHeight: .infinity)
             VStack(alignment: .leading, spacing: 4) {
-                if diffCount > 0 {
+                if isLocal {
+                    Text(input.purpose == .conflict
+                         ? "This request includes the conflict versions shown above. A suggestion can be copied into the local editor for review."
+                         : "Staged compares HEAD to the index. Unstaged compares the index to the working file. Untracked shows new text.")
+                        .font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                } else if diffCount > 0 {
                     Text("\(contextualCount) of \(diffCount) patches include the full committed after-file. Other patches have diff context only.")
                         .font(.system(size: 11)).foregroundStyle(Theme.secondary)
                     if contextualCount < diffCount {
@@ -345,7 +351,7 @@ struct AgentTransferConsent: View {
                             .font(.system(size: 10)).foregroundStyle(Theme.muted)
                     }
                 }
-                Text("\(input.context.omittedFileCount) files omitted because their content was unavailable, incomplete, filtered, or over budget. Check the listed text before sending.")
+                Text("\(input.context.omittedFileCount) \(isLocal ? "entries" : "files") omitted because their content was unavailable, incomplete, filtered, or over budget. Check the listed text before sending.")
                     .font(.system(size: 11)).foregroundStyle(Theme.secondary)
             }
             HStack {
@@ -358,7 +364,7 @@ struct AgentTransferConsent: View {
         .frame(minWidth: 660, idealWidth: 900, maxWidth: .infinity,
                minHeight: 500, idealHeight: 660, maxHeight: .infinity)
         .background(Theme.panel)
-        .background(ResizableConsentSheet())
+        .background(ResizableSheet(minimum: NSSize(width: 660, height: 500)))
         .preferredColorScheme(.dark)
     }
 
@@ -377,25 +383,5 @@ struct AgentTransferConsent: View {
                 .contentShape(Rectangle())
         }.buttonStyle(InteractiveStyle()).help(title)
             .accessibilityAddTraits(selection == value ? .isSelected : [])
-    }
-}
-
-
-/// SwiftUI's default macOS sheet may use a fixed presentation size. Make only
-/// this consent sheet resizable, leaving the workspace and other sheets alone.
-private struct ResizableConsentSheet: NSViewRepresentable {
-    func makeNSView(context: Context) -> SheetAnchor { SheetAnchor() }
-    func updateNSView(_ view: SheetAnchor, context: Context) {}
-
-    final class SheetAnchor: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            DispatchQueue.main.async { [weak self] in
-                guard let window = self?.window, window.isSheet else { return }
-                window.styleMask.insert(.resizable)
-                window.contentMinSize = NSSize(width: 660, height: 500)
-                window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-            }
-        }
     }
 }

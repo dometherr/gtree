@@ -8,6 +8,9 @@ struct Inspector: View {
     @State private var unstagedExpanded = true
     @State private var stagedExpanded = true
     @State private var composerExpanded = true
+    @State private var amendRepository: URL?
+    @State private var amendDraft: AmendDraft?
+    @State private var amendError: String?
     @State private var fileQuery = ""
     @State private var commitFileQuery = ""
     @State private var commitGroupByFolder = false
@@ -20,16 +23,21 @@ struct Inspector: View {
                 details(commit)
             } else {
                 GeometryReader { geometry in
-                    if geometry.size.height < 530 {
+                    let minimumHeight: CGFloat = isAmending && composerExpanded ? 680 : 530
+                    if geometry.size.height < minimumHeight {
                         ScrollView {
-                            workingTree.frame(height: 530, alignment: .top).compactScrollbars()
+                            workingTree.frame(height: minimumHeight, alignment: .top).compactScrollbars()
                         }
                     } else {
                         workingTree
                     }
                 }
             }
-        }.frame(maxHeight: .infinity).onChange(of: model.commit?.id) { commitFileQuery = ""; commitCollapsedFolders.removeAll() }
+        }
+        .frame(maxHeight: .infinity)
+        .onChange(of: model.commit?.id) { commitFileQuery = ""; commitCollapsedFolders.removeAll() }
+        .onChange(of: repo.path) { setAmending(false) }
+        .task(id: amendRepository) { await loadAmendDraft() }
     }
 
     private var workingTree: some View {
@@ -45,6 +53,11 @@ struct Inspector: View {
                 Spacer()
                 GlyphButton(symbol: "arrow.clockwise", label: "Refresh changes", action: model.refresh)
             }.padding(16)
+            if model.tab == .changes {
+                LocalReviewButton(model: model, repository: repo, busy: model.busy, connection: model.agentConnection)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 16).padding(.bottom, 12)
+            }
             ChangedFileFilter(query: $fileQuery, groupByFolder: $groupByFolder)
                 .padding(.horizontal, 13).padding(.bottom, 12)
 
@@ -160,8 +173,7 @@ struct Inspector: View {
             Button { model.run(staged ? .unstage([file.path]) : .stage([file.path])) } label: {
                 Image(systemName: staged ? "minus" : "plus").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.secondary)
                     .frame(width: 30, height: 35).contentShape(Rectangle())
-            }.buttonStyle(InteractiveStyle()).disabled(model.busy).help((staged ? "Unstage " : "Stage ") + file.path)
-                .accessibilityLabel((staged ? "Unstage " : "Stage ") + file.path)
+            }.buttonStyle(InteractiveStyle()).disabled(model.busy).iconAction((staged ? "Unstage " : "Stage ") + file.path)
         }.background(selected ? Theme.panelRaised : .clear, in: RoundedRectangle(cornerRadius: 7))
             .overlay(alignment: .leading) { if selected { Capsule().fill(Theme.accent).frame(width: 2, height: 21).allowsHitTesting(false) } }
     }
@@ -177,32 +189,85 @@ struct Inspector: View {
                 }.frame(maxWidth: .infinity).contentShape(Rectangle())
             }.buttonStyle(InteractiveStyle()).accessibilityLabel(composerExpanded ? "Collapse commit composer" : "Expand commit composer")
             if composerExpanded {
-            ZStack(alignment: .topLeading) {
-                if model.message.isEmpty {
-                    Text("Describe your changes…").font(.system(size: 12)).foregroundStyle(Theme.muted)
-                        .padding(.horizontal, 8).padding(.vertical, 10).allowsHitTesting(false)
+                Toggle("Amend Last Commit", isOn: Binding(get: { isAmending }, set: { setAmending($0) }))
+                    .toggleStyle(.checkbox).font(.system(size: 12)).foregroundStyle(Theme.text)
+                    .disabled(model.busy || (!isAmending && !canStartAmend))
+                if isAmending {
+                    if let amendDraft {
+                        AmendCommitFields(draft: amendDraft, isCurrent: isCurrent(amendDraft.plan))
+                    } else if let amendError {
+                        Text(amendError).font(.caption).foregroundStyle(Theme.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        ProgressView("Reading the current commit…").controlSize(.small)
+                    }
+                } else {
+                    CommitMessageEditor(message: $model.message, placeholder: "Describe your changes…")
                 }
-                TextEditor(text: $model.message).font(.system(size: 12)).foregroundStyle(Theme.text)
-                    .scrollContentBackground(.hidden).padding(5).frame(height: 64)
-            }.background(Theme.canvas.opacity(0.68), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border))
-                .accessibilityLabel("Commit message")
-            Button { model.run(.commit(model.message)) } label: {
-                HStack {
-                    Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
-                    Text("Commit to \(repo.branch)").lineLimit(1)
-                }.frame(maxWidth: .infinity)
-            }.buttonStyle(AccentButton())
-                .disabled(repo.staged.isEmpty || model.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.busy)
-            HStack(spacing: 5) {
-                Image(systemName: "lock").font(.system(size: 9))
-                Text("Commits stay local until pushed.")
-            }.font(.system(size: 10)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
+                Button(action: submitCommit) {
+                    HStack {
+                        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
+                        Text(isAmending ? "Amend Commit" : "Commit to \(repo.branch)").lineLimit(1)
+                    }.frame(maxWidth: .infinity)
+                }.buttonStyle(AccentButton()).disabled(!canSubmitCommit)
+                HStack(spacing: 5) {
+                    Image(systemName: "lock").font(.system(size: 9))
+                    Text("Commits stay local until pushed.")
+                }.font(.system(size: 10)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
             }
         }.padding(14)
             .background(Theme.panelRaised.opacity(0.55))
             .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 15, bottomTrailingRadius: 15))
             .overlay(alignment: .top) { Rectangle().fill(Theme.border).frame(height: 1) }
+    }
+
+    private var isAmending: Bool { amendRepository == repo.path }
+
+    private var canStartAmend: Bool {
+        repo.headCommit != nil && repo.operation == nil &&
+            repo.refs.contains { $0.kind == "local" && $0.name == repo.branch }
+    }
+
+    private var canSubmitCommit: Bool {
+        guard !model.busy else { return false }
+        if isAmending {
+            guard let draft = amendDraft else { return false }
+            return isCurrent(draft.plan) && draft.canSubmit
+        }
+        return !repo.staged.isEmpty && !model.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func isCurrent(_ plan: CommitAmendPlan) -> Bool {
+        canStartAmend && plan.repository == repo.path && plan.branch == repo.branch && plan.head == repo.headCommit
+    }
+
+    private func setAmending(_ value: Bool) {
+        amendDraft = nil
+        amendError = nil
+        amendRepository = value ? repo.path : nil
+    }
+
+    private func loadAmendDraft() async {
+        guard let path = amendRepository else { return }
+        do {
+            let plan = try await model.git.amendPlan(path)
+            guard !Task.isCancelled, amendRepository == path, model.repo?.path == path else { return }
+            amendDraft = AmendDraft(plan: plan)
+        } catch {
+            guard !Task.isCancelled, amendRepository == path, model.repo?.path == path else { return }
+            amendError = error.localizedDescription
+        }
+    }
+
+    private func submitCommit() {
+        guard canSubmitCommit else { return }
+        if isAmending {
+            guard let draft = amendDraft else { return }
+            model.run(.amend(draft.plan, includeStaged: draft.includeStaged, message: draft.editedMessage),
+                      in: repo.path, onSuccess: { setAmending(false) })
+        } else {
+            model.run(.commit(model.message), in: repo.path)
+        }
     }
 
     private func details(_ commit: Commit) -> some View {
@@ -249,7 +314,7 @@ struct Inspector: View {
                         Menu {
                             Button("Cherry-pick") { model.confirm("Cherry-pick commit", "Apply \(commit.short) to \(repo.branch).", action: .cherryPick(commit.id)) }
                             Button("Revert") { model.confirm("Revert commit", "Create a new commit reversing \(commit.short).", action: .revert(commit.id)) }
-                        } label: { Image(systemName: "ellipsis").font(.system(size: 12)) }.menuStyle(.borderlessButton).fixedSize()
+                        } label: { Image(systemName: "ellipsis").font(.system(size: 12)) }.menuStyle(.borderlessButton).fixedSize().iconAction("More commit actions")
                     }
                     Rectangle().fill(Theme.border).frame(height: 1)
                     if let detail = model.commitDetail {

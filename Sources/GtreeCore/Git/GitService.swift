@@ -21,6 +21,15 @@ public actor GitService {
         return URL(fileURLWithPath: root, isDirectory: true).standardizedFileURL
     }
 
+    func worktreeGitDirectory(_ directory: URL) throws -> URL {
+        let output = try runner.runData(directory, ["rev-parse", "--absolute-git-dir"], outputLimit: 16_000)
+        guard output.last == 10, let path = String(data: output.dropLast(), encoding: .utf8),
+              path.hasPrefix("/") else {
+            throw GitFailure(message: "Could not determine the worktree’s Git directory.")
+        }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }
+
     static func parseStatus(_ output: String) -> [Change] {
         let fields = output.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
         var changes: [Change] = [], position = 0
@@ -44,8 +53,9 @@ public actor GitService {
         return changes
     }
 
-    private func status(_ directory: URL) throws -> [Change] {
-        let data = try runner.runData(directory, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"])
+    func status(_ directory: URL, outputLimit: Int? = nil) throws -> [Change] {
+        let data = try runner.runData(directory, ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all"],
+                                      outputLimit: outputLimit)
         guard let output = String(data: data, encoding: .utf8) else {
             throw GitFailure(message: "This repository contains changed paths that cannot be represented as UTF-8.")
         }
@@ -97,15 +107,19 @@ public actor GitService {
         let worktrees = try git(directory, ["worktree", "list", "--porcelain"]).split(separator: "\n").filter { $0.hasPrefix("worktree ") }.map { URL(fileURLWithPath: String($0.dropFirst(9)), isDirectory: true) }
         let version = try git(directory, ["--version"]).trimmingCharacters(in: .newlines)
         let name = directory.lastPathComponent == "demo" && directory.path.contains("/.gtree/") ? "Canopy" : directory.lastPathComponent
-        return Repository(path: directory, name: name, branch: branch.isEmpty ? "Detached HEAD" : branch, headCommit: headCommit, changes: changes, commits: Array(commits.prefix(limit)), hasMoreCommits: commits.count > limit, refs: refs, stashes: stashes, remotes: remotes, worktrees: worktrees, ahead: trackingCount("ahead"), behind: trackingCount("behind"), version: version)
+        return Repository(path: directory, name: name, branch: branch.isEmpty ? "Detached HEAD" : branch, headCommit: headCommit, changes: changes, commits: Array(commits.prefix(limit)), hasMoreCommits: commits.count > limit, refs: refs, stashes: stashes, remotes: remotes, worktrees: worktrees, ahead: trackingCount("ahead"), behind: trackingCount("behind"), version: version,
+                          operation: try? operationState(directory))
     }
 
-    public func detail(_ directory: URL, _ id: String) throws -> CommitDetail {
+    public func detail(_ directory: URL, _ id: String, outputLimit: Int? = nil) throws -> CommitDetail {
         try validateCommit(id)
-        let message = try git(directory, ["show", "-s", "--format=%B", id]).trimmingCharacters(in: .newlines)
-        let data = try runner.runData(directory, ["show", "--format=", "--name-status", "-z", "--diff-merges=first-parent", "--find-renames", "--no-ext-diff", "--no-textconv", id])
+        let message = try git(directory, ["show", "-s", "--format=%B", id], outputLimit: outputLimit)
+            .trimmingCharacters(in: .newlines)
+        let data = try runner.runData(directory, ["show", "--format=", "--name-status", "-z", "--diff-merges=first-parent", "--find-renames", "--no-ext-diff", "--no-textconv", id],
+                                      outputLimit: outputLimit)
         let files = try Self.parseCommitFiles(data)
-        let stats = try git(directory, ["show", "--format=", "--shortstat", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", id]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let stats = try git(directory, ["show", "--format=", "--shortstat", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", id],
+                            outputLimit: outputLimit).trimmingCharacters(in: .whitespacesAndNewlines)
         return CommitDetail(message: message, files: files, stats: stats)
     }
 
@@ -250,6 +264,12 @@ public actor GitService {
         case .commit(let message):
             guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw GitFailure(message: "Enter a commit message.") }
             args = ["commit", "-m", message]
+        case .amend(let plan, let includeStaged, let message):
+            return try amendCommit(directory, plan: plan, includeStaged: includeStaged, message: message)
+        case .operation(let state, let action, let message):
+            return try finishOperation(directory, state: state, action: action, message: message)
+        case .interactiveRebase(let plan, let todo):
+            return try startInteractiveRebase(directory, plan: plan, todo: todo)
         case .branch(let name, let commit):
             try validateBranch(directory, name)
             if let commit { try validateCommit(commit) }

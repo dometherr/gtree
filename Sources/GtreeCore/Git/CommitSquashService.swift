@@ -70,7 +70,7 @@ extension GitService {
             // Only abort a rebase started by this operation. The plan rejected any
             // pre-existing sequencer state before Git was invoked.
             if fm.fileExists(atPath: scratch.appendingPathComponent("edited").path),
-               (try? rebaseInProgress(directory)) == true {
+               (try? rebaseInProgress(at: worktreeGitDirectory(directory))) == true {
                 do { _ = try git(directory, ["rebase", "--abort"]) }
                 catch { throw GitFailure(message: "The merge failed and Git could not restore the original history. Resolve or abort the rebase before continuing.") }
             }
@@ -78,22 +78,22 @@ extension GitService {
         }
     }
 
-    private func gitStateExists(_ directory: URL, name: String) throws -> Bool {
-        let path = try git(directory, ["rev-parse", "--path-format=absolute", "--git-path", name])
-            .trimmingCharacters(in: .newlines)
-        return fm.fileExists(atPath: path)
-    }
-
-    private func rebaseInProgress(_ directory: URL) throws -> Bool {
-        try gitStateExists(directory, name: "rebase-merge") || gitStateExists(directory, name: "rebase-apply")
-    }
-
-    private func historyOperationInProgress(_ directory: URL) throws -> Bool {
-        if try rebaseInProgress(directory) { return true }
-        for state in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer"] {
-            if try gitStateExists(directory, name: state) { return true }
+    private func rebaseInProgress(at gitDirectory: URL) -> Bool {
+        ["rebase-merge", "rebase-apply"].contains {
+            fm.fileExists(atPath: gitDirectory.appendingPathComponent($0).path)
         }
-        return false
+    }
+
+    func historyOperationInProgress(_ directory: URL) throws -> Bool {
+        // These markers belong to the selected worktree, including during a bisect.
+        historyOperationInProgress(at: try worktreeGitDirectory(directory))
+    }
+
+    func historyOperationInProgress(at gitDirectory: URL) -> Bool {
+        rebaseInProgress(at: gitDirectory) ||
+            ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "BISECT_START"].contains {
+                fm.fileExists(atPath: gitDirectory.appendingPathComponent($0).path)
+        }
     }
 
     private func shellQuoted(_ value: String) -> String {

@@ -40,6 +40,7 @@ struct ReviewChooser<Option: Hashable, Row: View>: View {
     var searchPlaceholder = "Search branches"
     var expanded = false
     var compact: Bool? = nil
+    var minimumHeight: CGFloat? = nil
     @ViewBuilder let row: (Option) -> Row
     @State private var presented = false
     @State private var query = ""
@@ -53,7 +54,7 @@ struct ReviewChooser<Option: Hashable, Row: View>: View {
                 Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
             }
         }
-        .buttonStyle(SoftButton(active: presented, compact: compact ?? !expanded))
+        .buttonStyle(SoftButton(active: presented, compact: compact ?? !expanded, minimumHeight: minimumHeight))
         .popover(isPresented: $presented, arrowEdge: .bottom) {
             VStack(spacing: 3) {
                 if searchText != nil {

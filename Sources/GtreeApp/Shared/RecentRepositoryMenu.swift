@@ -25,9 +25,7 @@ struct RecentRepositoryMenu: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .pointerTarget()
-        .accessibilityLabel("Recent repositories")
-        .help("Reopen a recent repository")
+        .iconAction("Reopen a recent repository", accessibilityLabel: "Recent repositories")
         .disabled(model.busy)
     }
 }

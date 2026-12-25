@@ -54,10 +54,10 @@ struct RepositoryFolderPicker: View {
             HStack(spacing: 8) {
                 Button { navigate(directory.deletingLastPathComponent()) } label: {
                     Image(systemName: "arrow.up").frame(width: 18)
-                }.buttonStyle(SoftButton()).disabled(directory.path == "/").help("Parent folder")
+                }.buttonStyle(SoftButton()).disabled(directory.path == "/").iconAction("Go to parent folder", unavailableReason: "Already at the root folder")
                 Button { navigate(FileManager.default.homeDirectoryForCurrentUser) } label: {
                     Image(systemName: "house").frame(width: 18)
-                }.buttonStyle(SoftButton()).help("Home folder")
+                }.buttonStyle(SoftButton()).iconAction("Go to home folder")
                 TextField("Folder path", text: $path)
                     .textFieldStyle(.plain).padding(10)
                     .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8))
@@ -119,7 +119,8 @@ struct RepositoryFolderPicker: View {
                                     Image(systemName: selected.contains(folder) ? "checkmark.square.fill" : "square")
                                         .foregroundStyle(selected.contains(folder) ? Theme.accent : Theme.secondary)
                                         .frame(width: 25, height: 30)
-                                }.buttonStyle(InteractiveStyle()).accessibilityLabel("Select \(folder.lastPathComponent)")
+                                }.buttonStyle(InteractiveStyle()).iconAction("\(selected.contains(folder) ? "Deselect" : "Select") \(folder.lastPathComponent)")
+                                .accessibilityAddTraits(selected.contains(folder) ? .isSelected : [])
                                 Button { navigate(folder) } label: {
                                     HStack(spacing: 10) {
                                         Image(systemName: "folder.fill").foregroundStyle(Theme.accent)

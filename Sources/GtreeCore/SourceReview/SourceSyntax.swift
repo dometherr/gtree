@@ -1,16 +1,16 @@
 import Foundation
 
-/// Lightweight lexical highlighting for read-only source previews. Ranges use
+/// Lightweight lexical highlighting for source editors and previews. Ranges use
 /// UTF-16 offsets so they can be applied directly to AppKit text storage.
-public enum SourceSyntax: String, CaseIterable {
+public enum SourceSyntax: String, CaseIterable, Sendable {
     case swift, javascript, typescript, python, rust, go, c, cpp, csharp, java, kotlin
     case haskell, nix, shell, ruby, sql, json, yaml, toml, markup, css, markdown, config
 
-    public enum Kind: Equatable {
+    public enum Kind: Equatable, Sendable {
         case comment, string, keyword, number, type, function, property, heading
     }
 
-    public struct Token: Equatable {
+    public struct Token: Equatable, Sendable {
         public let range: NSRange
         public let kind: Kind
     }

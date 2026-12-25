@@ -59,9 +59,8 @@ struct SidebarRail: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(InteractiveStyle(radius: 9))
-        .accessibilityLabel(label)
+        .iconAction(label)
         .accessibilityAddTraits(active ? .isSelected : [])
-        .help(label)
     }
 
     private func menuIcon(_ symbol: String) -> some View {
@@ -105,9 +104,7 @@ struct SidebarRail: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .frame(width: 36, height: 36)
-        .pointerTarget()
-        .accessibilityLabel(title)
-        .help("\(title) · \(refs.count)")
+        .iconAction("Show \(title.lowercased())")
     }
 
     private var stashMenu: some View {
@@ -122,7 +119,7 @@ struct SidebarRail: View {
         } label: { menuIcon("archivebox") }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .frame(width: 36, height: 36)
-        .pointerTarget().accessibilityLabel("Stashes").help("Stashes · \(repo.stashes.count)")
+        .iconAction("Show stashes")
     }
 
     private var worktreeMenu: some View {
@@ -134,6 +131,6 @@ struct SidebarRail: View {
         } label: { menuIcon("square.on.square") }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .frame(width: 36, height: 36)
-        .pointerTarget().accessibilityLabel("Worktrees").help("Worktrees · \(repo.worktrees.count)")
+        .iconAction("Show worktrees")
     }
 }

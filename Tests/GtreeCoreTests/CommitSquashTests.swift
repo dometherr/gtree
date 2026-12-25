@@ -61,4 +61,34 @@ struct CommitSquashTests {
         _ = try await git.git(directory, ["switch", "--detach", base])
         await #expect(throws: GitFailure.self) { try await git.squashPlan(directory, anchor: base) }
     }
+
+    @Test func historyPlansRespectBisectInTheSelectedWorktree() async throws {
+        let git = GitService()
+        let fixture = FileManager.default.temporaryDirectory.appendingPathComponent("gtree-history-" + UUID().uuidString)
+        let main = fixture.appendingPathComponent("main\nrepository")
+        let linked = fixture.appendingPathComponent("linked")
+        try FileManager.default.createDirectory(at: main, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        _ = try await git.git(main, ["init", "-b", "main"])
+        _ = try await git.git(main, ["config", "user.name", "Gtree Tests"])
+        _ = try await git.git(main, ["config", "user.email", "test@example.test"])
+        _ = try await git.git(main, ["config", "commit.gpgsign", "false"])
+        _ = try await git.git(main, ["commit", "--allow-empty", "-m", "Base"])
+        let base = try await git.headSummary(main).id
+        _ = try await git.git(main, ["commit", "--allow-empty", "-m", "Tip"])
+        _ = try await git.git(main, ["worktree", "add", "-b", "linked", linked.path])
+        _ = try await git.git(linked, ["bisect", "start"])
+
+        #expect(try await git.historyOperationInProgress(linked))
+        #expect(try await !git.historyOperationInProgress(main))
+        await #expect(throws: GitFailure.self) { try await git.squashPlan(linked, anchor: base) }
+        await #expect(throws: InteractiveRebasePlanningError.unsupportedOperation) {
+            try await git.interactiveRebasePlan(linked, base: base)
+        }
+        #expect(try await git.squashPlan(main, anchor: base).descendants.count == 1)
+        #expect(try await git.interactiveRebasePlan(main, base: base).instructions.count == 1)
+
+        _ = try await git.git(linked, ["bisect", "reset"])
+        #expect(try await git.squashPlan(linked, anchor: base).descendants.count == 1)
+    }
 }

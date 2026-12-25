@@ -107,9 +107,8 @@ struct FloatingControlDock<Content: View>: View {
             })
         .simultaneousGesture(TapGesture(count: 2).onEnded { resetPosition() })
         .contextMenu { Button("Reset dock position", action: resetPosition) }
-        .help("Drag to move · double-click to reset")
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Move control dock")
+        .iconAction("Move control dock · Double-click to reset", accessibilityLabel: "Move control dock", managesCursor: false)
         .accessibilityHint("Double-click to reset the dock position")
         .accessibilityAction(named: Text("Move left")) { nudge(x: -0.1, y: 0) }
         .accessibilityAction(named: Text("Move right")) { nudge(x: 0.1, y: 0) }
@@ -157,8 +156,7 @@ struct DockIconButton: View {
         }
         .buttonStyle(InteractiveStyle(radius: 12, animatedControl: true))
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.78), value: active)
-        .accessibilityLabel(label)
+        .iconAction(label)
         .accessibilityAddTraits(active ? .isSelected : [])
-        .help(label)
     }
 }

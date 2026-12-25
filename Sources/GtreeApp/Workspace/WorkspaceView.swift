@@ -57,8 +57,10 @@ struct WorkspaceView: View {
                     GeometryReader { geometry in
                         let width = geometry.size.width
                         let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
+                        let railGutter: CGFloat = model.sidebarVisible ? 0 : 9
                         let showGitInspector = model.inspectorVisible && model.tab != .files && model.tab != .reviews && model.tab != .compare
-                        let right = showGitInspector ? min(max(250, inspectorWidth), max(250, width - left - 340)) : 0
+                        let inspectorLimit = max(250, width - left - railGutter - 340)
+                        let right = showGitInspector ? min(max(250, inspectorWidth), inspectorLimit) : 0
                         HStack(alignment: .top, spacing: 0) {
                             if model.sidebarVisible {
                                 Sidebar(model: model, repo: repo).frame(width: left).transition(.move(edge: .leading).combined(with: .opacity))
@@ -73,7 +75,7 @@ struct WorkspaceView: View {
                                         center(repo).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
                                             .transition(.identity)
                                         if showGitInspector {
-                                            PaneDivider(width: $inspectorWidth, renderedWidth: right, direction: -1, minimum: 250, maximum: max(250, min(600, width - left - 340)), defaultWidth: 354, onCommit: { UserDefaults.standard.set($0, forKey: "inspectorWidth") })
+                                            PaneDivider(width: $inspectorWidth, renderedWidth: right, direction: -1, minimum: 250, maximum: min(600, inspectorLimit), defaultWidth: 354, onCommit: { UserDefaults.standard.set($0, forKey: "inspectorWidth") })
                                             Inspector(model: model, repo: repo).frame(width: right, height: content.size.height)
                                                 .transition(.move(edge: .trailing).combined(with: .opacity))
                                         }
@@ -82,6 +84,7 @@ struct WorkspaceView: View {
                                     .clipped()
                                 }
                             }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .padding(.leading, railGutter)
                         }
                         .frame(height: geometry.size.height, alignment: .top)
                         .clipped()
@@ -129,6 +132,17 @@ struct WorkspaceView: View {
     }
 
     @ViewBuilder private func center(_ repo: Repository) -> some View {
+        if let operation = repo.operation, model.tab == .changes || model.tab == .history {
+            VStack(spacing: 8) {
+                OperationControls(model: model, repository: repo.path, state: operation, showsResolver: model.tab == .changes)
+                tabContent(repo)
+            }
+        } else {
+            tabContent(repo)
+        }
+    }
+
+    @ViewBuilder private func tabContent(_ repo: Repository) -> some View {
         switch model.tab {
         case .history: HistoryView(model: model, repo: repo)
         case .changes: DiffWorkspace(model: model, mode: $previewMode, scrollCache: diffScrollCache)
@@ -156,16 +170,15 @@ struct WorkspaceView: View {
             DockIconButton(symbol: "sidebar.left", label: model.sidebarVisible ? "Collapse sidebar" : "Expand sidebar",
                            active: model.sidebarVisible) { model.sidebarVisible.toggle() }
                 .keyboardShortcut("1", modifiers: [.command, .option])
-                .help(model.sidebarVisible ? "Collapse sidebar · ⌘⌥1" : "Expand sidebar · ⌘⌥1")
             DockIconButton(symbol: "magnifyingglass", label: "Quick actions", active: model.palette) { model.palette.toggle() }
                 .popover(isPresented: $model.palette, arrowEdge: .top) { PaletteView(model: model) }
-                .keyboardShortcut("k", modifiers: .command).help("Quick actions · ⌘ K")
-            DockIconButton(symbol: "rectangle.topthird.inset.filled", label: "Toggle overview",
+                .keyboardShortcut("k", modifiers: .command)
+            DockIconButton(symbol: "rectangle.topthird.inset.filled", label: model.overviewVisible ? "Hide overview" : "Show overview",
                            active: model.overviewVisible) { model.overviewVisible.toggle() }
-            DockIconButton(symbol: "sidebar.right", label: "Toggle inspector", active: model.inspectorVisible && model.tab != .files) {
+            DockIconButton(symbol: "sidebar.right", label: model.inspectorVisible ? "Hide inspector" : "Show inspector", active: model.inspectorVisible && model.tab != .files) {
                 model.inspectorVisible.toggle()
             }.disabled(model.tab == .files)
-            DockIconButton(symbol: "terminal", label: "Toggle terminal", active: terminals.visible) {
+            DockIconButton(symbol: "terminal", label: terminals.visible ? "Hide terminal" : "Show terminal", active: terminals.visible) {
                 if let repo = model.repo { terminals.toggle(repository: repo, reference: model.ref, git: model.git) }
             }.disabled(model.repo == nil).keyboardShortcut("j", modifiers: .command)
         }
@@ -214,7 +227,7 @@ struct WorkspaceView: View {
                         Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
                             .foregroundStyle(Theme.muted).frame(width: 24, height: 30)
                             .contentShape(Rectangle())
-                    }.buttonStyle(InteractiveStyle()).help("Close \(entry.name)").accessibilityLabel("Close \(entry.name)")
+                    }.buttonStyle(InteractiveStyle()).iconAction("Close \(entry.name)")
                 }
                 .frame(maxWidth: 148)
                 .background(active ? Theme.panelRaised.opacity(translucent ? 0.72 : 1) : .clear,
@@ -258,8 +271,7 @@ struct WorkspaceView: View {
                     .foregroundStyle(Theme.secondary).frame(width: 32, height: 32)
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .frame(width: 32, height: 32).pointerTarget()
-            .accessibilityLabel("More actions").help("More actions")
+            .frame(width: 32, height: 32).iconAction("More actions")
         }.disabled(model.repo == nil || model.busy)
     }
 

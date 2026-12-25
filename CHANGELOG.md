@@ -1,6 +1,33 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
+
+- Show Source on the left and Target on the right in Compare. Default Target to main and remember branch selections when switching views.
+
+- Show a pointing-hand cursor and close-positioned Gtree action tooltips on icon-only controls, including the floating dock, with keyboard and accessibility support.
+
+- Request a conflict suggestion from the right end of the resolver’s file toolbar after reviewing the exact text to send, then decide whether to copy the suggestion into the result editor.
+
+- Review staged, unstaged and untracked local changes privately through AI Review in the Changes inspector, with an exact consent preview and a disabled state when there are no changes.
+
+- Inspect full commit messages and committed diffs in the adjustable Interactive Rebase inspector. Planner rows show author dates alongside commit hashes. Drag commits into order or use paired reorder controls, then choose how Git should replay them. Return to the active worktree’s rebase controls for edits, messages and conflicts.
+
+- Check Interactive Rebase eligibility in History. Get guidance on the commit range or open Changes to review local edits before planning.
+
+- Open History previews and prepare an amend faster by checking Git operation markers together for the current worktree.
+
+- Open a movable resolver directly from Changes. Drag its Gtree header, switch unresolved files, browse reference versions in a 40/60 split with Result, and jump between conflict regions. Resolve Conflict saves and stages the selected file once the result is free of conflict markers or removal is confirmed. Continue remains a separate action. Operation details sit at the upper right, and the AI action stays disabled while the next file loads.
+- Reopen an existing resolver on the selected conflict from Changes. Confirm before quitting with an unsaved result draft.
+
+- See the active branch, incoming revision and unresolved count in the Changes operation banner, with a destructive Abort treatment in both Changes and History.
+
+- Use the Amend Last Commit checkbox and inline preview in the Changes composer to amend the latest commit with a message, staged changes, or both.
+
+- Pause new GitLab connections while account setup is being verified.
+
+- Add a matching gutter between the collapsed navigation rail and the workspace panels.
+
+- Walk through Gtree in order from the README, with new native Canopy screenshots for the workspace, Changes, Compare, interactive rebase, and conflict resolution.
 
 ## 0.7.1
 

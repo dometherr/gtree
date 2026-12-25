@@ -26,6 +26,8 @@ struct NativeDiffEditor: NSViewRepresentable {
     var markerStyles: [Int: ReviewLineMarker] = [:]
     var reviewThreads: [Int: [InlineReviewItem]] = [:]
     var onReviewMarker: ((Int) -> Void)? = nil
+    var accessibilityName: String? = nil
+    var sourceLineMatches: [Int: ConflictLineMatch] = [:]
     @Binding var selection: Set<Int>
     @Environment(\.translucentWorkspace) private var translucent
 
@@ -49,7 +51,7 @@ struct NativeDiffEditor: NSViewRepresentable {
             .foregroundColor: NSColor.white
         ]
         editor.delegate = context.coordinator
-        editor.setAccessibilityLabel(source ? "File contents" : "Diff text")
+        editor.setAccessibilityLabel(accessibilityName ?? (source ? "File contents" : "Diff text"))
         scroll.documentView = editor
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.didScroll(_:)), name: NSScrollView.didLiveScrollNotification, object: scroll)
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.didScroll(_:)), name: NSScrollView.didEndLiveScrollNotification, object: scroll)
@@ -78,7 +80,8 @@ struct NativeDiffEditor: NSViewRepresentable {
             editor.needsDisplay = true
         }
         let sourceChanged = coordinator.previousSource != source
-        if coordinator.previousLines != lines || coordinator.previousSource != source || coordinator.previousKey != scrollKey || coordinator.previousSyntax != syntax || markersChanged || threadsChanged {
+        if coordinator.previousLines != lines || coordinator.previousSource != source || coordinator.previousKey != scrollKey || coordinator.previousSyntax != syntax ||
+            coordinator.previousSourceMatches != sourceLineMatches || markersChanged || threadsChanged {
             let offset = coordinator.previousKey == scrollKey
                 ? scroll.contentView.bounds.origin
                 : scrollCache.positions[scrollKey] ?? .zero
@@ -86,14 +89,17 @@ struct NativeDiffEditor: NSViewRepresentable {
             coordinator.previousLines = lines
             coordinator.previousSource = source
             coordinator.previousSyntax = syntax
+            coordinator.previousSourceMatches = sourceLineMatches
             coordinator.isUpdating = true
-            let rendered = Self.render(lines, source: source, syntax: syntax, reviewMarkers: reviewMarkers, showReviewGutter: editor.hasReviewGutter, reviewThreads: reviewThreads)
+            let rendered = Self.render(lines, source: source, syntax: syntax, reviewMarkers: reviewMarkers,
+                                       showReviewGutter: editor.hasReviewGutter, reviewThreads: reviewThreads,
+                                       sourceLineMatches: sourceLineMatches)
             editor.lineRanges = rendered.ranges
             editor.discussionRanges = rendered.discussionRanges
             editor.gutterWidth = rendered.gutterWidth
             editor.source = source
             view.setGutterWidth(source ? rendered.gutterWidth : 0)
-            editor.setAccessibilityLabel(source ? "File contents" : "Diff text")
+            editor.setAccessibilityLabel(accessibilityName ?? (source ? "File contents" : "Diff text"))
             editor.resetSelectionState()
             editor.textStorage?.setAttributedString(rendered.text)
             editor.updateDiscussionWidth(viewportWidth: scroll.contentSize.width)
@@ -153,6 +159,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         var previousWrap: Bool?
         var previousKey: String?
         var previousSyntax: SourceSyntax?
+        var previousSourceMatches: [Int: ConflictLineMatch] = [:]
         var previousReveal: DiffRevealRequest?
         var previousThreads: [Int: [InlineReviewItem]] = [:]
         var isUpdating = false
@@ -170,12 +177,14 @@ struct NativeDiffEditor: NSViewRepresentable {
         }
     }
 
-    struct RenderedLine {
+    struct RenderedLine: Sendable {
         let line: DiffLine
         let range: NSRange
     }
 
-    static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?, reviewMarkers: [Int: Int] = [:], showReviewGutter: Bool = false, reviewThreads: [Int: [InlineReviewItem]] = [:]) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat, discussionRanges: [NSRange]) {
+    static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?, reviewMarkers: [Int: Int] = [:],
+                       showReviewGutter: Bool = false, reviewThreads: [Int: [InlineReviewItem]] = [:],
+                       sourceLineMatches: [Int: ConflictLineMatch] = [:]) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat, discussionRanges: [NSRange]) {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 5
@@ -226,6 +235,9 @@ struct NativeDiffEditor: NSViewRepresentable {
             let newline = !source || index < lines.count - 1 ? "\n" : ""
             let row = NSMutableAttributedString(string: prefix + line.text + newline,
                                                 attributes: prefix.isEmpty ? base : diffAttributes)
+            if source, let match = sourceLineMatches[line.id], row.length > 0 {
+                row.addAttribute(.backgroundColor, value: match.background, range: NSRange(location: 0, length: row.length))
+            }
             if !prefix.isEmpty {
                 row.addAttribute(.foregroundColor, value: muted, range: NSRange(location: 0, length: prefix.utf16.count))
             }
@@ -295,10 +307,20 @@ final class DiffTextView: NSTextView {
     private var anchor: Int?
     private var gutterSelection = false
     var fixedGutter = false
-    var reviewMarkers: [Int: Int] = [:]
+    var reviewMarkers: [Int: Int] = [:] {
+        didSet {
+            if reviewMarkers != oldValue { reviewTooltip.removeFromSuperview() }
+        }
+    }
     var markerStyles: [Int: ReviewLineMarker] = [:]
     var hasReviewGutter = false
-    var onReviewMarker: ((Int) -> Void)?
+    var onReviewMarker: ((Int) -> Void)? {
+        didSet {
+            if (onReviewMarker == nil) != (oldValue == nil) { updateTrackingAreas() }
+        }
+    }
+    private let reviewTooltip = TooltipAnchor()
+    private var reviewTracking: NSTrackingArea?
 
     /// Discussion paragraphs wrap to the visible panel even when code lines use
     /// an unbounded text container for horizontal scrolling.
@@ -337,8 +359,53 @@ final class DiffTextView: NSTextView {
 
     @objc private func clipBoundsChanged(_ notification: Notification) {
         if fixedGutter { needsDisplay = true }
+        if reviewTooltip.superview != nil { reviewTooltip.removeFromSuperview() }
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let reviewTracking { removeTrackingArea(reviewTracking); self.reviewTracking = nil }
+        guard onReviewMarker != nil else {
+            reviewTooltip.removeFromSuperview()
+            return
+        }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .inVisibleRect,
+                                                        .activeInKeyWindow], owner: self)
+        addTrackingArea(area)
+        reviewTracking = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        let point = convert(event.locationInWindow, from: nil)
+        guard let row = reviewRow(at: point), let count = reviewMarkers[row.line.id],
+              let layout = layoutManager, let container = textContainer else {
+            if reviewTooltip.superview != nil { reviewTooltip.removeFromSuperview() }
+            return
+        }
+        let glyph = layout.glyphIndexForCharacter(at: row.range.location)
+        let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let x = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + container.lineFragmentPadding
+        let marker = markerStyles[row.line.id] ?? ReviewLineMarker(count: count)
+        let badge = markerRect(marker, x: x, y: fragment.minY + textContainerOrigin.y, height: fragment.height)
+        // Keep tracking across the entire clickable portion of the gutter row.
+        let hit = NSRect(x: visibleRect.minX, y: fragment.minY + textContainerOrigin.y,
+                         width: max(0, (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 30 - visibleRect.minX),
+                         height: fragment.height)
+        if reviewTooltip.frame != hit || reviewTooltip.superview == nil {
+            reviewTooltip.removeFromSuperview()
+            reviewTooltip.frame = hit
+            addSubview(reviewTooltip)
+        }
+        reviewTooltip.placementRect = convert(badge, to: reviewTooltip)
+        reviewTooltip.update(text: "Show line discussions · \(marker.label)", enabled: true, focused: false, pointerInside: false)
+        reviewTooltip.trackPointer(at: event.locationInWindow)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        reviewTooltip.removeFromSuperview()
+        super.mouseExited(with: event)
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         drawDiscussionBubbles(in: dirtyRect)
@@ -389,8 +456,7 @@ final class DiffTextView: NSTextView {
 
     private func drawMarker(_ marker: ReviewLineMarker, x: CGFloat, y: CGFloat, height: CGFloat) {
         let color = NSColor(marker.color)
-        let width: CGFloat = marker.count > 1 ? 27 : 17
-        let badge = NSRect(x: x - 2, y: y + (height - 16) / 2, width: width, height: 16)
+        let badge = markerRect(marker, x: x, y: y, height: height)
         color.withAlphaComponent(0.12).setFill()
         NSBezierPath(roundedRect: badge, xRadius: 5, yRadius: 5).fill()
         if let image = NSImage(systemSymbolName: marker.symbol, accessibilityDescription: marker.label)?
@@ -468,17 +534,26 @@ final class DiffTextView: NSTextView {
         else { setSelectedRanges(ranges, affinity: .downstream, stillSelecting: false) }
     }
 
+    private func markerRect(_ marker: ReviewLineMarker, x: CGFloat, y: CGFloat, height: CGFloat) -> NSRect {
+        NSRect(x: x - 2, y: y + (height - 16) / 2, width: marker.count > 1 ? 27 : 17, height: 16)
+    }
+
+    private func reviewRow(at point: NSPoint) -> NativeDiffEditor.RenderedLine? {
+        let markerEdge = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 30
+        guard !source, onReviewMarker != nil, !reviewMarkers.isEmpty, point.x <= markerEdge,
+              visibleRect.contains(point) else { return nil }
+        let character = characterIndexForInsertion(at: NSPoint(x: textContainerOrigin.x + 5, y: point.y))
+        guard character >= 0, let row = rows(intersecting: NSRange(location: character, length: 1)).first,
+              reviewMarkers[row.line.id] != nil else { return nil }
+        return row
+    }
+
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if !source, point.x <= (fixedGutter ? visibleRect.minX : 0) + gutterWidth && !lineRanges.isEmpty {
-            let markerX = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 30
-            if point.x <= markerX, !reviewMarkers.isEmpty {
-                let markerCharacter = characterIndexForInsertion(at: NSPoint(x: textContainerOrigin.x + 5, y: point.y))
-                if markerCharacter >= 0, let row = rows(intersecting: NSRange(location: markerCharacter, length: 1)).first,
-                   reviewMarkers[row.line.id] != nil, let onReviewMarker {
-                    onReviewMarker(row.line.id)
-                    return
-                }
+            if let row = reviewRow(at: point), let onReviewMarker {
+                onReviewMarker(row.line.id)
+                return
             }
             let character = characterIndexForInsertion(at: point)
             guard selectLine(containing: character, event: event) else {

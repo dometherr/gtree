@@ -28,6 +28,7 @@ enum ChangedFileNavigation {
 struct ChangedFileFilter: View {
     @Binding var query: String
     @Binding var groupByFolder: Bool
+    var backgroundOpacity = 0.68
 
     var body: some View {
         HStack(spacing: 7) {
@@ -43,7 +44,7 @@ struct ChangedFileFilter: View {
             }
         }
         .padding(.horizontal, 9).frame(height: 34)
-        .background(Theme.canvas.opacity(0.68), in: RoundedRectangle(cornerRadius: 8))
+        .background(Theme.canvas.opacity(backgroundOpacity), in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.border).allowsHitTesting(false))
     }
 }

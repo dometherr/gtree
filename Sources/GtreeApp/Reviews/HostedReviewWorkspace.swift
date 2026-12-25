@@ -211,7 +211,7 @@ struct HostedReviewWorkspace: View {
                     ReviewChooser(label: model.account.map { "@\($0.username)" } ?? "Account", symbol: "person.crop.circle", options: available, selection: model.account, action: model.chooseAccount) { account in
                         Text("@\(account.username)").font(.system(size: 12)).foregroundStyle(Theme.text)
                     }.disabled(model.writing)
-                    SetupSettingsButton(section: .hosting, provider: model.remote?.provider) { Image(systemName: "gearshape").font(.system(size: 12)) }.buttonStyle(SoftButton(compact: true)).help("Manage hosting accounts")
+                    SetupSettingsButton(section: .hosting, provider: model.remote?.provider) { Image(systemName: "gearshape").font(.system(size: 12)) }.buttonStyle(SoftButton(compact: true)).iconAction("Manage hosting accounts")
                 }
             }
             if model.loading || model.writing { ProgressView().controlSize(.small) }
@@ -388,7 +388,7 @@ struct HostedReviewWorkspace: View {
                 Text("\(model.files.count) files").font(.system(size: 10)).foregroundStyle(Theme.muted)
                 Spacer(minLength: 0)
                 Button(split ? "Split" : "Unified") { split.toggle(); selectedSide = nil }.buttonStyle(SoftButton(compact: true)).help("Toggle diff layout")
-                GlyphButton(symbol: "text.alignleft", label: "Toggle line wrapping") { wrap.toggle() }.frame(width: 25)
+                GlyphButton(symbol: "text.alignleft", label: wrap ? "Turn off line wrapping" : "Turn on line wrapping") { wrap.toggle() }.frame(width: 25)
                 GlyphButton(symbol: "doc.on.doc", label: "Copy diff") {
                     if let patch = model.selectedFile?.patch { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(patch, forType: .string) }
                 }.frame(width: 25).disabled(model.selectedFile?.patch == nil)
@@ -414,7 +414,7 @@ struct HostedReviewWorkspace: View {
                                     Text(item.comments.first?.body ?? "Discussion").font(.system(size: 11)).foregroundStyle(Theme.secondary).lineLimit(1)
                                 }
                             }
-                        }.help(description).accessibilityLabel(description)
+                        }.iconAction("Show line discussions", accessibilityLabel: description)
                     }
                     Button {
                         selectedLineReview = UUID(); inspectorMode.showAI = true; inspectorVisible = true; compactDiscussion = true
@@ -422,7 +422,7 @@ struct HostedReviewWorkspace: View {
                         if compactActions { Image(systemName: "sparkles") }
                         else { Label("Review selection", systemImage: "sparkles").lineLimit(1) }
                     }
-                    .buttonStyle(SoftButton(compact: true)).help("Review selection").accessibilityLabel("Review selection")
+                    .buttonStyle(SoftButton(compact: true)).iconAction("Review selection")
                     .disabled(!hasReviewableSelection || !model.canRunAIReview)
                     Button {
                         if let anchor = selectionAnchor(file) { model.anchor = anchor; model.replyingTo = nil; inspectorVisible = true; compactDiscussion = true; inspectorMode.showAI = false }
@@ -430,7 +430,7 @@ struct HostedReviewWorkspace: View {
                         if compactActions { Image(systemName: "bubble.left") }
                         else { Text("Comment on line").lineLimit(1) }
                     }
-                    .buttonStyle(SoftButton(compact: true)).help("Comment on line").accessibilityLabel("Comment on line")
+                    .buttonStyle(SoftButton(compact: true)).iconAction("Comment on line")
                     .disabled(selectionAnchor(file) == nil || model.request?.state != .open || model.writing)
                 }.padding(.horizontal, 10).padding(.vertical, 5)
                 let markers = cachedLineMarkers

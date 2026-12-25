@@ -8,7 +8,9 @@ struct HistoryView: View {
     @State private var squashPlan: CommitSquashPlan?
     @State private var squashCount = 0
     @State private var loadingSquash = false
+    @State private var rebaseAnchor = NSView()
     private let rowHeight: CGFloat = 48
+
     var body: some View {
         let presentation = model.historyPresentation(for: repo)
         Panel {
@@ -44,6 +46,7 @@ struct HistoryView: View {
                 .background {
                     Button("Search") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden()
                 }
+                rebaseFeedback
                 if let plan = squashPlan { squashBar(plan) }
                 GeometryReader { geometry in
                     let graphWidth: CGFloat = 94
@@ -88,10 +91,50 @@ struct HistoryView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .background(alignment: .topLeading) {
+            RebasePlannerWindow.Anchor(view: rebaseAnchor)
+                .frame(width: 0, height: 0).allowsHitTesting(false).accessibilityHidden(true)
+        }
         .onChange(of: repo.path) { _, _ in cancelSquash() }
         .onChange(of: repo.headCommit) { _, _ in cancelSquash() }
         .onChange(of: repo.changes) { _, changes in if !changes.isEmpty { cancelSquash() } }
         .onChange(of: model.ref?.id) { _, reference in if reference != nil { cancelSquash() } }
+    }
+
+    @ViewBuilder private var rebaseFeedback: some View {
+        switch model.rebaseFeedback {
+        case .checking:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                Text("Checking rebase range…").foregroundStyle(Theme.secondary)
+                Spacer()
+                Button("Cancel", action: model.clearRebaseCheck).buttonStyle(SoftButton(compact: true))
+            }
+            .font(.caption).padding(.horizontal, 16).padding(.bottom, 12)
+        case .blocked(let message, let reviewChanges):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "info.circle").foregroundStyle(Theme.amber).accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Interactive Rebase").font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.text).accessibilityAddTraits(.isHeader)
+                        Text(message).font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    GlyphButton(symbol: "xmark", label: "Dismiss rebase guidance", action: model.clearRebaseCheck)
+                }
+                if reviewChanges {
+                    Button("Review Changes", action: model.reviewChangesForRebase)
+                        .buttonStyle(SoftButton(active: true, compact: true))
+                }
+            }
+            .padding(10)
+            .background(Theme.amber.opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 16).padding(.bottom, 12)
+        case nil:
+            EmptyView()
+        }
     }
 
     private func startSquash(_ anchor: Commit) {
@@ -216,6 +259,15 @@ struct HistoryView: View {
         }.buttonStyle(InteractiveStyle())
             .help(commit.subject)
             .contextMenu {
+                if let operation = repo.operation {
+                    Button("Show \(operation.kind.rawValue) Controls") {
+                        model.reviewOperation(in: repo.path, workspace: rebaseAnchor.window)
+                    }.disabled(model.busy)
+                } else {
+                    Button("Interactive Rebase from Here…") {
+                        model.openRebasePlanner(from: commit.id, in: repo.path, workspace: rebaseAnchor.window)
+                    }.disabled(model.busy)
+                }
                 Button("Merge with…") { startSquash(commit) }
                     .disabled(model.busy || loadingSquash)
                 Divider()

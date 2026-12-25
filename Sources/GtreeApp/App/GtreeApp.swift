@@ -4,6 +4,14 @@ import AppKit
 
 @MainActor
 final class GtreeApplicationDelegate: NSObject, NSApplicationDelegate {
+    weak var rebasePlanner: RebasePlannerWindow?
+    weak var conflictResolvers: ConflictResolverWindows?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard rebasePlanner?.canQuit() != false, conflictResolvers?.canQuit() != false else { return .terminateCancel }
+        return .terminateNow
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png"),
               let icon = NSImage(contentsOf: url) else { return }
@@ -20,6 +28,10 @@ struct GtreeApp: App {
     var body: some Scene {
         WindowGroup("Gtree") {
             WorkspaceView(model: model)
+                .onAppear {
+                    applicationDelegate.rebasePlanner = model.rebasePlannerWindow
+                    applicationDelegate.conflictResolvers = model.conflictWindows
+                }
         }
         .windowStyle(.titleBar)
         .defaultSize(width: 1440, height: 880)

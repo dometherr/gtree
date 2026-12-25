@@ -1,76 +1,62 @@
 # Gtree
 
-Gtree is a native, local-first Git workspace for macOS. Explore a repository's history, review changes line by line, manage branches and inspect committed source and documentation from one window. Built with SwiftUI and AppKit, Gtree runs Git locally and uses a dark, emerald-accented interface with adjustable panels.
+Gtree is a native, local-first Git workspace for macOS. Inspect your changes, compare branches, and manage merges and commit history from one window.
 
-![Gtree commit graph, branches, tags and working-tree changes in the fictional Canopy repository](docs/screenshots/history.jpg)
+![Gtree’s Canopy workspace with a commit graph, branch navigation, and a Changes inspector](docs/screenshots/workspace.jpg)
 
-*Canopy is a fictional sample repository. All screenshots use sample content.*
+*The screenshots show fictional Canopy repositories.*
 
-## Getting started
+## Get started
 
-Gtree runs on macOS 14 or later. Building from source requires Git, Swift 6 or newer, and an Xcode or Command Line Tools installation with the macOS 26 SDK for the current window and glass effects.
+Gtree runs on macOS 14 or later. Building from source requires Git, Swift 6 or newer, and Xcode or Command Line Tools with the macOS 26 SDK.
 
-From the repository root, build, install and launch the native app:
+From the repository root, build, install, and launch Gtree:
 
 ```sh
 ./scripts/build-native.sh --install
 open /Applications/Gtree.app
 ```
 
-Run the same build-and-install command for updates, then quit and reopen Gtree. The installer verifies the signed bundle, updates the existing Applications copy, and registers it with Spotlight. For development validation, `./scripts/build-native.sh` packages the Swift executable, application icon and local document renderer into `build/Gtree.app`. No Node installation or external renderer is required. Open **More → Open sample** to explore Canopy, or use **Open repository** to select one or more of your own Git folders.
+Use **File → Open Repositories…** for your own project or **File → Open Sample** to explore Canopy. Each repository or linked worktree opens in its own tab.
 
-## Workspace
+## Inspect and stage changes
 
-- Open one or more Git repositories with the native folder picker. Each gets an independent tab. Gtree restores open tabs and per-repository commit drafts on launch. Use **Recent repositories** or **File → Open Recent** to reopen a closed repository.
-- Drag or double-click panel dividers to adjust or reset widths. Collapse the sidebar to a compact icon rail using the sidebar icon in the floating palette or Command-Option-1. The palette includes Git actions, panel toggles, Quick Actions (Command-K), and the **More** menu for width presets, window zoom and translucency. Drag the dotted grip to reposition the palette or double-click it to reset.
-- Browse or search commit history, load additional history, view branches and tags, and open individual committed-file patches.
-- Open **Files** to explore all committed files and folders at the selected branch, remote reference or tag. Choose a branch in the file browser or right-click a reference and choose **Browse files**. Search paths and preview or copy file contents without switching branches.
-- Use **Compare** to inspect committed differences between branches without checking them out. **Reviews** lists GitHub pull requests and GitLab merge requests, changed files, discussions and authorized review actions.
-- Run an optional private AI review on an open request. Changed-file reviews include complete diffs and, when locally available within the transfer budget, the corresponding committed file contents. Inspect both in a resizable consent preview before sending, then review the private findings and choose which comments to publish.
-- Markdown files open in **Preview** mode with formatted documentation, tables, repository images and Mermaid diagrams. Use **Source** to inspect the highlighted Markdown, and use diagram controls to zoom or fit wide diagrams. Document links and image paths in Files resolve against the selected Git snapshot. Rendering works offline with bundled dependencies; remote images are omitted.
-- Review staged and unstaged files with collapsible folder groups and file filtering. Gtree refreshes repository state while its window is active.
-- Stage or unstage all or individual files, commit, create and switch branches, merge, apply stashes, fetch, pull and push.
-- Right-click a commit in History and choose **Merge with…** to squash contiguous commits on the checked-out local branch. Select the newest commit to include, review the proposed rewrite and confirm. This requires a clean working tree and a linear history segment.
-- Open the native terminal using the floating palette or Command-J. Drag its top divider to resize it vertically, or double-click to restore its default height. It opens in the repository or an existing worktree for the selected local branch. Branch browsing leaves the current checkout untouched. Hiding the terminal preserves its shell session.
+Open **Changes** to review staged and unstaged edits side by side. Select lines in Unified or Split view to stage, unstage, copy, or discard them. Use **Amend Last Commit** to update the latest commit’s message, staged content, or both.
 
-## Branch files and documentation
+![The Dashboard split diff alongside separate Unstaged and Staged lists and the commit composer](docs/screenshots/changes.jpg)
 
-Browse the complete tree at a selected commit, branch or tag. The source viewer reads committed file content directly from Git and displays syntax highlighting on a gently translucent, rounded document surface. Its fixed line-number gutter stays outside selectable source text.
+## Browse files and compare branches
 
-![Syntax-highlighted committed JavaScript in Canopy's branch file browser](docs/screenshots/source.jpg)
+Open **Files** to read committed source, Markdown, and Mermaid at a branch or tag. Switch the selected reference in Files to explore its contents while keeping your checkout in place.
 
-Render Markdown, including tables, checklists and Mermaid diagrams, locally inside Gtree. The Source and Preview controls let reviewers inspect either representation.
+Open **Compare** to see what the Source branch on the left changes relative to the Target on the right. **Swap** reverses the diff. Gtree remembers each repository or worktree’s branch picks while you move between views.
 
-![Rendered Markdown and a Mermaid architecture diagram for the fictional Canopy workspace](docs/screenshots/branch-files.jpg)
+![Compare showing feature on the left, main on the right, and the source branch’s changes](docs/screenshots/compare.jpg)
 
-## Line-level review
+## Edit commit history
 
-![Split diff with a selected addition and line-level staging controls in Canopy](docs/screenshots/review.jpg)
+In **History**, right-click an earlier commit on the checked-out branch and choose **Interactive Rebase from Here…**. Gtree checks the range and working tree before opening the planner. Inspect commit messages and file diffs, reorder the commits, and choose how Git should replay each one. If Git pauses, use the rebase controls in History or Changes. Use **Merge with…** to squash a contiguous range of local commits.
 
-In **Unified**, use the native text selection controls, or click a line number to select the entire line. Shift-click selects a range; Command-click toggles individual lines. In **Split**, click the desired lines in either column.
+![Interactive Rebase showing commit subjects, dates and replay actions beside the selected commit’s message, changed files and diff](docs/screenshots/interactive-rebase.jpg)
 
-- **Copy lines** copies the selected diff content without display-only line numbers. Normal Command-C copies the selected text without the displayed line-number gutter.
-- **Stage lines** applies selected unstaged additions and deletions to the index.
-- **Unstage lines** reverses selected staged changes in the index, keeping working files.
-- **Discard selected lines** reverses selected unstaged edits after confirmation.
-- **File** shows the full textual version, and the wrap control adjusts long lines. Both full-file previews automatically highlight recognized programming languages, configuration formats and Markdown.
+## Resolve conflicts
 
-Line actions re-read the diff and validate the source and patch before writing. Binary files, rename/copy metadata, mode changes and unresolved conflicts use file-level workflows.
+When a merge or rebase stops on a conflict, open **Resolve Conflict** in Changes. Compare Base, Current, or Incoming with the editable Result, which has syntax highlighting and line numbers. Switch files from the resolver and jump between regions within a file. Once you clear the markers or confirm a file removal, **Resolve Conflict** saves and stages the result. Continue the Git operation separately.
 
-## Development
+![Gtree’s conflict resolver with a reference version on the left and the editable result on the right](docs/screenshots/conflict-resolver.jpg)
+
+## Optional AI and hosted reviews
+
+Connect ChatGPT to use **AI Review** on eligible local changes or request a conflict suggestion. Review the exact text before sending and edit any suggested resolution before applying it. In **Reviews**, browse hosted pull requests and their discussions, and choose which review comments to publish.
+
+## Contribute
+
+For a local build, run `./scripts/build-native.sh`. It writes the signed app to `build/Gtree.app`.
 
 ```sh
-./scripts/test-native.sh  # Swift Testing integration suite
-./scripts/build-icon.sh   # regenerate the native app icon
-./scripts/security-scan.sh # local release security scan (see security prerequisites)
+./scripts/test-native.sh
+./scripts/build-icon.sh
+./scripts/security-scan.sh
 ```
 
-The first build resolves the pinned SwiftTerm dependency using Swift Package Manager. Validation runs locally using the scripts above. Releases are tagged and published manually.
-
-- `Sources/GtreeCore/` — Git data models, subprocess runner, repository API, unified diff parsing, line-action engine, sample fixture.
-- `Sources/GtreeApp/` — SwiftUI/AppKit app, workspace, history, change review, design system and shared components.
-- `Tests/GtreeCoreTests/` — integration tests using isolated real Git repositories.
-- `Resources/` and `Packaging/` — application artwork and bundle metadata.
-- `scripts/` — reproducible build, test and icon generation.
-
-See the [architecture](docs/ARCHITECTURE.md), [development guidelines](docs/DEVELOPMENT.md), [release workflow](docs/RELEASING.md), [security review](docs/SECURITY.md) and [changelog](CHANGELOG.md).
+See the [architecture](docs/ARCHITECTURE.md), [development guidelines](docs/DEVELOPMENT.md), [release workflow](docs/RELEASING.md), [security review](docs/SECURITY.md), and [changelog](CHANGELOG.md).
