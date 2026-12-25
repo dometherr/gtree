@@ -24,7 +24,7 @@ struct ConflictResolverView: View {
     @State private var wrapVersions = true
     @State private var versionHeight = 266.0
     @AppStorage("conflictReferenceVisible") private var referenceVisible = true
-    @State private var referenceWidth = 390.0
+    @State private var referenceWidth: Double?
     @State private var regions: [NSRange] = []
     @State private var caret = 0
     @State private var jump: ConflictRegionJump?
@@ -54,7 +54,10 @@ struct ConflictResolverView: View {
                     let compact = geometry.size.width < 850
                     let layout = compact ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
                     let referenceHeight = min(max(versionHeight, 135), max(135, geometry.size.height - 185))
-                    let width = min(max(referenceWidth, 295), max(295, geometry.size.width - 420))
+                    let minimumWidth = 295.0
+                    let maximumWidth = max(minimumWidth, geometry.size.width - 420)
+                    let defaultWidth = (geometry.size.width - 10) * 0.45
+                    let width = min(max(referenceWidth ?? defaultWidth, minimumWidth), maximumWidth)
                     layout {
                         if referenceVisible {
                             versions(snapshot)
@@ -64,8 +67,9 @@ struct ConflictResolverView: View {
                                             minimum: 135, maximum: max(135, geometry.size.height - 185), defaultWidth: 266,
                                             axis: .vertical, accessibilityName: "Resize reference and result")
                             } else {
-                                PaneDivider(width: $referenceWidth, renderedWidth: width, direction: 1,
-                                            minimum: 295, maximum: max(295, geometry.size.width - 420), defaultWidth: 390,
+                                PaneDivider(width: Binding(get: { width }, set: { referenceWidth = $0 }),
+                                            renderedWidth: width, direction: 1, minimum: minimumWidth,
+                                            maximum: maximumWidth, defaultWidth: defaultWidth,
                                             accessibilityName: "Resize reference and result")
                             }
                         }
@@ -92,7 +96,8 @@ struct ConflictResolverView: View {
         }
         .frame(minWidth: 620, idealWidth: 1320, maxWidth: .infinity,
                minHeight: 560, idealHeight: 860, maxHeight: .infinity)
-        .background { WorkspaceBackdrop(translucent: translucent, opaqueFill: Theme.panel, translucentTitlebar: false) }
+        .ignoresSafeArea(.container, edges: .top)
+        .background { WorkspaceBackdrop(translucent: translucent, opaqueFill: Theme.panel, translucentTitlebar: nil) }
         .environment(\.translucentWorkspace, translucent)
         .preferredColorScheme(.dark)
         .task { await load() }
@@ -143,7 +148,10 @@ struct ConflictResolverView: View {
                         .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.secondary)
                         .lineLimit(2).truncationMode(.middle).textSelection(.enabled).help(path)
                 }
-                Spacer(minLength: 10)
+                WindowDragRegion()
+                    .frame(minWidth: 32, maxWidth: .infinity)
+                    .frame(height: 40)
+                    .accessibilityHidden(true)
                 if let operation = snapshot?.operation {
                     VStack(alignment: .trailing, spacing: 5) {
                         Text("\(operation.kind.rawValue) in progress")
@@ -179,6 +187,12 @@ struct ConflictResolverView: View {
     private var fileNavigation: some View {
         let index = remaining.firstIndex(of: path)
         return HStack(spacing: 6) {
+            Button {
+                referenceVisible.toggle()
+            } label: {
+                Label(referenceVisible ? "Hide Reference" : "Show Reference", systemImage: "sidebar.left")
+            }.buttonStyle(SoftButton(compact: true))
+                .fixedSize()
             ReviewChooser(label: (path as NSString).lastPathComponent,
                           symbol: "doc.text", options: remaining, selection: index == nil ? nil : path,
                           action: selectFile, searchText: { $0 }, searchPlaceholder: "Search conflicted files") { file in
@@ -198,12 +212,6 @@ struct ConflictResolverView: View {
             }.disabled(busy || remaining.isEmpty || index == remaining.count - 1)
             Text(index.map { "File \($0 + 1) of \(remaining.count)" } ?? "\(remaining.count) unresolved")
                 .font(.caption).foregroundStyle(Theme.secondary)
-            Spacer(minLength: 4)
-            Button {
-                referenceVisible.toggle()
-            } label: {
-                Label(referenceVisible ? "Hide Reference" : "Show Reference", systemImage: "sidebar.left")
-            }.buttonStyle(SoftButton(compact: true))
         }
     }
 
