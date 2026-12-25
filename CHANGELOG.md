@@ -10,7 +10,9 @@
 
 - Review staged, unstaged and untracked local changes privately through AI Review in the Changes inspector, with an exact consent preview and a disabled state when there are no changes.
 
-- Reorder and edit a linear range from History with interactive rebase, including native commit-message and conflict stops.
+- Inspect full commit messages and committed diffs in the adjustable Interactive Rebase inspector. Planner rows show author dates alongside commit hashes. Drag commits into order or use paired reorder controls, then choose how Git should replay them. Return to the active worktree’s rebase controls for edits, messages and conflicts.
+
+- Check Interactive Rebase eligibility in History. Get guidance on the commit range or open Changes to review local edits before planning.
 
 - Open History previews and prepare an amend faster by checking Git operation markers together for the current worktree.
 
