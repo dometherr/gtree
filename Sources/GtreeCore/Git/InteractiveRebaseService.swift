@@ -9,11 +9,13 @@ public enum RebaseAction: String, CaseIterable, Sendable {
 public struct RebaseInstruction: Equatable, Identifiable, Sendable {
     public let id: String
     public let subject: String
+    public let authorDate: Date?
     public var action: RebaseAction
 
-    init(id: String, subject: String, action: RebaseAction = .pick) {
+    init(id: String, subject: String, authorDate: Date?, action: RebaseAction = .pick) {
         self.id = id
         self.subject = subject
+        self.authorDate = authorDate
         self.action = action
     }
 }
@@ -48,18 +50,23 @@ extension GitService {
             throw GitFailure(message: "Commit or stash working changes before starting a rebase.")
         }
         let head = try git(root, ["rev-parse", "--verify", "HEAD"]).trimmingCharacters(in: .newlines)
-        let output = try git(root, ["log", "--first-parent", "-n", "201", "-z", "--format=%H%x00%P%x00%s",
+        let output = try git(root, ["log", "--first-parent", "-n", "201", "-z", "--format=%H%x00%P%x00%aI%x00%s",
                                     "\(base)..\(head)", "--"], outputLimit: 1_000_000)
         let data = output.components(separatedBy: "\0")
-        guard data.count > 1, data.last == "", (data.count - 1).isMultiple(of: 3), data.count <= 601 else {
+        let fieldsPerCommit = 4
+        guard data.count > 1, data.last == "", (data.count - 1).isMultiple(of: fieldsPerCommit),
+              (data.count - 1) / fieldsPerCommit <= 200 else {
             throw GitFailure(message: "Choose a base with 1 to 200 newer commits on the checked-out branch.")
         }
-        let rows = stride(from: 0, to: data.count - 1, by: 3)
-        guard data[data.count - 3] == base,
+        let rows = stride(from: 0, to: data.count - 1, by: fieldsPerCommit)
+        let lastRow = data.count - 1 - fieldsPerCommit
+        guard data[lastRow + 1] == base,
               rows.allSatisfy({ data[$0 + 1].split(separator: " ").count == 1 }) else {
             throw GitFailure(message: "Choose a linear range on the checked-out branch without merge commits.")
         }
-        let instructions = rows.reversed().map { RebaseInstruction(id: data[$0], subject: data[$0 + 2]) }
+        let instructions = rows.reversed().map { row in
+            RebaseInstruction(id: data[row], subject: data[row + 3], authorDate: dateParser.date(from: data[row + 2]))
+        }
         return InteractiveRebasePlan(repository: root, branch: branch, head: head, base: base, instructions: instructions)
     }
 

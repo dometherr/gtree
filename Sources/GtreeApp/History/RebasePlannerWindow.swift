@@ -30,7 +30,7 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
         let screen = workspace?.screen ?? NSScreen.main
         let available = screen?.visibleFrame.insetBy(dx: 24, dy: 24)
         let parentSize = workspace?.contentView?.bounds.size ?? .zero
-        let desired = NSSize(width: max(680, parentSize.width * 0.77), height: max(435, parentSize.height * 0.77))
+        let desired = NSSize(width: max(680, parentSize.width * 0.77), height: max(435, parentSize.height * 0.71))
         let size = NSSize(width: min(desired.width, available?.width ?? desired.width),
                           height: min(desired.height, available?.height ?? desired.height))
         let window = PlannerWindow(contentRect: NSRect(origin: .zero, size: size),

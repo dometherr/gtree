@@ -16,6 +16,8 @@ struct InteractiveRebaseView: View {
     @State private var startError: String?
     @State private var inspectedCommitID: String?
     @State private var compactInspectorVisible = false
+    @State private var inspectorExpanded = true
+    @State private var preferredInspectorWidth: Double?
     @State private var reviewedFiles: [String: String] = [:]
     @State private var firstVisibleCommit: String?
     @State private var draggedCommit: String?
@@ -38,16 +40,23 @@ struct InteractiveRebaseView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let showSideBySide = geometry.size.width >= 1_030
-            let showPlan = showSideBySide || !compactInspectorVisible
-            let showInspector = showSideBySide || compactInspectorVisible
+            let isWide = geometry.size.width >= 1_030
+            let showPlan = isWide || !compactInspectorVisible
+            let showInspector = (isWide ? inspectorExpanded : compactInspectorVisible) && inspectedCommit != nil
+            let split = RebaseInspectorSplit(workspaceWidth: geometry.size.width, preferredWidth: preferredInspectorWidth)
             VStack(spacing: 0) {
-                header
+                header(showInspectorControl: isWide && plan != nil)
                 VStack(spacing: 12) {
-                    HStack(spacing: 14) {
+                    HStack(spacing: 0) {
                         if showPlan {
                             planner
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        }
+                        if isWide && showInspector {
+                            PaneDivider(width: Binding(get: { split.width }, set: { preferredInspectorWidth = $0 }),
+                                        renderedWidth: split.width, direction: -1,
+                                        minimum: split.minimum, maximum: split.maximum, defaultWidth: split.defaultWidth,
+                                        accessibilityName: "Resize rebase inspector")
                         }
                         if showInspector, let commit = inspectedCommit {
                             RebaseCommitInspector(repository: repository, commit: commit, git: git, detailOnly: !showPlan,
@@ -55,13 +64,13 @@ struct InteractiveRebaseView: View {
                                 compactInspectorVisible = false
                             }
                             .id(commit.id)
-                            .frame(width: showSideBySide ? floor(geometry.size.width * 0.49) : nil)
+                            .frame(width: isWide ? split.width : nil)
                         }
                     }
                     .frame(maxHeight: .infinity, alignment: .topLeading)
                     if showPlan { footer }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, RebaseInspectorSplit.bodyInset).padding(.vertical, 12)
             }
         }
         .background {
@@ -89,7 +98,7 @@ struct InteractiveRebaseView: View {
         }
     }
 
-    private var header: some View {
+    private func header(showInspectorControl: Bool) -> some View {
         HStack(alignment: .center, spacing: 10) {
             Image(systemName: "arrow.triangle.branch")
                 .font(.system(size: 17, weight: .medium)).foregroundStyle(Theme.accent)
@@ -117,13 +126,22 @@ struct InteractiveRebaseView: View {
                 }
             }
             WindowDragRegion()
-                .frame(height: 44)
+                .frame(height: 47)
                 .frame(minWidth: 42, maxWidth: .infinity)
                 .accessibilityHidden(true)
+            if showInspectorControl {
+                Button {
+                    inspectorExpanded.toggle()
+                    if !inspectorExpanded { compactInspectorVisible = false }
+                } label: {
+                    Label(inspectorExpanded ? "Hide Inspector" : "Show Inspector", systemImage: "sidebar.right")
+                }
+                .buttonStyle(SoftButton(active: inspectorExpanded, compact: true))
+            }
             GlyphButton(symbol: "xmark", label: "Close rebase planner") { session.requestClose() }
                 .keyboardShortcut("w", modifiers: .command)
         }
-        .padding(.horizontal, 15).padding(.vertical, 10)
+        .padding(.horizontal, 15).padding(.vertical, 12)
         .background(Theme.panelRaised.opacity(useMaterial ? 0.92 : 1))
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1).allowsHitTesting(false) }
         .fixedSize(horizontal: false, vertical: true)
@@ -207,18 +225,24 @@ struct InteractiveRebaseView: View {
     }
 
     private func instructionRow(_ instruction: RebaseInstruction) -> some View {
-        let rowHeight: CGFloat = 46
+        let rowHeight: CGFloat = 52
         let isInspected = selectedCommitID == instruction.id
         return HStack(spacing: 8) {
             Capsule()
                 .fill(draggedCommit == instruction.id ? Theme.accent : Theme.muted.opacity(0.65))
                 .frame(width: 2, height: 16).frame(width: 22)
                 .accessibilityHidden(true)
-            Text(instruction.id.prefix(8)).font(.caption.monospaced())
-                .foregroundStyle(Theme.accent).fixedSize()
-            Text(verbatim: instruction.subject)
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
-                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(instruction.id.prefix(8)).font(.caption.monospaced()).foregroundStyle(Theme.accent)
+                    Text(instruction.authorDate?.formatted(.dateTime.month(.abbreviated).day()) ?? "—")
+                        .font(.caption.monospacedDigit()).foregroundStyle(Theme.secondary)
+                }.lineLimit(1)
+                Text(verbatim: instruction.subject)
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
+                    .lineLimit(1).help(instruction.subject)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             rowControls(instruction)
         }
         .padding(.horizontal, 6)
@@ -302,6 +326,7 @@ struct InteractiveRebaseView: View {
 
     private func inspect(_ instruction: RebaseInstruction) {
         inspectedCommitID = instruction.id
+        inspectorExpanded = true
         compactInspectorVisible = true
     }
 
@@ -361,6 +386,22 @@ struct InteractiveRebaseView: View {
             Insertion(target: target, after: info.location.y >= rowHeight / 2)
         }
     }
+}
+
+struct RebaseInspectorSplit {
+    static let bodyInset: CGFloat = 16
+    private let availableWidth: CGFloat
+    private let preferredWidth: Double?
+    let minimum: CGFloat = 390
+
+    init(workspaceWidth: CGFloat, preferredWidth: Double?) {
+        availableWidth = workspaceWidth - 2 * Self.bodyInset - 10 // Native PaneDivider width.
+        self.preferredWidth = preferredWidth
+    }
+
+    var maximum: CGFloat { max(minimum, availableWidth - 440) }
+    var defaultWidth: CGFloat { min(max(minimum, floor(availableWidth * 0.49)), maximum) }
+    var width: CGFloat { min(max(minimum, preferredWidth ?? defaultWidth), maximum) }
 }
 
 private struct RebaseRowControlBounds: PreferenceKey {

@@ -4,6 +4,16 @@ import Testing
 @testable import GtreeCore
 
 struct HistoryPresentationTests {
+    @Test func rebaseInspectorSplitClampsWidthsAndKeepsThePreferredSize() {
+        let regular = RebaseInspectorSplit(workspaceWidth: 1_420, preferredWidth: nil)
+        #expect(regular.width == 675)
+        #expect(RebaseInspectorSplit(workspaceWidth: 1_420, preferredWidth: 610).width == 610)
+        #expect(RebaseInspectorSplit(workspaceWidth: 1_100, preferredWidth: 610).width == 610)
+        #expect(RebaseInspectorSplit(workspaceWidth: 1_030, preferredWidth: 610).width == 548)
+        #expect(RebaseInspectorSplit(workspaceWidth: 1_030, preferredWidth: 300).width == 390)
+        #expect(RebaseInspectorSplit(workspaceWidth: 1_420, preferredWidth: nil).width == regular.defaultWidth)
+    }
+
     @MainActor @Test func rebaseRowDragLeavesTheControlHitRegionsOpen() {
         let row = NSView(frame: NSRect(x: 0, y: 0, width: 490, height: 65))
         let drag = RebaseRowDragSource.Handle(frame: NSRect(x: 10, y: 8, width: 470, height: 46))

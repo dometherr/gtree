@@ -3,6 +3,34 @@ import Testing
 @testable import GtreeCore
 
 struct InteractiveRebaseTests {
+    @Test func planPreservesAuthorDateWithCommitIdentityAcrossReorder() async throws {
+        let git = GitService()
+        let (root, base) = try await fixture(git)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let author = "2001-01-23T13:14:15+00:00"
+        let committer = "2002-02-24T15:16:17+00:00"
+        _ = try await git.git(root, ["commit", "--amend", "--no-edit", "--date=\(author)"],
+                              environment: ["GIT_COMMITTER_DATE": committer])
+        let dates = try await git.git(root, ["show", "-s", "--format=%aI%n%cI", "HEAD"])
+        let formatter = ISO8601DateFormatter()
+        let authorDate = try #require(formatter.date(from: author))
+        let committerDate = try #require(formatter.date(from: committer))
+        #expect(dates.split(separator: "\n").compactMap { formatter.date(from: String($0)) } == [authorDate, committerDate])
+
+        let plan = try await git.interactiveRebasePlan(root, base: base)
+        #expect(plan.instructions.map(\.subject) == ["First", "Second", "Third"])
+        let last = try #require(plan.instructions.last)
+        #expect(last.id == plan.head)
+        #expect(last.authorDate == authorDate)
+
+        var reordered = Array(plan.instructions.reversed())
+        reordered[0].action = .reword
+        #expect(reordered[0].id == last.id && reordered[0].authorDate == last.authorDate)
+        #expect(plan.accepts(reordered))
+        #expect(try await git.headSummary(root).id == plan.head)
+    }
+
     @Test func reordersAndDropsOnlySelectedCommits() async throws {
         let git = GitService()
         let (root, base) = try await fixture(git)
