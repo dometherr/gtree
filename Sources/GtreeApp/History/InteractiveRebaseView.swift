@@ -97,7 +97,7 @@ struct InteractiveRebaseView: View {
                     SectionTitle(text: "Commit order and actions")
                     CountBadge(value: todo.count)
                     Spacer(minLength: 0)
-                    Text("Oldest first").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    Text("Replay top to bottom").font(.system(size: 11)).foregroundStyle(Theme.muted)
                 }
                 .padding(.horizontal, 6)
                 ScrollView {
