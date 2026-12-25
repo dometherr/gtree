@@ -1,57 +1,57 @@
 # Gtree
 
-Gtree is a native, local-first Git workspace for macOS. Review and stage changes line by line, compare branches, resolve conflicts, and manage commit history from one window. Git runs locally, and AI requests show the exact text for approval before sending.
+Gtree is a native, local-first Git workspace for macOS. Inspect your changes, compare branches, and manage merges and commit history from one window.
 
-![Gtree’s conflict resolver with the Current version on the left and the editable Result on the right](docs/screenshots/conflict-resolver.jpg)
+![Gtree’s Canopy workspace with a commit graph, branch navigation, and a Changes inspector](docs/screenshots/workspace.jpg)
 
-*The screenshots use fictional Canopy repositories.*
+*The screenshots show fictional Canopy repositories.*
 
-## Getting started
+## Get started
 
-Gtree runs on macOS 14 or later. Building from source requires Git, Swift 6 or newer, and an Xcode or Command Line Tools installation with the macOS 26 SDK for the current window and glass effects.
+Gtree runs on macOS 14 or later. Building from source requires Git, Swift 6 or newer, and Xcode or Command Line Tools with the macOS 26 SDK.
 
-From the repository root, build, install, and launch the native app:
+From the repository root, build, install, and launch Gtree:
 
 ```sh
 ./scripts/build-native.sh --install
 open /Applications/Gtree.app
 ```
 
-Run the same build-and-install command for updates, then quit and reopen Gtree. The installer verifies the signed bundle and retains the existing application until replacement succeeds. For local development, `./scripts/build-native.sh` builds and signs `build/Gtree.app`.
+Use **File → Open Repositories…** for your own project or **File → Open Sample** to explore Canopy. Each repository or linked worktree opens in its own tab.
 
-Use **Open repository** to select local Git folders, or **More → Open sample** to explore the fictional Canopy workspace.
+## Inspect and stage changes
 
-## Resolve a merge or rebase conflict
+Open **Changes** to review staged and unstaged edits side by side. Select lines in Unified or Split view to stage, unstage, copy, or discard them. Use **Amend Last Commit** to update the latest commit’s message, staged content, or both.
 
-Open **Resolve Conflict** from Changes. Move between conflicted files in the resolver and jump between marked regions within a file. Show Base, Current, or Incoming beside Result, then edit the result in the native editor with syntax highlighting and line numbers. **Resolve Conflict** saves and stages the file after its markers are removed or you confirm a removal. Continue the merge or rebase separately.
+![The Dashboard split diff alongside separate Unstaged and Staged lists and the commit composer](docs/screenshots/changes.jpg)
 
-With a connected ChatGPT account, **Suggest Resolution with AI** previews the exact current-file text for approval. You can edit the suggested result before resolving it.
+## Browse files and compare branches
 
-## Compare branches and edit history
+Open **Files** to read committed source, Markdown, and Mermaid at a branch or tag. Switch the selected reference in Files to explore its contents while keeping your checkout in place.
 
-Compare shows Source on the left and Target on the right. The diff shows what the source changes relative to the target, and **Swap** reverses that direction. Branch picks stay with the repository or worktree while you move between views.
+Open **Compare** to see what the Source branch on the left changes relative to the Target on the right. **Swap** reverses the diff. Gtree remembers each repository or worktree’s branch picks while you move between views.
 
-![Compare branches with feature as Source, main as Target, and the resulting additions and removal in the diff](docs/screenshots/compare.jpg)
+![Compare showing feature on the left, main on the right, and the source branch’s changes](docs/screenshots/compare.jpg)
 
-From a commit in History, open **Interactive Rebase from Here…** to reorder commits and choose actions. Gtree also surfaces rebase stops and conflicts as they occur. You can use **Merge with…** to squash a contiguous range of local commits.
+## Edit commit history
 
-![Interactive Rebase showing a fictional branch’s editable list of commits and actions](docs/screenshots/interactive-rebase.jpg)
+In **History**, right-click an earlier commit on the checked-out branch and choose **Interactive Rebase from Here…**. Gtree checks the range and working tree before opening the planner. Inspect commit messages and file diffs, reorder the commits, and choose how Git should replay each one. If Git pauses, use the rebase controls in History or Changes. Use **Merge with…** to squash a contiguous range of local commits.
 
-## Review and stage changes
+![Interactive Rebase showing commit subjects, dates and replay actions beside the selected commit’s message, changed files and diff](docs/screenshots/interactive-rebase.jpg)
 
-Changes keeps staged and unstaged edits separate. Select lines in Unified or Split view to stage, unstage, copy, or discard them. Use **Amend Last Commit** in the commit composer to update the latest commit’s message, staged content, or both.
+## Resolve conflicts
 
-![Changes showing separate staged and unstaged lists, a source diff, and the commit composer](docs/screenshots/changes.jpg)
+When a merge or rebase stops on a conflict, open **Resolve Conflict** in Changes. Compare Base, Current, or Incoming with the editable Result, which has syntax highlighting and line numbers. Switch files from the resolver and jump between regions within a file. Once you clear the markers or confirm a file removal, **Resolve Conflict** saves and stages the result. Continue the Git operation separately.
 
-Use **AI Review** in Changes to preview the eligible staged, unstaged, and untracked text before sending. In **Reviews**, work with hosted pull requests and their discussions, and review private AI findings before choosing any to publish.
+![Gtree’s conflict resolver with a reference version on the left and the editable result on the right](docs/screenshots/conflict-resolver.jpg)
 
-## Browse files and work locally
+## Optional AI and hosted reviews
 
-- Browse source, Markdown, and Mermaid in **Files** at a selected branch, tag, or reference. Browsing leaves the checkout alone.
-- Open repositories and linked worktrees in separate tabs. Resize panels with their dividers and use **Quick Actions** with Command-K.
-- Toggle the integrated terminal with Command-J. A hidden terminal keeps its session running.
+Connect ChatGPT to use **AI Review** on eligible local changes or request a conflict suggestion. Review the exact text before sending and edit any suggested resolution before applying it. In **Reviews**, browse hosted pull requests and their discussions, and choose which review comments to publish.
 
-## Development
+## Contribute
+
+For a local build, run `./scripts/build-native.sh`. It writes the signed app to `build/Gtree.app`.
 
 ```sh
 ./scripts/test-native.sh

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 - Show Source on the left and Target on the right in Compare. Default Target to main and remember branch selections when switching views.
 
@@ -22,6 +22,8 @@
 - Pause new GitLab connections while account setup is being verified.
 
 - Add a matching gutter between the collapsed navigation rail and the workspace panels.
+
+- Walk through Gtree in order from the README, with new native Canopy screenshots for the workspace, Changes, Compare, interactive rebase, and conflict resolution.
 
 ## 0.7.1
 
