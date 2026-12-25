@@ -7,6 +7,7 @@ struct ConflictSuggestionView: View {
     let repository: URL
     let git: GitService
     @ObservedObject var connection: AgentConnectionStatus
+    let isCurrent: @MainActor @Sendable () -> Bool
     let insert: (String) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -52,8 +53,11 @@ struct ConflictSuggestionView: View {
         .task(id: transferApproved) {
             guard transferApproved else { return }
             do {
+                guard isCurrent() else { throw AgentReviewFailure.staleLocalSnapshot }
                 let result = try await CodexReviewAgent().respond(to: input, model: nil) {
+                    guard await isCurrent() else { throw AgentReviewFailure.staleLocalSnapshot }
                     try await git.validateConflictSuggestion(repository, snapshot: snapshot, input: input)
+                    guard await isCurrent() else { throw AgentReviewFailure.staleLocalSnapshot }
                 }
                 try Task.checkCancellation()
                 try await git.validateConflictSuggestion(repository, snapshot: snapshot, input: input)
@@ -71,7 +75,8 @@ struct ConflictSuggestionView: View {
             defer { inserting = false }
             do {
                 try await git.validateConflictSuggestion(repository, snapshot: snapshot, input: input)
-                guard !Task.isCancelled, connection.connected else { return }
+                try Task.checkCancellation()
+                guard isCurrent() else { throw AgentReviewFailure.staleLocalSnapshot }
                 insert(text)
                 dismiss()
             } catch {

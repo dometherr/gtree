@@ -6,33 +6,21 @@ struct OperationControls: View {
     let repository: URL
     let state: GitOperationState
     let showsResolver: Bool
-    @State private var conflict: ConflictSelection?
+    @Environment(\.openSettings) private var openSettings
     @State private var confirmation: GitOperationAction?
     @State private var messagePrompt: Prompt?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Label {
-                    Text(state.kind.rawValue + " in progress").font(.subheadline.bold())
-                } icon: {
-                    Circle().fill(state.paths.isEmpty ? Theme.accent : Theme.amber)
-                        .frame(width: 6, height: 6).accessibilityHidden(true)
-                }
-                Text(state.originalBranch).lineLimit(1).foregroundStyle(Theme.secondary)
-                if let step = state.step, let total = state.total { Text("\(step) of \(total)") }
-                Spacer()
-                if !state.paths.isEmpty { Text("\(state.paths.count) unresolved").foregroundStyle(Theme.amber) }
-            }
-            if let incoming = state.incoming {
-                Text(state.kind == .merge ? "Incoming \(incoming.prefix(12))" : "Replaying \(incoming.prefix(12))")
-                    .font(.caption.monospaced()).foregroundStyle(Theme.secondary).textSelection(.enabled)
-            }
+        VStack(alignment: .leading, spacing: showsResolver ? 7 : 12) {
+            operationHeader
             if !state.canManage {
                 Text("Use Git in the terminal to complete this operation.").foregroundStyle(Theme.secondary)
             } else if state.isEditStop && state.paths.isEmpty {
                 Text("Rebase paused for edits. Stage any changes in Changes, then continue.")
                     .foregroundStyle(Theme.secondary)
+            } else if showsResolver && !state.paths.isEmpty {
+                Text("Choose an unresolved file to open the conflict resolver.")
+                    .font(.caption).foregroundStyle(Theme.secondary)
             }
             if state.canManage {
                 Group {
@@ -61,11 +49,12 @@ struct OperationControls: View {
                 }.disabled(model.busy)
             }
         }
-        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 9))
-        .sheet(item: $conflict) { selection in
-            ConflictResolverView(git: model.git, repository: repository, path: selection.path,
-                                 connection: model.agentConnection, refresh: model.refresh)
+        .padding(showsResolver ? 10 : 13).frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: showsResolver ? 9 : 13))
+        .overlay {
+            if !showsResolver {
+                RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.border, lineWidth: 1).allowsHitTesting(false)
+            }
         }
         .sheet(item: $messagePrompt) { prompt in RebaseMessageView(prompt: prompt) }
         .confirmationDialog("Confirm Git operation", isPresented: Binding(
@@ -82,6 +71,42 @@ struct OperationControls: View {
                  ? "Git will try to restore the state before this operation. Any conflict resolutions made during the operation can be lost."
                  : "Git will omit the current commit and discard its unresolved changes.")
         }
+    }
+
+    private var operationHeader: some View {
+        HStack(spacing: 9) {
+            if !showsResolver {
+                Image(systemName: state.kind == .merge ? "arrow.triangle.merge" : "arrow.triangle.branch")
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(statusTint)
+                    .frame(width: 34, height: 34)
+                    .background(statusTint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(state.kind.rawValue) in progress")
+                    .font(.system(size: showsResolver ? 13 : 15, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(operationDetail)
+                    .font(.caption.monospaced()).foregroundStyle(Theme.secondary)
+                    .lineLimit(2).truncationMode(.tail)
+            }
+            Spacer(minLength: 5)
+            Text(state.paths.isEmpty ? "No unresolved files" : "\(state.paths.count) unresolved")
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(statusTint)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(statusTint.opacity(0.10), in: Capsule())
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    private var statusTint: Color { state.paths.isEmpty ? Theme.accent : Theme.amber }
+
+    private var operationDetail: String {
+        var details = [state.originalBranch.isEmpty ? "Detached HEAD" : "Branch \(state.originalBranch)"]
+        if let step = state.step, let total = state.total { details.append("Commit \(step) of \(total)") }
+        if let incoming = state.incoming {
+            details.append((state.kind == .merge ? "Incoming " : "Replaying ") + incoming.prefix(12))
+        }
+        return details.joined(separator: " · ")
     }
 
     @ViewBuilder private var historyActions: some View {
@@ -141,7 +166,7 @@ struct OperationControls: View {
     @ViewBuilder private var conflictPicker: some View {
         if !state.paths.isEmpty {
             ReviewChooser(label: "Resolve Conflict", symbol: "doc.text", options: state.paths,
-                          selection: nil, action: { conflict = ConflictSelection(path: $0) },
+                          selection: nil, action: { openConflict($0) },
                           searchText: { $0 }, searchPlaceholder: "Search files", compact: false,
                           minimumHeight: 36) { path in
                 Text(verbatim: path).font(.system(size: 12)).foregroundStyle(Theme.text)
@@ -155,9 +180,25 @@ struct OperationControls: View {
             .buttonStyle(AccentButton(minimumHeight: 36)).disabled(!state.paths.isEmpty)
     }
 
-    private struct ConflictSelection: Identifiable {
-        let path: String
-        var id: String { path }
+    private func openConflict(_ path: String) {
+        Task {
+            do {
+                guard let current = try await model.git.operationState(repository), current.canManage,
+                      current.isSameOperation(as: state), current.paths.contains(path) else {
+                    if model.repo?.path == repository { model.refresh() }
+                    model.show("This file is no longer an unresolved conflict. Review the refreshed Changes list.", error: true)
+                    return
+                }
+                guard model.repo?.path == repository, model.tab == .changes, !model.busy else { return }
+                model.conflictWindows.open(model: model, repository: repository, path: path, operation: current) {
+                    UserDefaults.standard.set(SettingsSection.agent.rawValue, forKey: "gtreeSettingsSection")
+                    openSettings()
+                }
+            } catch {
+                if model.repo?.path == repository { model.refresh() }
+                model.show(error.localizedDescription, error: true)
+            }
+        }
     }
 
     private func proceed() {

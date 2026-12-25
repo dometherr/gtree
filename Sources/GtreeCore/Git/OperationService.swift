@@ -11,7 +11,7 @@ public struct GitOperationState: Equatable, Sendable {
     public let step: Int?
     public let total: Int?
     public let canManage: Bool
-    public let paths: [String]
+    public internal(set) var paths: [String]
     public let messageEdit: MessageEdit?
     public let isEditStop: Bool
     let repository: URL
@@ -19,6 +19,12 @@ public struct GitOperationState: Equatable, Sendable {
     let todo: String?
     let completedTodo: String?
     let amendMarker: String?
+
+    public func isSameOperation(as other: Self) -> Bool {
+        var comparison = self
+        comparison.paths = other.paths
+        return comparison == other
+    }
 }
 
 public enum GitOperationAction: String, Sendable {
@@ -33,6 +39,13 @@ public struct ConflictSnapshot: Equatable, Sendable {
     public let incoming: String?
     public let working: String?
     let stages: Data
+    let workingMode: mode_t?
+}
+
+public enum ConflictResolutionOutcome: Sendable {
+    case resolved
+    case savedButUnstaged(ConflictSnapshot, reason: String)
+    case savedNeedsReview(reason: String)
 }
 
 extension GitService {
@@ -143,25 +156,71 @@ extension GitService {
               (texts[2] != nil && texts[3] != nil) ||
               (texts[1] != nil && (texts[2] != nil || texts[3] != nil)) else { throw unsupportedConflict }
         let working = try withConflictParent(directory, path: path) { parent, name in
-            try readConflictFile(parent, name: name)?.text
+            try readConflictFile(parent, name: name)
         }
-        guard try operationState(directory) == operation, try conflictIndex(directory, path: path) == index else {
+        guard let latest = try operationState(directory), latest.isSameOperation(as: operation),
+              try conflictIndex(directory, path: path) == index else {
             throw GitFailure(message: "The conflict changed. Reopen the resolver.")
         }
-        return ConflictSnapshot(operation: operation, path: path, base: texts[1], current: texts[2],
-                                incoming: texts[3], working: working, stages: index)
+        return ConflictSnapshot(operation: latest, path: path, base: texts[1], current: texts[2],
+                                incoming: texts[3], working: working?.text, stages: index, workingMode: working?.mode)
     }
 
-    public func saveConflict(_ directory: URL, snapshot: ConflictSnapshot, text: String?) throws {
+    public func resolveConflict(_ directory: URL, snapshot: ConflictSnapshot, text: String?) throws -> ConflictResolutionOutcome {
+        if let text {
+            guard text.utf8.count <= filePreviewLimit, !text.contains("\0") else { throw unsupportedConflict }
+            let attributes = try git(directory, ["check-attr", "-z", "conflict-marker-size", "--", snapshot.path],
+                                     literalPaths: true, outputLimit: 16_000)
+            let markerSize = attributes.split(separator: "\0").last.flatMap { Int($0) } ?? 7
+            let minimum = markerSize > 0 ? min(7, markerSize) : 7
+            let hasMarkers = text.split(whereSeparator: \.isNewline).contains { line in
+                guard let marker = line.first, "<|>".contains(marker) else { return false }
+                let run = line.prefix { $0 == marker }
+                return run.count >= minimum && (run.endIndex == line.endIndex || line[run.endIndex].isWhitespace)
+            }
+            guard !hasMarkers else {
+                throw GitFailure(message: "Remove the conflict markers from the result before resolving.")
+            }
+        } else if snapshot.base == nil || (snapshot.current != nil && snapshot.incoming != nil) {
+            throw GitFailure(message: "This conflict does not have a version that removes the file.")
+        }
+        let gitDirectory = try worktreeGitDirectory(directory)
+        guard !fm.fileExists(atPath: gitDirectory.appendingPathComponent("index.lock").path) else {
+            throw GitFailure(message: "Git is using the index. Wait for the other Git operation, then try again.")
+        }
+        try saveConflict(directory, snapshot: snapshot, text: text)
+        let saved = ConflictSnapshot(operation: snapshot.operation, path: snapshot.path, base: snapshot.base,
+                                     current: snapshot.current, incoming: snapshot.incoming, working: text,
+                                     stages: snapshot.stages,
+                                     workingMode: text == nil ? nil : snapshot.workingMode ?? conflictMode(snapshot.stages))
+        do {
+            try stageConflict(directory, snapshot: saved)
+            guard try conflictIndex(directory, path: saved.path).isEmpty else {
+                throw GitFailure(message: "The file is still unresolved in the index.")
+            }
+            return .resolved
+        } catch {
+            let reason = error.localizedDescription
+            if let latest = try? conflictSnapshot(directory, path: snapshot.path),
+               latest.operation.isSameOperation(as: saved.operation), latest.stages == saved.stages,
+               sameWorkingFile(latest.working, mode: latest.workingMode, as: saved) {
+                return .savedButUnstaged(latest, reason: reason)
+            }
+            return .savedNeedsReview(reason: reason)
+        }
+    }
+
+    func saveConflict(_ directory: URL, snapshot: ConflictSnapshot, text: String?) throws {
         if let text {
             guard text.utf8.count <= filePreviewLimit, !text.contains("\0") else { throw unsupportedConflict }
         }
         try validateConflict(directory, snapshot: snapshot)
         try withConflictParent(directory, path: snapshot.path) { parent, name in
             let existing = try readConflictFile(parent, name: name)
-            guard existing.map({ Data($0.text.utf8) }) == snapshot.working.map({ Data($0.utf8) }) else {
+            guard sameWorkingFile(existing?.text, mode: existing?.mode, as: snapshot) else {
                 throw GitFailure(message: "The working file changed. Reopen the resolver.")
             }
+            if sameWorkingFile(text, mode: existing?.mode, as: snapshot) { return }
             if let text {
                 let temporary = ".gtree-resolve-" + UUID().uuidString
                 let mode = existing?.mode ?? conflictMode(snapshot.stages)
@@ -172,6 +231,10 @@ extension GitService {
                 try handle.write(contentsOf: Data(text.utf8))
                 guard fchmod(fd, mode) == 0 else { throw conflictIOFailure }
                 try handle.close()
+                let latest = try readConflictFile(parent, name: name)
+                guard sameWorkingFile(latest?.text, mode: latest?.mode, as: snapshot) else {
+                    throw GitFailure(message: "The working file changed. Reopen the resolver.")
+                }
                 guard renameat(parent, temporary, parent, name) == 0 else { throw conflictIOFailure }
             } else if existing != nil {
                 guard unlinkat(parent, name, 0) == 0 else { throw conflictIOFailure }
@@ -179,22 +242,26 @@ extension GitService {
         }
     }
 
-    public func stageConflict(_ directory: URL, snapshot: ConflictSnapshot) throws {
+    func stageConflict(_ directory: URL, snapshot: ConflictSnapshot) throws {
         try validateConflict(directory, snapshot: snapshot)
         let current = try withConflictParent(directory, path: snapshot.path) { parent, name in
-            try readConflictFile(parent, name: name)?.text
+            try readConflictFile(parent, name: name)
         }
-        guard current.map({ Data($0.utf8) }) == snapshot.working.map({ Data($0.utf8) }) else {
+        guard sameWorkingFile(current?.text, mode: current?.mode, as: snapshot) else {
             throw GitFailure(message: "The working file changed. Reopen the resolver.")
         }
         _ = try git(directory, ["add", "--", snapshot.path], literalPaths: true)
     }
 
     private func validateConflict(_ directory: URL, snapshot: ConflictSnapshot) throws {
-        guard try operationState(directory) == snapshot.operation,
+        guard let current = try operationState(directory), current.isSameOperation(as: snapshot.operation),
               try conflictIndex(directory, path: snapshot.path) == snapshot.stages else {
             throw GitFailure(message: "The conflict changed. Reopen the resolver.")
         }
+    }
+
+    private func sameWorkingFile(_ text: String?, mode: mode_t?, as snapshot: ConflictSnapshot) -> Bool {
+        mode == snapshot.workingMode && text.map { Data($0.utf8) } == snapshot.working.map { Data($0.utf8) }
     }
 
     private func conflictIndex(_ directory: URL, path: String) throws -> Data {

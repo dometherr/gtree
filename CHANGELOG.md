@@ -4,7 +4,7 @@
 
 - Show a pointing-hand cursor and Gtree action tooltips on icon-only controls, with keyboard and accessibility support.
 
-- Ask ChatGPT for a text conflict suggestion after reviewing the exact input, then decide whether to copy it into the result editor.
+- Request a conflict suggestion from the resolver header after reviewing the exact text to send, then decide whether to copy the suggestion into the result editor.
 
 - Review staged, unstaged and untracked local changes privately through AI Review in the Changes inspector, with an exact consent preview and a disabled state when there are no changes.
 
@@ -12,11 +12,13 @@
 
 - Open History previews and prepare an amend faster by checking Git operation markers together for the current worktree.
 
-- Find unresolved files in the searchable Changes picker, compare and edit their text in the resolver, then save and stage explicitly. The resolver follows the workspace translucency preference. History highlights the link to Changes while conflicts remain.
+- Find unresolved files in the searchable Changes picker and edit them in a movable resolver window. Resolve Conflict saves and stages the selected file. History keeps the unresolved count and the separate Continue action visible.
 
 - Use the Amend Last Commit checkbox and inline preview in the Changes composer to amend the latest commit with a message, staged changes, or both.
 
 - Pause new GitLab connections while account setup is being verified.
+
+- Add a matching gutter between the collapsed navigation rail and the workspace panels.
 
 ## 0.7.1
 

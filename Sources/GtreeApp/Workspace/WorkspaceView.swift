@@ -57,8 +57,10 @@ struct WorkspaceView: View {
                     GeometryReader { geometry in
                         let width = geometry.size.width
                         let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
+                        let railGutter: CGFloat = model.sidebarVisible ? 0 : 9
                         let showGitInspector = model.inspectorVisible && model.tab != .files && model.tab != .reviews && model.tab != .compare
-                        let right = showGitInspector ? min(max(250, inspectorWidth), max(250, width - left - 340)) : 0
+                        let inspectorLimit = max(250, width - left - railGutter - 340)
+                        let right = showGitInspector ? min(max(250, inspectorWidth), inspectorLimit) : 0
                         HStack(alignment: .top, spacing: 0) {
                             if model.sidebarVisible {
                                 Sidebar(model: model, repo: repo).frame(width: left).transition(.move(edge: .leading).combined(with: .opacity))
@@ -73,7 +75,7 @@ struct WorkspaceView: View {
                                         center(repo).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
                                             .transition(.identity)
                                         if showGitInspector {
-                                            PaneDivider(width: $inspectorWidth, renderedWidth: right, direction: -1, minimum: 250, maximum: max(250, min(600, width - left - 340)), defaultWidth: 354, onCommit: { UserDefaults.standard.set($0, forKey: "inspectorWidth") })
+                                            PaneDivider(width: $inspectorWidth, renderedWidth: right, direction: -1, minimum: 250, maximum: min(600, inspectorLimit), defaultWidth: 354, onCommit: { UserDefaults.standard.set($0, forKey: "inspectorWidth") })
                                             Inspector(model: model, repo: repo).frame(width: right, height: content.size.height)
                                                 .transition(.move(edge: .trailing).combined(with: .opacity))
                                         }
@@ -82,6 +84,7 @@ struct WorkspaceView: View {
                                     .clipped()
                                 }
                             }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .padding(.leading, railGutter)
                         }
                         .frame(height: geometry.size.height, alignment: .top)
                         .clipped()
