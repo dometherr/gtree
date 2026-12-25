@@ -82,19 +82,19 @@ struct BranchComparisonView: View {
                 GlyphButton(symbol: "arrow.clockwise", label: "Refresh comparison") { refresh = UUID() }
             }
             HStack(alignment: .bottom, spacing: 12) {
-                branchField("Target · before", selection: $targetID, excluding: sourceID)
+                branchField("Source · after", selection: $sourceID, excluding: targetID)
                 GlyphButton(symbol: "arrow.left.arrow.right", label: "Swap source and target") {
                     let previous = sourceID
                     sourceID = targetID
                     targetID = previous
                 }
                 .disabled(sourceID.isEmpty || targetID.isEmpty)
-                branchField("Source · after", selection: $sourceID, excluding: targetID)
+                branchField("Target · before", selection: $targetID, excluding: sourceID)
             }
             if let comparison {
                 HStack(spacing: 12) {
-                    Label("\(comparison.targetOnlyCommits) target-only commits", systemImage: "arrow.down").foregroundStyle(Theme.secondary)
                     Label("\(comparison.sourceOnlyCommits) source-only commits", systemImage: "arrow.up").foregroundStyle(Theme.accent)
+                    Label("\(comparison.targetOnlyCommits) target-only commits", systemImage: "arrow.down").foregroundStyle(Theme.secondary)
                     Text(comparison.stats.isEmpty ? "No file differences" : comparison.stats).foregroundStyle(Theme.muted)
                     Spacer(minLength: 0)
                 }.font(.system(size: 11)).lineLimit(1)
@@ -124,7 +124,9 @@ struct BranchComparisonView: View {
                         if branch.kind == "remote" { Text("Remote").font(.system(size: 10)).foregroundStyle(Theme.muted) }
                     }
                 }
-            }.accessibilityLabel(title)
+            }
+            .accessibilityLabel(title)
+            .accessibilityValue(indexed[selection.wrappedValue]?.name ?? "No branch selected")
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
