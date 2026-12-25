@@ -233,14 +233,14 @@ struct InteractiveRebaseView: View {
                 .frame(width: 2, height: 16).frame(width: 22)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(instruction.id.prefix(8)).font(.caption.monospaced()).foregroundStyle(Theme.accent)
-                    Text(instruction.authorDate?.formatted(.dateTime.month(.abbreviated).day()) ?? "—")
-                        .font(.caption.monospacedDigit()).foregroundStyle(Theme.secondary)
-                }.lineLimit(1)
                 Text(verbatim: instruction.subject)
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text)
                     .lineLimit(1).help(instruction.subject)
+                HStack(spacing: 8) {
+                    Text(instruction.id.prefix(8)).font(.caption.monospaced()).foregroundStyle(Theme.accent)
+                    Text(instruction.authorDate?.formatted(.dateTime.year().month(.abbreviated).day()) ?? "—")
+                        .font(.caption.monospacedDigit()).foregroundStyle(Theme.secondary)
+                }.lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             rowControls(instruction)
