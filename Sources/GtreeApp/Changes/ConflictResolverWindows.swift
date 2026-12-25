@@ -19,7 +19,8 @@ final class ConflictResolverWindows {
             }
         }
 
-        let screen = NSApp.keyWindow?.screen ?? NSScreen.main
+        let workspace = NSApp.keyWindow ?? NSApp.mainWindow
+        let screen = workspace?.screen ?? NSScreen.main
         let available = screen?.visibleFrame.insetBy(dx: 24, dy: 24).size ?? NSSize(width: 1320, height: 900)
         let size = NSSize(width: min(1320, available.width), height: min(860, available.height - 28))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
@@ -30,7 +31,7 @@ final class ConflictResolverWindows {
         window.contentMinSize = NSSize(width: 620, height: 560)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
-        let session = ConflictResolverSession(window: window) { [weak self] in
+        let session = ConflictResolverSession(window: window, workspace: workspace) { [weak self] in
             self?.windows.removeValue(forKey: repository)
         }
         window.delegate = session
@@ -100,7 +101,7 @@ private struct ConflictWorkspace: View {
 
     private func advanceAfterResolution(index: Int) {
         let paths = remaining.filter { $0 != path }
-        if paths.isEmpty { session.close() }
+        if paths.isEmpty { session.finish() }
         else { switchFile(to: paths[min(index, paths.count - 1)]) }
     }
 }
@@ -112,10 +113,12 @@ final class ConflictResolverSession: NSObject, NSWindowDelegate {
     var hasDraft = false
     var confirmingClose = false
     @ObservationIgnored private weak var window: NSWindow?
+    @ObservationIgnored private weak var workspace: NSWindow?
     @ObservationIgnored private let didClose: () -> Void
 
-    init(window: NSWindow, didClose: @escaping () -> Void) {
+    init(window: NSWindow, workspace: NSWindow?, didClose: @escaping () -> Void) {
         self.window = window
+        self.workspace = workspace
         self.didClose = didClose
     }
 
@@ -125,6 +128,17 @@ final class ConflictResolverSession: NSObject, NSWindowDelegate {
 
     func close() {
         window?.close()
+    }
+
+    func finish() {
+        Task { @MainActor [weak window, weak workspace] in
+            guard let window else { return }
+            let returnFocus = NSApp.keyWindow == nil || window.isKeyWindow
+            window.close()
+            if returnFocus, let workspace, workspace.isVisible {
+                workspace.makeKeyAndOrderFront(nil)
+            }
+        }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
