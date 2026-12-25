@@ -75,7 +75,7 @@ struct InteractiveRebaseView: View {
         }
         .background {
             WorkspaceBackdrop(translucent: useMaterial, opaqueFill: Theme.panel,
-                              translucentTitlebar: nil, tintOpacity: 0.48)
+                              translucentTitlebar: nil, tintOpacity: 0.48, showsGradients: false)
         }
         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .environment(\.translucentWorkspace, useMaterial)
