@@ -58,7 +58,6 @@ struct InteractiveRebaseView: View {
                 .padding(.horizontal, 16).padding(.vertical, 12)
             }
         }
-        .ignoresSafeArea(.container, edges: .top)
         .background {
             WorkspaceBackdrop(translucent: useMaterial, opaqueFill: Theme.panel,
                               translucentTitlebar: nil, tintOpacity: 0.48)

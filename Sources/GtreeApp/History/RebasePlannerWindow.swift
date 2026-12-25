@@ -33,19 +33,13 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
         let desired = NSSize(width: max(680, parentSize.width * 0.77), height: max(435, parentSize.height * 0.77))
         let size = NSSize(width: min(desired.width, available?.width ?? desired.width),
                           height: min(desired.height, available?.height ?? desired.height))
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                              styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
-                              backing: .buffered, defer: false, screen: screen)
+        let window = PlannerWindow(contentRect: NSRect(origin: .zero, size: size),
+                                   styleMask: [.resizable], backing: .buffered, defer: false, screen: screen)
         window.title = "Interactive Rebase — " + repository.lastPathComponent
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
         window.appearance = NSAppearance(named: .darkAqua)
         window.tabbingMode = .disallowed
         window.isReleasedWhenClosed = false
         window.contentMinSize = NSSize(width: min(480, size.width), height: min(390, size.height))
-        for control in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            window.standardWindowButton(control)?.isHidden = true
-        }
         self.window = window
         self.workspace = workspace
         self.repository = repository
@@ -102,6 +96,16 @@ final class RebasePlannerWindow: NSObject, NSWindowDelegate {
 
     private func finish() {
         window?.close()
+    }
+
+    private final class PlannerWindow: NSWindow {
+        override var canBecomeKey: Bool { true }
+        override var canBecomeMain: Bool { true }
+
+        override func performClose(_ sender: Any?) {
+            guard delegate?.windowShouldClose?(self) != false else { return }
+            close()
+        }
     }
 }
 
