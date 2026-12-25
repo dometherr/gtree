@@ -10,7 +10,7 @@
 
 - Review staged, unstaged and untracked local changes privately through AI Review in the Changes inspector, with an exact consent preview and a disabled state when there are no changes.
 
-- Reorder and edit a linear range from History with interactive rebase, including native commit-message and conflict stops.
+- Reorder and edit a linear range from History with interactive rebase, using Gtree’s branch-style chooser and paired reorder controls. Includes native commit-message and conflict stops.
 
 - Open History previews and prepare an amend faster by checking Git operation markers together for the current worktree.
 
