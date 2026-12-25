@@ -569,7 +569,7 @@ final class WorkspaceModel: ObservableObject {
         selectFile(change, staged: staged)
     }
 
-    func run(_ action: GitAction, in expectedRepository: URL? = nil) {
+    func run(_ action: GitAction, in expectedRepository: URL? = nil, onSuccess: (() -> Void)? = nil) {
         guard let path = repo?.path, !busy else { return }
         guard expectedRepository == nil || expectedRepository == path else {
             show("The active repository changed. Repeat the operation in the intended repository.", error: true)
@@ -581,6 +581,7 @@ final class WorkspaceModel: ObservableObject {
             do {
                 let result = try await git.perform(path, action)
                 activity.insert(ActivityEntry(command: result.command, output: result.output, success: true), at: 0)
+                onSuccess?()
                 repo = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
                 if case .commit(let committedMessage) = action, message == committedMessage { message = "" }
                 if case .deleteBranch(let plan) = action, ref?.id == plan.reference.id { ref = nil }

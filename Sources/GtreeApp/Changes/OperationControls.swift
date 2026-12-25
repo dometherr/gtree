@@ -13,7 +13,12 @@ struct OperationControls: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text(state.kind.rawValue + " in progress").font(.subheadline.bold())
+                Label {
+                    Text(state.kind.rawValue + " in progress").font(.subheadline.bold())
+                } icon: {
+                    Circle().fill(state.paths.isEmpty ? Theme.accent : Theme.amber)
+                        .frame(width: 6, height: 6).accessibilityHidden(true)
+                }
                 Text(state.originalBranch).lineLimit(1).foregroundStyle(Theme.secondary)
                 if let step = state.step, let total = state.total { Text("\(step) of \(total)") }
                 Spacer()
@@ -28,26 +33,32 @@ struct OperationControls: View {
             } else if state.isEditStop && state.paths.isEmpty {
                 Text("Rebase paused for edits. Stage any changes in Changes, then continue.")
                     .foregroundStyle(Theme.secondary)
-            } else if !state.paths.isEmpty && !showsResolver {
-                Button("Resolve in Changes") { model.navigate(.changes) }
-                    .buttonStyle(SoftButton(minimumHeight: 36)).disabled(model.busy)
             }
             if state.canManage {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        secondaryActions
-                        Spacer(minLength: 10)
-                        continueButton
-                    }
-                    VStack(alignment: .trailing, spacing: 8) {
-                        HStack(spacing: 8) {
-                            secondaryActions
-                            Spacer()
+                Group {
+                    if showsResolver {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 8) {
+                                conflictPicker
+                                skipButton
+                                abortButton
+                                Spacer(minLength: 10)
+                                continueButton
+                            }
+                            VStack(alignment: .trailing, spacing: 8) {
+                                HStack(spacing: 8) {
+                                    conflictPicker
+                                    skipButton
+                                    abortButton
+                                    Spacer(minLength: 0)
+                                }
+                                continueButton
+                            }
                         }
-                        continueButton
+                    } else {
+                        historyActions
                     }
-                }
-                .disabled(model.busy)
+                }.disabled(model.busy)
             }
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
@@ -73,18 +84,70 @@ struct OperationControls: View {
         }
     }
 
-    @ViewBuilder private var secondaryActions: some View {
-        if showsResolver && !state.paths.isEmpty {
-            Menu("Resolve Conflict") {
-                ForEach(state.paths, id: \.self) { path in
-                    Button { conflict = ConflictSelection(path: path) } label: { Text(verbatim: path) }
+    @ViewBuilder private var historyActions: some View {
+        if state.paths.isEmpty {
+            historyEdgeActions
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    abortButton.frame(maxWidth: .infinity, alignment: .leading)
+                    resolveInChanges
+                    historyNextActions.frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                VStack(spacing: 8) {
+                    historyEdgeActions
+                    resolveInChanges
                 }
             }
         }
+    }
+
+    private var historyEdgeActions: some View {
+        HStack(spacing: 8) {
+            abortButton
+            Spacer(minLength: 0)
+            historyNextActions
+        }
+    }
+
+    private var historyNextActions: some View {
+        HStack(spacing: 8) {
+            skipButton
+            continueButton
+        }.fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var resolveInChanges: some View {
+        Button { model.navigate(.changes) } label: {
+            Label("Resolve in Changes", systemImage: "exclamationmark.triangle")
+        }
+        .buttonStyle(SoftButton(active: true, minimumHeight: 36, activeTint: Theme.amber))
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var abortButton: some View {
+        Button("Abort", role: .destructive) { confirmation = .abort }
+            .buttonStyle(SoftButton(active: !showsResolver, minimumHeight: 36, activeTint: Theme.red))
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    @ViewBuilder private var skipButton: some View {
         if state.kind == .rebase {
             Button("Skip Commit") { confirmation = .skip }.buttonStyle(SoftButton(minimumHeight: 36))
+                .fixedSize(horizontal: true, vertical: false)
         }
-        Button("Abort") { confirmation = .abort }.buttonStyle(SoftButton(minimumHeight: 36))
+    }
+
+    @ViewBuilder private var conflictPicker: some View {
+        if !state.paths.isEmpty {
+            ReviewChooser(label: "Resolve Conflict", symbol: "doc.text", options: state.paths,
+                          selection: nil, action: { conflict = ConflictSelection(path: $0) },
+                          searchText: { $0 }, searchPlaceholder: "Search files", compact: false,
+                          minimumHeight: 36) { path in
+                Text(verbatim: path).font(.system(size: 12)).foregroundStyle(Theme.text)
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
     }
 
     private var continueButton: some View {

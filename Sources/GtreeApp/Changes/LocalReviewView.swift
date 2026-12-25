@@ -3,25 +3,40 @@ import SwiftUI
 
 struct LocalReviewButton: View {
     let model: WorkspaceModel
-    let repository: URL
+    let repository: Repository
+    let busy: Bool
     @ObservedObject var connection: AgentConnectionStatus
     @State private var showing = false
 
+    private var hasCandidates: Bool {
+        repository.changes.contains(where: \.supportsLineActions)
+    }
+
+    private var unavailable: String? {
+        if repository.changes.isEmpty { return "There are no local changes to review." }
+        if !hasCandidates { return "There are no eligible local changes to review." }
+        if !connection.connected { return "Connect ChatGPT to review local changes." }
+        if busy { return "Wait for the current Git action to finish." }
+        return nil
+    }
+
     var body: some View {
-        Group {
-            if connection.connected {
-                Button { showing = true } label: { Label("AI Review", systemImage: "sparkles") }
-            } else {
-                SetupSettingsButton(section: .agent) {
-                    Label("Set Up AI Review", systemImage: "sparkles")
-                }
-                .help("Connect ChatGPT to review current local changes")
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            if hasCandidates && !connection.connected {
+                SetupSettingsButton(section: .agent) { Text("Connect ChatGPT") }
+                    .buttonStyle(SoftButton(compact: true))
+                    .accessibilityHint("Opens AI Agent settings")
             }
+            Button { showing = true } label: { Label("AI Review", systemImage: "sparkles") }
+                .buttonStyle(SoftButton(active: unavailable == nil))
+                .disabled(unavailable != nil)
+                .help(unavailable ?? "Review local changes with ChatGPT")
+                .accessibilityHint(unavailable ?? "Previews the changes before sending them")
         }
-        .buttonStyle(SoftButton(active: true))
         .sheet(isPresented: $showing) {
-            LocalReviewView(repository: repository, git: model.git, connection: connection) {
-                model.repo?.path == repository && model.tab == .changes && connection.connected
+            LocalReviewView(repository: repository.path, git: model.git, connection: connection) {
+                model.repo?.path == repository.path && model.tab == .changes && connection.connected
             }
         }
     }
