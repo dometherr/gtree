@@ -71,6 +71,7 @@ struct SelectedFile: Equatable {
 @MainActor
 final class WorkspaceModel: ObservableObject {
     let git = GitService()
+    let conflictWindows = ConflictResolverWindows()
     let hosting = HostingAccountService()
     let agentConnection = AgentConnectionStatus()
     lazy var setupAgent = PrivateAgentReview(connection: agentConnection)
@@ -364,11 +365,38 @@ final class WorkspaceModel: ObservableObject {
         Task {
             defer { busy = false }
             do {
-                repo = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
-                if let commit, !(repo?.commits.contains(where: { $0.id == commit.id }) ?? false) { selectWorktree() }
-                else if let selectedFile { updateSelectedFile(selectedFile) }
+                try await refreshRepository(path)
             } catch { show(error.localizedDescription, error: true) }
         }
+    }
+
+    func resolveConflict(in path: URL, snapshot: ConflictSnapshot, text: String?) async throws -> ConflictResolutionOutcome {
+        guard repo?.path == path, !busy else {
+            throw ConflictResolverError.inactiveWorktree
+        }
+        busy = true
+        repositoryGeneration = UUID()
+        defer { busy = false }
+        let outcome: Result<ConflictResolutionOutcome, Error>
+        do {
+            outcome = .success(try await git.resolveConflict(path, snapshot: snapshot, text: text))
+        } catch {
+            outcome = .failure(error)
+        }
+        do {
+            try await refreshRepository(path)
+        } catch {
+            show("Could not refresh the worktree. Refresh to check the latest Git state.", error: true)
+        }
+        return try outcome.get()
+    }
+
+    private func refreshRepository(_ path: URL) async throws {
+        let updated = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
+        guard repo?.path == path else { return }
+        repo = updated
+        if let commit, !updated.commits.contains(where: { $0.id == commit.id }) { selectWorktree() }
+        else if let selectedFile { updateSelectedFile(selectedFile) }
     }
 
     func select(_ item: Commit) {
