@@ -5,8 +5,6 @@ import SwiftUI
 struct BranchComparisonView: View {
     @ObservedObject var model: WorkspaceModel
     let repository: Repository
-    @State private var sourceID = ""
-    @State private var targetID = ""
     @State private var refresh = UUID()
     @State private var comparison: BranchComparison?
     @State private var selectedFile: CommitFile?
@@ -26,26 +24,22 @@ struct BranchComparisonView: View {
     @State private var selectedLines: Set<Int> = []
     @State private var scrollCache = DiffScrollCache()
 
-    private var branches: [Ref] {
-        let remoteHeads = Set(repository.remotes.map { "refs/remotes/\($0)/HEAD" })
-        return repository.refs.filter { $0.kind == "local" || ($0.kind == "remote" && !remoteHeads.contains($0.id)) }
-    }
-
-    private var comparisonKey: String {
-        [sourceID, targetID, branches.first { $0.id == sourceID }?.commit ?? "",
-         branches.first { $0.id == targetID }?.commit ?? "", refresh.uuidString].joined(separator: "|")
-    }
-
     private var fileKey: String {
         [comparison?.targetCommit ?? "", comparison?.sourceCommit ?? "", selectedFile?.id ?? ""].joined(separator: "|")
     }
 
     var body: some View {
-        GeometryReader { geometry in
+        let branches = BranchComparisonSelection.branches(in: repository)
+        let selection = model.comparisonSelection(for: repository, branches: branches)
+        let source = branches.first { $0.id == selection.sourceID }
+        let target = branches.first { $0.id == selection.targetID }
+        let comparisonKey = [source?.id ?? "", target?.id ?? "", source?.commit ?? "", target?.commit ?? "",
+                             refresh.uuidString].joined(separator: "|")
+        return GeometryReader { geometry in
             let showFiles = filesVisible && geometry.size.width >= 680
             let width = min(max(180, fileWidth), geometry.size.width * 0.4)
             VStack(spacing: 9) {
-                Panel { header }
+                Panel { header(selection: selection, branches: branches) }
                 HStack(spacing: 0) {
                     if showFiles {
                         Panel { fileList }.frame(width: width)
@@ -56,22 +50,11 @@ struct BranchComparisonView: View {
                 }
             }
         }
-        .onChange(of: model.comparisonRequest, initial: true) { _, request in
-            if let request, request.repository == repository.path {
-                sourceID = request.sourceID
-            } else if sourceID.isEmpty {
-                sourceID = branches.first { $0.kind == "local" && $0.name == repository.branch }?.id ?? branches.first?.id ?? ""
-            }
-            if targetID.isEmpty || targetID == sourceID {
-                targetID = branches.first { $0.id != sourceID && $0.kind == "local" && $0.name == "main" }?.id
-                    ?? branches.first { $0.id != sourceID }?.id ?? ""
-            }
-        }
-        .task(id: comparisonKey) { await loadComparison() }
+        .task(id: comparisonKey) { await loadComparison(source: source, target: target) }
         .task(id: fileKey) { await loadFile() }
     }
 
-    private var header: some View {
+    private func header(selection: BranchComparisonSelection, branches: [Ref]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("Compare branches", systemImage: "arrow.left.arrow.right")
@@ -82,14 +65,20 @@ struct BranchComparisonView: View {
                 GlyphButton(symbol: "arrow.clockwise", label: "Refresh comparison") { refresh = UUID() }
             }
             HStack(alignment: .bottom, spacing: 12) {
-                branchField("Source · after", selection: $sourceID, excluding: targetID)
-                GlyphButton(symbol: "arrow.left.arrow.right", label: "Swap source and target") {
-                    let previous = sourceID
-                    sourceID = targetID
-                    targetID = previous
+                branchField("Source · after", selection: selection.sourceID, excluding: selection.targetID,
+                            branches: branches) { id in
+                    model.updateComparisonSelection(in: repository.path) { $0.selectSource(id) }
                 }
-                .disabled(sourceID.isEmpty || targetID.isEmpty)
-                branchField("Target · before", selection: $targetID, excluding: sourceID)
+                GlyphButton(symbol: "arrow.left.arrow.right", label: "Swap source and target") {
+                    model.updateComparisonSelection(in: repository.path) {
+                        $0 = BranchComparisonSelection(sourceID: selection.targetID, targetID: selection.sourceID)
+                    }
+                }
+                .disabled(selection.sourceID == nil || selection.targetID == nil)
+                branchField("Target · before", selection: selection.targetID, excluding: selection.sourceID,
+                            branches: branches) { id in
+                    model.updateComparisonSelection(in: repository.path) { $0.selectTarget(id) }
+                }
             }
             if let comparison {
                 HStack(spacing: 12) {
@@ -107,15 +96,15 @@ struct BranchComparisonView: View {
         }.padding(14)
     }
 
-    private func branchField(_ title: String, selection: Binding<String>, excluding other: String) -> some View {
-        let choices = branches
-        let indexed = Dictionary(uniqueKeysWithValues: choices.map { ($0.id, $0) })
+    private func branchField(_ title: String, selection: String?, excluding other: String?,
+                             branches: [Ref], action: @escaping (String) -> Void) -> some View {
+        let indexed = Dictionary(uniqueKeysWithValues: branches.map { ($0.id, $0) })
+        let name = selection.flatMap { indexed[$0]?.name }
         return VStack(alignment: .leading, spacing: 5) {
             SectionTitle(text: title)
-            ReviewChooser(label: indexed[selection.wrappedValue]?.name ?? "Choose branch",
-                          symbol: "arrow.triangle.branch", options: choices.filter { $0.id != other }.map(\.id),
-                          selection: selection.wrappedValue.isEmpty ? nil : selection.wrappedValue,
-                          action: { selection.wrappedValue = $0 },
+            ReviewChooser(label: name ?? "Choose branch",
+                          symbol: "arrow.triangle.branch", options: branches.filter { $0.id != other }.map(\.id),
+                          selection: selection, action: action,
                           searchText: { id in indexed[id]?.name ?? id }, expanded: true) { id in
                 if let branch = indexed[id] {
                     HStack {
@@ -126,7 +115,7 @@ struct BranchComparisonView: View {
                 }
             }
             .accessibilityLabel(title)
-            .accessibilityValue(indexed[selection.wrappedValue]?.name ?? "No branch selected")
+            .accessibilityValue(name ?? "No branch selected")
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -190,14 +179,13 @@ struct BranchComparisonView: View {
         }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func loadComparison() async {
+    private func loadComparison(source: Ref?, target: Ref?) async {
         guard !Task.isCancelled else { return }
         comparison = nil
         selectedFile = nil
         error = nil
         loading = false
-        guard let source = branches.first(where: { $0.id == sourceID }),
-              let target = branches.first(where: { $0.id == targetID }), source.id != target.id else { return }
+        guard let source, let target, source.id != target.id else { return }
         loading = true
         defer { if !Task.isCancelled { loading = false } }
         do {

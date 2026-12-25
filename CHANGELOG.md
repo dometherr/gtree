@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Show the source branch on the left and the target branch on the right in Compare.
+- Show Source on the left and Target on the right in Compare. Default Target to main and remember branch selections when switching views.
 
 - Show a pointing-hand cursor and close-positioned Gtree action tooltips on icon-only controls, including the floating dock, with keyboard and accessibility support.
 
