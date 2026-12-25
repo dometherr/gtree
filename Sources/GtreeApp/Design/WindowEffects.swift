@@ -15,7 +15,7 @@ extension EnvironmentValues {
 struct WorkspaceBackdrop: View {
     let translucent: Bool
     var opaqueFill = Theme.window
-    var translucentTitlebar = true
+    var translucentTitlebar: Bool? = true
 
     var body: some View {
         ZStack {
@@ -36,7 +36,7 @@ struct WorkspaceBackdrop: View {
 
 private struct WindowMaterialView: NSViewRepresentable {
     let enabled: Bool
-    let translucentTitlebar: Bool
+    let translucentTitlebar: Bool?
 
     func makeNSView(context: Context) -> MaterialView {
         let view = MaterialView()
@@ -57,7 +57,7 @@ private struct WindowMaterialView: NSViewRepresentable {
 
     final class MaterialView: NSVisualEffectView {
         var enabled = true
-        var translucentTitlebar = true
+        var translucentTitlebar: Bool? = true
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -71,9 +71,8 @@ private struct WindowMaterialView: NSViewRepresentable {
             let background: NSColor = enabled ? .clear : NSColor(srgbRed: 0.047, green: 0.051, blue: 0.063, alpha: 1)
             if window.isOpaque != !enabled { window.isOpaque = !enabled }
             if window.backgroundColor != background { window.backgroundColor = background }
-            let transparentTitlebar = enabled && translucentTitlebar
-            if window.titlebarAppearsTransparent != transparentTitlebar {
-                window.titlebarAppearsTransparent = transparentTitlebar
+            if let translucentTitlebar, window.titlebarAppearsTransparent != (enabled && translucentTitlebar) {
+                window.titlebarAppearsTransparent = enabled && translucentTitlebar
             }
             if !window.hasShadow { window.hasShadow = true }
         }

@@ -21,13 +21,18 @@ final class ConflictResolverWindows {
 
         let workspace = NSApp.keyWindow ?? NSApp.mainWindow
         let screen = workspace?.screen ?? NSScreen.main
-        let available = screen?.visibleFrame.insetBy(dx: 24, dy: 24).size ?? NSSize(width: 1320, height: 900)
-        let size = NSSize(width: min(1320, available.width), height: min(860, available.height - 28))
+        let available = screen?.visibleFrame.insetBy(dx: 24, dy: 24)
+        let size = NSSize(width: min(1320, available?.width ?? 1320), height: min(860, available?.height ?? 860))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false, screen: screen)
         window.appearance = NSAppearance(named: .darkAqua)
         window.title = "Resolve Conflicts — " + repository.lastPathComponent
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        for control in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            window.standardWindowButton(control)?.isHidden = true
+        }
         window.contentMinSize = NSSize(width: 620, height: 560)
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
@@ -40,7 +45,12 @@ final class ConflictResolverWindows {
                               session: session, openAgentSettings: openAgentSettings)
         )
         window.setContentSize(size)
-        window.center()
+        if let available {
+            window.setFrameOrigin(NSPoint(x: available.midX - window.frame.width / 2,
+                                          y: available.midY - window.frame.height / 2))
+        } else {
+            window.center()
+        }
         windows[repository] = (window, session, operation)
         window.makeKeyAndOrderFront(nil)
     }
