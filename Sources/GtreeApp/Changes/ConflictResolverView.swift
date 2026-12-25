@@ -153,8 +153,9 @@ struct ConflictResolverView: View {
                         operationContext(operation)
                     }
                 }
+                .layoutPriority(1)
                 WindowDragRegion()
-                    .frame(minWidth: 32, maxWidth: .infinity)
+                    .frame(minWidth: 84, maxWidth: .infinity)
                     .frame(height: 54)
                     .accessibilityHidden(true)
             }
