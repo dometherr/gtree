@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show the source branch on the left and the target branch on the right in Compare.
+
 - Show a pointing-hand cursor and close-positioned Gtree action tooltips on icon-only controls, including the floating dock, with keyboard and accessibility support.
 
 - Request a conflict suggestion from the right end of the resolver’s file toolbar after reviewing the exact text to send, then decide whether to copy the suggestion into the result editor.
