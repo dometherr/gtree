@@ -76,7 +76,7 @@ struct ConflictResolverView: View {
         }
         .frame(minWidth: 620, idealWidth: 1320, maxWidth: .infinity,
                minHeight: 560, idealHeight: 860, maxHeight: .infinity)
-        .background { WorkspaceBackdrop(translucent: translucent, opaqueFill: Theme.panel) }
+        .background { WorkspaceBackdrop(translucent: translucent, opaqueFill: Theme.panel, translucentTitlebar: false) }
         .environment(\.translucentWorkspace, translucent)
         .preferredColorScheme(.dark)
         .task { await load() }
