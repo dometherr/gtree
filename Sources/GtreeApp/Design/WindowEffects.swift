@@ -15,11 +15,12 @@ extension EnvironmentValues {
 struct WorkspaceBackdrop: View {
     let translucent: Bool
     var opaqueFill = Theme.window
+    var translucentTitlebar = true
 
     var body: some View {
         ZStack {
             if translucent {
-                WindowMaterialView(enabled: true)
+                WindowMaterialView(enabled: true, translucentTitlebar: translucentTitlebar)
                 Theme.window.opacity(0.40)
                 LinearGradient(colors: [Color.white.opacity(0.035), .clear, Color.black.opacity(0.11)],
                     startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -27,7 +28,7 @@ struct WorkspaceBackdrop: View {
                     startRadius: 20, endRadius: 650)
             } else {
                 opaqueFill
-                WindowMaterialView(enabled: false).opacity(0.001)
+                WindowMaterialView(enabled: false, translucentTitlebar: translucentTitlebar).opacity(0.001)
             }
         }.ignoresSafeArea().allowsHitTesting(false)
     }
@@ -35,6 +36,7 @@ struct WorkspaceBackdrop: View {
 
 private struct WindowMaterialView: NSViewRepresentable {
     let enabled: Bool
+    let translucentTitlebar: Bool
 
     func makeNSView(context: Context) -> MaterialView {
         let view = MaterialView()
@@ -43,16 +45,19 @@ private struct WindowMaterialView: NSViewRepresentable {
         view.state = enabled ? .active : .followsWindowActiveState
         view.appearance = NSAppearance(named: .darkAqua)
         view.enabled = enabled
+        view.translucentTitlebar = translucentTitlebar
         return view
     }
 
     func updateNSView(_ view: MaterialView, context: Context) {
         view.enabled = enabled
+        view.translucentTitlebar = translucentTitlebar
         view.configureWindow()
     }
 
     final class MaterialView: NSVisualEffectView {
         var enabled = true
+        var translucentTitlebar = true
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -66,7 +71,10 @@ private struct WindowMaterialView: NSViewRepresentable {
             let background: NSColor = enabled ? .clear : NSColor(srgbRed: 0.047, green: 0.051, blue: 0.063, alpha: 1)
             if window.isOpaque != !enabled { window.isOpaque = !enabled }
             if window.backgroundColor != background { window.backgroundColor = background }
-            if window.titlebarAppearsTransparent != enabled { window.titlebarAppearsTransparent = enabled }
+            let transparentTitlebar = enabled && translucentTitlebar
+            if window.titlebarAppearsTransparent != transparentTitlebar {
+                window.titlebarAppearsTransparent = transparentTitlebar
+            }
             if !window.hasShadow { window.hasShadow = true }
         }
     }
