@@ -17,6 +17,8 @@
 - Open History previews and prepare an amend faster by checking Git operation markers together for the current worktree.
 
 - Open a movable resolver directly from Changes. Drag its Gtree header, switch unresolved files, browse reference versions in a 40/60 split with Result, and jump between conflict regions. Resolve Conflict saves and stages the selected file once the result is free of conflict markers or removal is confirmed. Continue remains a separate action. Operation details sit at the upper right, and the AI action stays disabled while the next file loads.
+- Reopen an existing resolver on the selected conflict from Changes. Confirm before quitting with an unsaved result draft.
+
 - See the active branch, incoming revision and unresolved count in the Changes operation banner, with a destructive Abort treatment in both Changes and History.
 
 - Use the Amend Last Commit checkbox and inline preview in the Changes composer to amend the latest commit with a message, staged changes, or both.
