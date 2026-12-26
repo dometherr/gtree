@@ -8,6 +8,9 @@ struct ReviewLineMarker: Equatable {
     enum Status: Equatable { case open, resolved, privateNote }
     let count: Int
     let status: Status
+    static let width: CGFloat = 36
+    static let height: CGFloat = 22
+    static let radius: CGFloat = 6
 
     init(count: Int, status: Status = .open) {
         self.count = count
@@ -33,11 +36,26 @@ struct ReviewLineMarker: Equatable {
         status == .privateNote ? Color(red: 0.73, green: 0.64, blue: 0.98) : Theme.accent
     }
 
+    var countText: String { count > 9 ? "9+" : String(count) }
+
+    func actionTitle(expanded: Bool) -> String {
+        "\(expanded ? "Hide" : "Show") \(status == .privateNote ? "private line notes" : "line discussions")"
+    }
+
+    func actionLabel(expanded: Bool, location: String) -> String {
+        "\(actionTitle(expanded: expanded)) · \(location) · \(label)"
+    }
+
+    static func frame(x: CGFloat, rowY: CGFloat, rowHeight: CGFloat) -> CGRect {
+        let height = min(Self.height, rowHeight)
+        return CGRect(x: x, y: rowY + (rowHeight - height) / 2, width: width, height: height)
+    }
+
     var label: String {
         switch status {
-        case .open: "\(count) line discussions, open"
-        case .resolved: "\(count) resolved discussions"
-        case .privateNote: "\(count) line notes, private AI"
+        case .open: "\(count) open \(count == 1 ? "discussion" : "discussions")"
+        case .resolved: "\(count) resolved \(count == 1 ? "discussion" : "discussions")"
+        case .privateNote: "\(count) private AI \(count == 1 ? "note" : "notes")"
         }
     }
 }

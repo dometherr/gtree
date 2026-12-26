@@ -303,16 +303,27 @@ struct SplitDiffView: View {
             .overlay(alignment: .topLeading) {
                 if showGutter, let line, let count = (old ? oldReviewMarkers : newReviewMarkers)[line.id], let onReviewMarker {
                     let marker = (old ? oldMarkerStyles : newMarkerStyles)[line.id] ?? ReviewLineMarker(count: count)
+                    let expanded = ((old ? oldReviewThreads : newReviewThreads)[line.id]?.isEmpty == false)
+                    let number = old ? line.oldNumber : line.newNumber
+                    let location = "\(old ? "Before" : "After") line \(number.map(String.init) ?? "")"
+                    let shape = RoundedRectangle(cornerRadius: ReviewLineMarker.radius)
                     Button { onReviewMarker(line.id, old) } label: {
-                        HStack(spacing: 2) {
-                            Image(systemName: marker.symbol).font(.system(size: 11, weight: .semibold))
-                            if count > 1 { Text(count > 9 ? "9+" : String(count)).font(.system(size: 8, weight: .semibold)) }
+                        HStack(spacing: 3) {
+                            Image(systemName: marker.symbol).font(.system(size: 12, weight: .semibold))
+                            Text(marker.countText).font(.system(size: 9, weight: .semibold, design: .monospaced))
                         }
                         .foregroundStyle(marker.color)
-                        .frame(width: 37, height: 25).contentShape(Rectangle())
-                        .background(marker.color.opacity(0.20), in: RoundedRectangle(cornerRadius: 5))
-                    }.buttonStyle(InteractiveStyle(radius: 5)).padding(.leading, 2)
-                        .iconAction("Expand or collapse line discussions", accessibilityLabel: marker.label)
+                        .frame(width: ReviewLineMarker.width, height: ReviewLineMarker.height)
+                        .background {
+                            shape.fill(Theme.panelRaised)
+                            shape.fill(marker.color.opacity(expanded ? 0.24 : 0.12))
+                        }
+                        .overlay { shape.strokeBorder(marker.color.opacity(expanded ? 0.76 : 0.52)).allowsHitTesting(false) }
+                        .frame(width: 40, height: 25)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(InteractiveStyle(radius: ReviewLineMarker.radius))
+                        .iconAction(marker.actionTitle(expanded: expanded),
+                                    accessibilityLabel: marker.actionLabel(expanded: expanded, location: location))
                 }
             }
             .contextMenu {

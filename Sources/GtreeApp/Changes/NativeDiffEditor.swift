@@ -294,7 +294,7 @@ final class DiffTextView: NSTextView {
     var fixedGutter = false
     var reviewMarkers: [Int: Int] = [:] {
         didSet {
-            if reviewMarkers != oldValue { reviewTooltip.removeFromSuperview() }
+            if reviewMarkers != oldValue { clearReviewHover() }
         }
     }
     var markerStyles: [Int: ReviewLineMarker] = [:]
@@ -305,6 +305,9 @@ final class DiffTextView: NSTextView {
         }
     }
     private let reviewTooltip = TooltipAnchor()
+    private var hoveredReviewLine: Int? {
+        didSet { if oldValue != hoveredReviewLine { needsDisplay = true } }
+    }
     private var reviewTracking: NSTrackingArea?
 
     func updateDiscussionWidth(viewportWidth: CGFloat) {
@@ -419,14 +422,14 @@ final class DiffTextView: NSTextView {
     @objc private func clipBoundsChanged(_ notification: Notification) {
         if fixedGutter { needsDisplay = true }
         positionDiscussionSections()
-        if reviewTooltip.superview != nil { reviewTooltip.removeFromSuperview() }
+        clearReviewHover()
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let reviewTracking { removeTrackingArea(reviewTracking); self.reviewTracking = nil }
         guard onReviewMarker != nil else {
-            reviewTooltip.removeFromSuperview()
+            clearReviewHover()
             return
         }
         let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .inVisibleRect,
@@ -439,32 +442,30 @@ final class DiffTextView: NSTextView {
         super.mouseMoved(with: event)
         let point = convert(event.locationInWindow, from: nil)
         guard let row = reviewRow(at: point), let count = reviewMarkers[row.line.id],
-              let layout = layoutManager, let container = textContainer else {
-            if reviewTooltip.superview != nil { reviewTooltip.removeFromSuperview() }
+              let badge = reviewMarkerFrame(for: row) else {
+            clearReviewHover()
             return
         }
-        let glyph = layout.glyphIndexForCharacter(at: row.range.location)
-        let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        let x = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + container.lineFragmentPadding
+        hoveredReviewLine = row.line.id
         let marker = markerStyles[row.line.id] ?? ReviewLineMarker(count: count)
-        let badge = markerRect(marker, x: x, y: fragment.minY + textContainerOrigin.y, height: fragment.height)
-        // Keep tracking across the entire clickable portion of the gutter row.
-        let hit = NSRect(x: visibleRect.minX, y: fragment.minY + textContainerOrigin.y,
-                         width: max(0, (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 43 - visibleRect.minX),
-                         height: fragment.height)
-        if reviewTooltip.frame != hit || reviewTooltip.superview == nil {
+        if reviewTooltip.frame != badge || reviewTooltip.superview == nil {
             reviewTooltip.removeFromSuperview()
-            reviewTooltip.frame = hit
+            reviewTooltip.frame = badge
             addSubview(reviewTooltip)
         }
-        reviewTooltip.placementRect = convert(badge, to: reviewTooltip)
-        reviewTooltip.update(text: "Show line discussions · \(marker.label)", enabled: true, focused: false, pointerInside: false)
+        reviewTooltip.update(text: marker.actionTitle(expanded: reviewThreads[row.line.id]?.isEmpty == false),
+                             enabled: true, focused: false, pointerInside: false)
         reviewTooltip.trackPointer(at: event.locationInWindow)
     }
 
     override func mouseExited(with event: NSEvent) {
-        reviewTooltip.removeFromSuperview()
+        clearReviewHover()
         super.mouseExited(with: event)
+    }
+
+    private func clearReviewHover() {
+        hoveredReviewLine = nil
+        if reviewTooltip.superview != nil { reviewTooltip.removeFromSuperview() }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -508,26 +509,31 @@ final class DiffTextView: NSTextView {
             }
             if let count = reviewMarkers[row.line.id] {
                 let marker = markerStyles[row.line.id] ?? ReviewLineMarker(count: count)
-                drawMarker(marker, x: x, y: y, height: fragment.height)
+                let badge = ReviewLineMarker.frame(x: x - 2, rowY: y, rowHeight: fragment.height)
+                drawMarker(marker, in: badge, expanded: reviewThreads[row.line.id]?.isEmpty == false,
+                           hovered: hoveredReviewLine == row.line.id)
             }
         }
     }
 
-    private func drawMarker(_ marker: ReviewLineMarker, x: CGFloat, y: CGFloat, height: CGFloat) {
+    private func drawMarker(_ marker: ReviewLineMarker, in badge: NSRect, expanded: Bool, hovered: Bool) {
         let color = NSColor(marker.color)
-        let badge = markerRect(marker, x: x, y: y, height: height)
-        color.withAlphaComponent(0.20).setFill()
-        NSBezierPath(roundedRect: badge, xRadius: 5, yRadius: 5).fill()
-        if let image = NSImage(systemSymbolName: marker.symbol, accessibilityDescription: marker.label)?
+        let radius = ReviewLineMarker.radius
+        let shape = NSBezierPath(roundedRect: badge, xRadius: radius, yRadius: radius)
+        NSColor(Theme.panelRaised).setFill()
+        shape.fill()
+        color.withAlphaComponent(hovered ? 0.34 : expanded ? 0.24 : 0.12).setFill()
+        shape.fill()
+        color.withAlphaComponent(hovered ? 0.96 : expanded ? 0.76 : 0.52).setStroke()
+        NSBezierPath(roundedRect: badge.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius).stroke()
+        if let image = NSImage(systemSymbolName: marker.symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [color]))) {
             image.draw(in: NSRect(x: badge.minX + 5, y: badge.midY - 6, width: 12, height: 12),
                        from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
-        if marker.count > 1 {
-            ((marker.count > 9 ? "9+" : String(marker.count)) as NSString)
-                .draw(at: NSPoint(x: badge.minX + 19, y: badge.midY - 5),
-                      withAttributes: [.font: NSFont.systemFont(ofSize: 8, weight: .semibold), .foregroundColor: color])
-        }
+        let font = NSFont.monospacedSystemFont(ofSize: 9, weight: .semibold)
+        (marker.countText as NSString).draw(at: NSPoint(x: badge.minX + 20, y: badge.midY - (font.ascender - font.descender) / 2),
+                                           withAttributes: [.font: font, .foregroundColor: color])
     }
 
     func selectedLineIDs() -> Set<Int> {
@@ -561,18 +567,42 @@ final class DiffTextView: NSTextView {
         else { setSelectedRanges(ranges, affinity: .downstream, stillSelecting: false) }
     }
 
-    private func markerRect(_ marker: ReviewLineMarker, x: CGFloat, y: CGFloat, height: CGFloat) -> NSRect {
-        NSRect(x: x - 2, y: y + (height - 20) / 2, width: marker.count > 1 ? 34 : 22, height: 20)
+    func reviewMarkerFrame(for row: NativeDiffEditor.RenderedLine) -> NSRect? {
+        guard let layout = layoutManager, let container = textContainer else { return nil }
+        let glyph = layout.glyphIndexForCharacter(at: row.range.location)
+        let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let x = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + container.lineFragmentPadding - 2
+        return ReviewLineMarker.frame(x: x, rowY: fragment.minY + textContainerOrigin.y, rowHeight: fragment.height)
     }
 
-    private func reviewRow(at point: NSPoint) -> NativeDiffEditor.RenderedLine? {
-        let markerEdge = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 43
-        guard !source, onReviewMarker != nil, !reviewMarkers.isEmpty, point.x <= markerEdge,
+    func reviewRow(at point: NSPoint) -> NativeDiffEditor.RenderedLine? {
+        guard !source, onReviewMarker != nil, !reviewMarkers.isEmpty,
+              point.x <= (fixedGutter ? visibleRect.minX : 0) + gutterWidth,
               visibleRect.contains(point) else { return nil }
         let character = characterIndexForInsertion(at: NSPoint(x: textContainerOrigin.x + 5, y: point.y))
-        guard character >= 0, let row = rows(intersecting: NSRange(location: character, length: 1)).first,
-              reviewMarkers[row.line.id] != nil else { return nil }
+        guard character != NSNotFound, let row = rows(intersecting: NSRange(location: character, length: 1)).first,
+              reviewMarkers[row.line.id] != nil, reviewMarkerFrame(for: row)?.contains(point) == true else { return nil }
         return row
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        let existing = super.accessibilityCustomActions()
+        let location = selectedRange().location
+        guard !source, onReviewMarker != nil, location != NSNotFound,
+              let line = rows(intersecting: NSRange(location: location, length: 1)).first?.line,
+              let count = reviewMarkers[line.id] else { return existing }
+        let marker = markerStyles[line.id] ?? ReviewLineMarker(count: count)
+        let lineNumber = line.newNumber ?? line.oldNumber
+        let label = marker.actionLabel(expanded: reviewThreads[line.id]?.isEmpty == false,
+                                       location: lineNumber.map { "Line \($0)" } ?? "Selected line")
+        let action = NSAccessibilityCustomAction(name: label) { [weak self] in
+            guard let self, let activate = onReviewMarker, reviewMarkers[line.id] != nil,
+                  selectedRange().location != NSNotFound,
+                  rows(intersecting: NSRange(location: selectedRange().location, length: 1)).first?.line.id == line.id else { return false }
+            activate(line.id)
+            return true
+        }
+        return (existing ?? []) + [action]
     }
 
     override func mouseDown(with event: NSEvent) {

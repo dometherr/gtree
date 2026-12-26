@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Open discussions and reply directly beneath the marked row in unified and split review diffs.
+- Find discussion badges with visible counts in unified and split review diffs. Open a thread and reply beneath its code row.
+
+- Keep the dismiss button close to short workspace and review notices while longer notices wrap.
 
 - Delete an exact local tag from References after confirming the repository and tag object.
 

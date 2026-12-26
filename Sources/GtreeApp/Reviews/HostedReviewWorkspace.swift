@@ -104,18 +104,13 @@ struct HostedReviewWorkspace: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if let notice = model.notice {
-                HStack(alignment: .center, spacing: 8) {
-                    Image(systemName: model.failed ? "exclamationmark.circle" : "checkmark.circle.fill")
-                        .foregroundStyle(model.failed ? Theme.red : Theme.accent)
-                    Text(notice).font(.system(size: 12)).foregroundStyle(Theme.text)
-                        .lineLimit(4).fixedSize(horizontal: false, vertical: true)
-                    GlyphButton(symbol: "xmark", label: "Dismiss review notification") { model.notice = nil }
+                WorkspaceNoticeContent(message: notice, failed: model.failed, dismissLabel: "Dismiss review notification") {
+                    model.notice = nil
                 }
-                .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 3)
-                .frame(maxWidth: 420, alignment: .leading)
                 .background(Theme.canvas.opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border, lineWidth: 1).allowsHitTesting(false))
                 .shadow(color: .black.opacity(0.25), radius: 12, y: 3)
+                .frame(maxWidth: 420, alignment: .trailing)
                 .padding(12)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }

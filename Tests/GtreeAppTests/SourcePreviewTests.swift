@@ -45,6 +45,20 @@ struct SourcePreviewTests {
         #expect(textContainer.containerSize.width == max(80, scroll.contentSize.width - 2 * editor.textContainerInset.width))
     }
 
+    @Test func noticeFitsShortTextAndWrapsLongTextWithinTheProposedWidth() {
+        let short = NSHostingController(rootView: WorkspaceNoticeContent(
+            message: "Reply added", failed: false, dismissLabel: "Dismiss", dismiss: {}))
+        let long = NSHostingController(rootView: WorkspaceNoticeContent(
+            message: String(repeating: "A longer notice needs room to wrap. ", count: 6),
+            failed: false, dismissLabel: "Dismiss", dismiss: {}))
+        let shortSize = short.sizeThatFits(in: NSSize(width: 420, height: 300))
+        let wideSize = long.sizeThatFits(in: NSSize(width: 420, height: 300))
+        let narrowSize = long.sizeThatFits(in: NSSize(width: 180, height: 300))
+        #expect(shortSize.width > 0 && shortSize.width < 210)
+        #expect(wideSize.width <= 420 && wideSize.width > shortSize.width)
+        #expect(narrowSize.width <= 180 && narrowSize.height > shortSize.height)
+    }
+
     @Test func lineMarkerDistinguishesOpenResolvedAndPrivateNotes() {
         let anchor = HostedLineAnchor(path: "sample.swift", side: .new, line: 3)
         func thread(_ resolved: Bool) -> InlineReviewItem {
@@ -59,6 +73,39 @@ struct SourcePreviewTests {
         #expect(mixed.count == 2)
         #expect(mixed.status == .open)
         #expect(ReviewLineMarker(items: [thread(true), note]).status == .privateNote)
+    }
+
+    @Test func unifiedDiscussionMarkerUsesItsVisibleBoundsAndOffersAnAccessibilityAction() throws {
+        let lines = [
+            DiffLine(id: 1, text: "marked code", oldNumber: nil, newNumber: 3, kind: .addition),
+            DiffLine(id: 2, text: "ordinary code", oldNumber: 3, newNumber: 4, kind: .context)
+        ]
+        let rendered = NativeDiffEditor.render(lines, source: false, syntax: nil,
+                                               reviewMarkers: [1: 1], showReviewGutter: true)
+        let editor = DiffTextView(frame: NSRect(x: 0, y: 0, width: 500, height: 200))
+        editor.textContainerInset = NSSize(width: 12, height: 10)
+        editor.lineRanges = rendered.ranges
+        editor.gutterWidth = rendered.gutterWidth
+        editor.reviewMarkers = [1: 1]
+        editor.textStorage?.setAttributedString(rendered.text)
+        var activated: [Int] = []
+        editor.onReviewMarker = { activated.append($0) }
+
+        let badge = try #require(editor.reviewMarkerFrame(for: rendered.ranges[0]))
+        #expect(editor.reviewRow(at: NSPoint(x: badge.midX, y: badge.midY))?.line.id == 1)
+        #expect(editor.reviewRow(at: NSPoint(x: badge.minX - 1, y: badge.midY)) == nil)
+        #expect(editor.reviewRow(at: NSPoint(x: badge.maxX + 1, y: badge.midY)) == nil)
+        let next = try #require(editor.reviewMarkerFrame(for: rendered.ranges[1]))
+        #expect(editor.reviewRow(at: NSPoint(x: next.midX, y: next.midY)) == nil)
+
+        editor.selectLines([1])
+        let action = try #require(editor.accessibilityCustomActions()?.last)
+        #expect(action.name.contains("Show line discussions · Line 3"))
+        #expect(action.handler?() == true)
+        #expect(activated == [1])
+        editor.selectLines([2])
+        #expect(action.handler?() == false)
+        #expect(editor.accessibilityCustomActions()?.isEmpty != false)
     }
 
     @Test func inlineDiscussionFollowsAnchorWithoutBecomingCode() {
