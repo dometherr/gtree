@@ -5,6 +5,8 @@ import GtreeCore
 struct Sidebar: View {
     @ObservedObject var model: WorkspaceModel
     let repo: Repository
+    @State private var branchQuery = ""
+    @State private var collapsedBranchFolders: Set<String> = []
     @State private var hiddenGroups: Set<String> = ["Remotes", "Stashes", "Worktrees"]
     var body: some View {
         Panel(translucentOpacity: 0.34) {
@@ -55,6 +57,7 @@ struct Sidebar: View {
                 Spacer()
                 GlyphButton(symbol: "plus", label: "Create branch", action: model.newBranch)
             }.padding(.horizontal, 5)
+            BranchSearchField(query: $branchQuery)
             if compact {
                 referenceGroups
             } else {
@@ -133,43 +136,63 @@ struct Sidebar: View {
     private func refsGroup(_ name: String, _ symbol: String, _ refs: [Ref]) -> some View {
         VStack(spacing: 5) {
             groupHeader(name, symbol, refs.count)
-            if !hiddenGroups.contains(name) {
+            let isBranchGroup = name == "Branches" || name == "Remotes"
+            let searching = !branchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if isBranchGroup, !hiddenGroups.contains(name) || searching {
+                BranchReferenceList(references: refs, query: branchQuery, collapsed: $collapsedBranchFolders) { ref, label in
+                    ReferenceRow(model: model, repository: repo, reference: ref, title: label) { model.filter(ref) }
+                }
+            } else if !isBranchGroup, !hiddenGroups.contains(name) {
                 ForEach(refs) { ref in
-                    let current = ref.kind == "local" && ref.name == repo.branch
-                    HStack(spacing: 2) {
-                        Button { model.filter(ref) } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: ref.kind == "tag" ? "tag" : "arrow.branch").font(.system(size: 10))
-                                Text(ref.name).font(.system(size: 11)).lineLimit(1)
-                                Spacer(minLength: 0)
-                                if current { EmeraldDot() }
-                            }.foregroundStyle(current || model.ref?.id == ref.id ? Theme.accent : Theme.secondary)
-                                .padding(.vertical, 6).padding(.leading, 11).padding(.trailing, 6)
-                                .frame(maxWidth: .infinity).contentShape(Rectangle())
-                        }.buttonStyle(InteractiveStyle())
-                            .help(model.tab == .files ? "Browse files on \(ref.name)" : "Filter history by \(ref.name)")
-                            .accessibilityLabel(model.tab == .files ? "Browse files on \(ref.name)" : "Filter history by \(ref.name)")
-                            .contextMenu {
-                                Button("Browse files") { model.browseFiles(at: ref) }
-                                if ref.kind == "local" || ref.kind == "remote" {
-                                    Button("Compare branch…") { model.compareBranch(ref) }
-                                    Divider()
-                                    Button(ref.kind == "local" ? "Delete local branch…" : "Delete remote branch…", role: .destructive) {
-                                        model.prepareBranchDeletion(ref)
-                                    }.disabled(current || model.busy)
-                                }
-                            }
-                        if ref.kind == "local" && !current {
-                            Button { model.confirm("Switch branch", "Switch your working tree to \(ref.name).", action: .switchBranch(ref.name)) } label: {
-                                Text("Switch").font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.muted)
-                                    .frame(width: 42, height: 23)
-                            }.buttonStyle(InteractiveStyle()).help("Switch to \(ref.name)").accessibilityLabel("Switch to branch \(ref.name)")
-                        }
-                    }.background(model.ref?.id == ref.id ? Theme.soft : .clear, in: RoundedRectangle(cornerRadius: 6))
+                    ReferenceRow(model: model, repository: repo, reference: ref, title: ref.name) { model.filter(ref) }
                 }
                 if refs.isEmpty { Text("None").font(.system(size: 10)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 15) }
             }
         }
+    }
+}
+
+struct ReferenceRow: View {
+    @ObservedObject var model: WorkspaceModel
+    let repository: Repository
+    let reference: Ref
+    let title: String
+    let select: () -> Void
+    var filtersHistory = false
+
+    var body: some View {
+        let ref = reference
+        let current = ref.kind == "local" && ref.name == repository.branch
+        let actionName = !filtersHistory && model.tab == .files ? "Browse files on \(ref.name)" : "Filter history by \(ref.name)"
+        return HStack(spacing: 2) {
+            Button(action: select) {
+                HStack(spacing: 8) {
+                    Image(systemName: ref.kind == "tag" ? "tag" : "arrow.branch").font(.system(size: 10))
+                    Text(title).font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    if current { EmeraldDot() }
+                }.foregroundStyle(current || model.ref?.id == ref.id ? Theme.accent : Theme.secondary)
+                    .padding(.vertical, 6).padding(.leading, 11).padding(.trailing, 6)
+                    .frame(maxWidth: .infinity).contentShape(Rectangle())
+            }.buttonStyle(InteractiveStyle())
+                .help(actionName).accessibilityLabel(actionName)
+                .contextMenu {
+                    Button("Browse files") { model.browseFiles(at: ref) }
+                    if ref.kind == "local" || ref.kind == "remote" {
+                        Button("Compare branch…") { model.compareBranch(ref) }
+                        Divider()
+                        Button(ref.kind == "local" ? "Delete local branch…" : "Delete remote branch…", role: .destructive) {
+                            model.prepareBranchDeletion(ref)
+                        }.disabled(current || model.busy)
+                    }
+                }
+            if ref.kind == "local" && !current {
+                Button { model.confirm("Switch branch", "Switch your working tree to \(ref.name).", action: .switchBranch(ref.name)) } label: {
+                    Text("Switch").font(.system(size: 9, weight: .medium)).foregroundStyle(Theme.muted)
+                        .frame(width: 42, height: 23)
+                }.buttonStyle(InteractiveStyle()).help("Switch to \(ref.name)").accessibilityLabel("Switch to branch \(ref.name)")
+            }
+        }.background(model.ref?.id == ref.id ? Theme.soft : .clear, in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
@@ -179,4 +202,3 @@ extension WorkspaceModel {
         return historical ? tab == .history : self.tab == tab && (tab != .history || ref == nil)
     }
 }
-
