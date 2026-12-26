@@ -24,9 +24,14 @@ struct PromptView: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.buttonStyle(SoftButton()).keyboardShortcut(.cancelAction)
-                Button(prompt.button) { dismiss(); prompt.execute(value) }.buttonStyle(AccentButton())
-                    .disabled(prompt.requiredValue.map { value != $0 } ?? (!prompt.confirms && value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-                    .keyboardShortcut(.defaultAction)
+                if prompt.destructive {
+                    Button(prompt.button, role: .destructive) { dismiss(); prompt.execute(value) }
+                        .buttonStyle(SoftButton(active: true, activeTint: Theme.red))
+                } else {
+                    Button(prompt.button) { dismiss(); prompt.execute(value) }.buttonStyle(AccentButton())
+                        .disabled(prompt.requiredValue.map { value != $0 } ?? (!prompt.confirms && value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                        .keyboardShortcut(.defaultAction)
+                }
             }
         }.padding(24).frame(width: 430)
             .background(Theme.panel).preferredColorScheme(.dark)

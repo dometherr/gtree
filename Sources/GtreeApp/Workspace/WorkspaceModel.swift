@@ -28,6 +28,7 @@ struct Prompt: Identifiable {
     var options: [String] = []
     var confirms = false
     var requiredValue: String? = nil
+    var destructive = false
     let execute: (String) -> Void
 }
 
@@ -812,6 +813,7 @@ final class WorkspaceModel: ObservableObject {
                 repo = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
                 if case .commit(let committedMessage) = action, message == committedMessage { message = "" }
                 if case .deleteBranch(let plan) = action, ref?.id == plan.reference.id { ref = nil }
+                if case .deleteTag(let reference) = action, ref?.id == reference.id { ref = nil }
                 if let selectedFile { updateSelectedFile(selectedFile) }
                 show("Git operation completed")
             } catch {
@@ -863,6 +865,20 @@ final class WorkspaceModel: ObservableObject {
     func newTag() {
         guard let commit, let path = repo?.path else { return }
         prompt = Prompt(title: "Create tag", description: "Create a lightweight tag at \(commit.short).", placeholder: "v1.0.0", button: "Create tag") { [weak self] name in self?.run(.tag(name, commit.id), in: path) }
+    }
+
+    func confirmLocalTagDeletion(_ reference: Ref) {
+        guard let repo, !busy, reference.kind == "tag",
+              repo.refs.contains(reference) else {
+            show("The tag changed or no longer exists. Refresh and review it again.", error: true)
+            return
+        }
+        let path = repo.path
+        prompt = Prompt(title: "Delete local tag?",
+            description: "Delete \(reference.name) at \(reference.objectID.prefix(12)) from \(path.path). Remote tags are unaffected.",
+            placeholder: "", button: "Delete Local Tag", confirms: true, destructive: true) { [weak self] _ in
+            self?.run(.deleteTag(reference), in: path)
+        }
     }
 
     func mergeBranch() {

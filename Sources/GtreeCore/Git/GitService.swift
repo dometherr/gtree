@@ -91,7 +91,7 @@ public actor GitService {
             let full = values[0]
             let kind = full.hasPrefix("refs/heads/") ? "local" : full.hasPrefix("refs/remotes/") ? "remote" : "tag"
             let name = full.split(separator: "/", maxSplits: 2).last.map(String.init) ?? full
-            return Ref(id: full, commit: values[4].isEmpty ? values[1] : values[4], name: name, kind: kind, upstream: values[2], tracking: values[3])
+            return Ref(id: full, commit: values[4].isEmpty ? values[1] : values[4], name: name, kind: kind, upstream: values[2], tracking: values[3], objectID: values[1])
         }
         let stashes = try git(directory, ["stash", "list", "--format=%gd%x09%gs"]).split(separator: "\n").compactMap { row -> Stash? in
             let values = row.split(separator: "\t", maxSplits: 1).map(String.init)
@@ -308,6 +308,7 @@ public actor GitService {
             guard id.range(of: #"^stash@\{\d+\}$"#, options: .regularExpression) != nil else { throw GitFailure(message: "Invalid stash.") }
             args = ["stash", "apply", id]
         case .tag(let name, let id): try validateCommit(id); args = ["tag", "--", name, id]
+        case .deleteTag(let reference): return try deleteLocalTag(directory, reference: reference)
         case .revert(let id): try validateCommit(id); args = ["revert", "--no-edit", id]
         case .cherryPick(let id): try validateCommit(id); args = ["cherry-pick", id]
         }

@@ -114,6 +114,11 @@ struct SidebarRail: View {
                 Menu(reference.name) {
                     Button("Filter history") { model.navigate(.history); model.filter(reference) }
                     Button("Browse files") { model.browseFiles(at: reference) }
+                    if kind == "tag" {
+                        Divider()
+                        Button("Delete local tag…", role: .destructive) { model.confirmLocalTagDeletion(reference) }
+                            .disabled(model.busy)
+                    }
                 }
             }
         } label: { menuIcon(symbol) }

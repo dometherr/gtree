@@ -38,6 +38,18 @@ public struct Ref: Identifiable, Hashable, Sendable {
     public let kind: String
     public let upstream: String
     public let tracking: String
+    public let objectID: String
+
+    init(id: String, commit: String, name: String, kind: String, upstream: String, tracking: String,
+         objectID: String? = nil) {
+        self.id = id
+        self.commit = commit
+        self.name = name
+        self.kind = kind
+        self.upstream = upstream
+        self.tracking = tracking
+        self.objectID = objectID ?? commit
+    }
 }
 
 public struct Stash: Identifiable, Hashable, Sendable {
@@ -110,6 +122,6 @@ public enum GitAction: Sendable {
     case branch(String, String?), switchBranch(String), merge(String)
     case deleteBranch(BranchDeletionPlan)
     case fetch, fetchRemote(String), pull, push, stash(String), stashApply(String)
-    case tag(String, String), revert(String), cherryPick(String)
+    case tag(String, String), deleteTag(Ref), revert(String), cherryPick(String)
 }
 
