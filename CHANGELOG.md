@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Open discussions and reply directly beneath the marked row in unified and split review diffs.
+
 - Delete an exact local tag from References after confirming the repository and tag object.
 
 - Right-click a repository tab to close it, the tabs to its right, or all other tabs.

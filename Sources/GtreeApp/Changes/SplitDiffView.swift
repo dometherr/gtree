@@ -12,6 +12,7 @@ struct SplitDiffView: View {
     var newMarkerStyles: [Int: ReviewLineMarker] = [:]
     var oldReviewThreads: [Int: [InlineReviewItem]] = [:]
     var newReviewThreads: [Int: [InlineReviewItem]] = [:]
+    var discussionActions: InlineReviewActions? = nil
     var onReviewMarker: ((Int, Bool) -> Void)? = nil
     var onSelectSide: ((Bool) -> Void)? = nil
     @State private var anchor: Int?
@@ -100,12 +101,8 @@ struct SplitDiffView: View {
                                             cell(pair.old, old: true, width: width)
                                             cell(pair.new, old: false, width: width)
                                         }.fixedSize(horizontal: false, vertical: true)
-                                        if discussionHeight(pair, width: width) > 0 {
-                                            HStack(alignment: .top, spacing: 0) {
-                                                discussionCard(pair, old: true, width: width)
-                                                discussionCard(pair, old: false, width: width)
-                                            }.frame(height: discussionHeight(pair, width: width), alignment: .top)
-                                        }
+                                            .overlay { columnDivider }
+                                        discussionSection(pair, width: 2 * width)
                                     }
                                 }
                             }
@@ -118,10 +115,6 @@ struct SplitDiffView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .background(Theme.canvas.opacity(0.25))
-                .overlay {
-                    Rectangle().fill(Theme.border.opacity(0.6)).frame(width: 1)
-                        .allowsHitTesting(false)
-                }
             }
         }
             .onChange(of: lines, initial: true) { _, _ in cachedPresentation = presentation }
@@ -129,6 +122,7 @@ struct SplitDiffView: View {
             .focused($focused)
             .focusEffectDisabled()
             .onCopyCommand {
+                guard focused else { return [] }
                 let text = lines.filter { selection.contains($0.id) }.map(\.clipboardText).joined(separator: "\n")
                 return text.isEmpty ? [] : [NSItemProvider(object: text as NSString)]
             }
@@ -137,19 +131,26 @@ struct SplitDiffView: View {
     private func unwrappedColumns(rows: [Pair], width: CGFloat, viewport: CGFloat, height: CGFloat) -> some View {
         let scrollbarHeight = PinnedHorizontalScroll.height
         let visibleHeight = max(0, height - scrollbarHeight)
-        let paneWidth = (columnViewportWidth > 0 ? min(viewport, columnViewportWidth) : viewport) / 2
-        let rowsHeight = rows.reduce(CGFloat.zero) { $0 + rowHeight($1) + discussionHeight($1, width: paneWidth) }
-        let columnHeight = max(rowsHeight, visibleHeight)
         let footerWidth = columnViewportWidth > 0 ? min(viewport, columnViewportWidth) : viewport
+        let gaps = discussionGaps(in: rows, width: footerWidth)
+        let columnHeight = max(gaps.height, visibleHeight)
         return VStack(spacing: 0) {
             ScrollView(.vertical) {
                 GeometryReader { geometry in
                     let paneWidth = geometry.size.width / 2
                     HStack(alignment: .top, spacing: 0) {
                         unwrappedColumn(rows: rows, old: true, width: width, viewportWidth: paneWidth,
-                                        height: columnHeight, scroll: beforeScroll)
+                                        height: columnHeight, gapHeights: gaps.heights, scroll: beforeScroll)
                         unwrappedColumn(rows: rows, old: false, width: width, viewportWidth: paneWidth,
-                                        height: columnHeight, scroll: afterScroll)
+                                        height: columnHeight, gapHeights: gaps.heights, scroll: afterScroll)
+                    }
+                    .overlay { columnDivider }
+                    .overlay(alignment: .topLeading) {
+                        ZStack(alignment: .topLeading) {
+                            ForEach(gaps.offsets) { item in
+                                discussionSection(item.pair, width: footerWidth).offset(y: item.offset)
+                            }
+                        }.frame(width: footerWidth, height: columnHeight, alignment: .topLeading)
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { columnViewportWidth = $0 }
                 }
@@ -176,7 +177,7 @@ struct SplitDiffView: View {
 
     // Both stacks use matching row heights so the gutter stays aligned while content scrolls.
     private func unwrappedColumn(rows: [Pair], old: Bool, width: CGFloat, viewportWidth: CGFloat,
-                                 height: CGFloat, scroll: PinnedHorizontalScroll) -> some View {
+                                 height: CGFloat, gapHeights: [Int: CGFloat], scroll: PinnedHorizontalScroll) -> some View {
         let contentWidth = max(1, width - gutterWidth)
         return HStack(alignment: .top, spacing: 0) {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -187,7 +188,7 @@ struct SplitDiffView: View {
                         cell(old ? pair.old : pair.new, old: old, width: gutterWidth, showContent: false)
                             .frame(height: 25)
                     }
-                    if discussionHeight(pair, width: viewportWidth) > 0 { Color.clear.frame(height: discussionHeight(pair, width: viewportWidth)) }
+                    if let height = gapHeights[pair.id] { Color.clear.frame(height: height).accessibilityHidden(true) }
                 }
             }
             .frame(width: gutterWidth, height: height, alignment: .topLeading)
@@ -204,7 +205,7 @@ struct SplitDiffView: View {
                             cell(old ? pair.old : pair.new, old: old, width: contentWidth, showGutter: false)
                                 .frame(height: 25)
                         }
-                        if discussionHeight(pair, width: viewportWidth) > 0 { Color.clear.frame(height: discussionHeight(pair, width: viewportWidth)) }
+                        if let height = gapHeights[pair.id] { Color.clear.frame(height: height).accessibilityHidden(true) }
                     }
                 }
                 .frame(width: contentWidth, height: height, alignment: .topLeading)
@@ -213,30 +214,18 @@ struct SplitDiffView: View {
             .frame(width: max(1, viewportWidth - gutterWidth), height: height, alignment: .topLeading)
         }
         .frame(width: viewportWidth, height: height, alignment: .topLeading)
-        .overlay(alignment: .topLeading) {
-            // Keep discussion cards attached to the visible column rather than
-            // allowing horizontal code scrolling to move them off-screen.
-            if !oldReviewThreads.isEmpty || !newReviewThreads.isEmpty {
-                ZStack(alignment: .topLeading) {
-                    ForEach(discussionOffsets(rows, width: viewportWidth)) { item in
-                        discussionCard(item.pair, old: old, width: viewportWidth)
-                            .offset(y: item.offset)
-                    }
-                }.allowsHitTesting(false)
-            }
-        }
+    }
+
+    private var columnDivider: some View {
+        Rectangle().fill(Theme.border.opacity(0.6)).frame(width: 1).allowsHitTesting(false)
     }
 
     private func rowHeight(_ pair: Pair) -> CGFloat { pair.metadata == nil ? 25 : 29 }
 
-    private func threads(_ pair: Pair, old: Bool) -> [InlineReviewItem] {
-        guard let line = old ? pair.old : pair.new else { return [] }
-        return (old ? oldReviewThreads : newReviewThreads)[line.id] ?? []
-    }
-
-    private func discussionHeight(_ pair: Pair, width: CGFloat) -> CGFloat {
-        max(InlineReviewDiscussion.height(for: threads(pair, old: true), availableWidth: width),
-            InlineReviewDiscussion.height(for: threads(pair, old: false), availableWidth: width))
+    private func threads(_ pair: Pair) -> [InlineReviewItem] {
+        let before = pair.old.flatMap { oldReviewThreads[$0.id] } ?? []
+        let after = pair.new.flatMap { newReviewThreads[$0.id] } ?? []
+        return before + after
     }
 
     private struct DiscussionOffset: Identifiable {
@@ -245,32 +234,35 @@ struct SplitDiffView: View {
         var id: Int { pair.id }
     }
 
-    private func discussionOffsets(_ rows: [Pair], width: CGFloat) -> [DiscussionOffset] {
+    private func discussionGaps(in rows: [Pair], width: CGFloat)
+        -> (height: CGFloat, heights: [Int: CGFloat], offsets: [DiscussionOffset]) {
         var offset: CGFloat = 0
-        var result: [DiscussionOffset] = []
+        var heights: [Int: CGFloat] = [:]
+        var offsets: [DiscussionOffset] = []
         for pair in rows {
             offset += rowHeight(pair)
-            let height = discussionHeight(pair, width: width)
+            let height = InlineReviewDiscussion.height(for: threads(pair), width: width,
+                                                       presentation: discussionActions?.presentation)
             if height > 0 {
-                result.append(DiscussionOffset(pair: pair, offset: offset))
+                heights[pair.id] = height
+                offsets.append(DiscussionOffset(pair: pair, offset: offset))
                 offset += height
             }
         }
-        return result
+        return (offset, heights, offsets)
     }
 
-    private func discussionCard(_ pair: Pair, old: Bool, width: CGFloat) -> some View {
-        let comments = threads(pair, old: old)
-        return Group {
-            if !comments.isEmpty {
-                InlineReviewDiscussion(threads: comments, width: width)
-                    .padding(.leading, min(20, width / 8))
-                    .padding(.trailing, 6)
-            } else {
-                Color.clear
-            }
+    @ViewBuilder
+    private func discussionSection(_ pair: Pair, width: CGFloat) -> some View {
+        let items = threads(pair)
+        if let actions = discussionActions, !items.isEmpty {
+            InlineReviewDiscussion(threads: items, width: width,
+                actions: InlineReviewActions(presentation: actions.presentation, drafts: actions.drafts,
+                    collapse: { ids in actions.collapse(ids); focused = true }, submit: actions.submit))
+                .frame(height: InlineReviewDiscussion.height(for: items, width: width, presentation: actions.presentation),
+                       alignment: .top)
+                .clipped()
         }
-        .frame(width: width, height: discussionHeight(pair, width: width), alignment: .topLeading)
     }
 
     private func cell(_ line: DiffLine?, old: Bool, width: CGFloat, showGutter: Bool = true, showContent: Bool = true) -> some View {

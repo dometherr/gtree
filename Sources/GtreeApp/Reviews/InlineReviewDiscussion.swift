@@ -74,8 +74,6 @@ enum InlineReviewItem: Identifiable, Equatable {
         return false
     }
 
-    var footer: String { "Click line badge to collapse" }
-
     var comments: [Comment] {
         switch self {
         case .discussion(let thread):
@@ -113,86 +111,189 @@ enum InlineReviewItem: Identifiable, Equatable {
     struct Comment: Identifiable, Equatable { let id: String; let author: String; let body: String }
 }
 
-/// A bounded, expandable thread beside its code. The inspector provides reply
-/// and resolution controls while the diff displays the complete conversation.
+@MainActor
+final class InlineReviewReplyDrafts: ObservableObject {
+    @Published private(set) var bodies: [String: String] = [:]
+    private var pendingFocus: String?
+
+    func begin(_ id: String) {
+        guard bodies[id] == nil else { return }
+        pendingFocus = id
+        bodies[id] = ""
+    }
+
+    func cancel(_ id: String) {
+        if pendingFocus == id { pendingFocus = nil }
+        bodies.removeValue(forKey: id)
+    }
+
+    func clear() {
+        pendingFocus = nil
+        bodies.removeAll()
+    }
+
+    func takeFocus(for id: String) -> Bool {
+        guard pendingFocus == id else { return false }
+        pendingFocus = nil
+        return true
+    }
+
+    func binding(for id: String) -> Binding<String> {
+        Binding(get: { self.bodies[id] ?? "" }, set: {
+            if self.bodies[id] != nil { self.bodies[id] = $0 }
+        })
+    }
+}
+
+struct InlineReviewActions {
+    struct Presentation: Equatable {
+        let scope: String
+        let acceptsReplies: Bool
+        let enabled: Bool
+        let sample: Bool
+        let composing: Set<String>
+    }
+
+    let presentation: Presentation
+    let drafts: InlineReviewReplyDrafts
+    let collapse: ([InlineReviewItem.ID]) -> Void
+    let submit: (HostedDiscussion) -> Void
+}
+
+/// The same section sits in the reserved row of either review diff layout.
 struct InlineReviewDiscussion: View {
     let threads: [InlineReviewItem]
     let width: CGFloat
-    @Environment(\.translucentWorkspace) private var translucent
+    let actions: InlineReviewActions
 
-    static let maximumWidth: CGFloat = 440
-
-    static func cardWidth(availableWidth: CGFloat) -> CGFloat {
-        max(1, min(maximumWidth, availableWidth - min(20, availableWidth / 8) - 6))
-    }
+    private static let horizontalInset: CGFloat = 12
+    private static let commentInset: CGFloat = 8
 
     private static func bodyHeight(_ body: String, width: CGFloat) -> CGFloat {
-        let font = NSFont.systemFont(ofSize: 13)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
-        let bounds = ((body.isEmpty ? " " : body) as NSString).boundingRect(
-            with: NSSize(width: max(1, width - 24), height: .greatestFiniteMagnitude),
+        let bounds = ((body.isEmpty ? " " : body + (body.hasSuffix("\n") ? " " : "")) as NSString).boundingRect(
+            with: NSSize(width: max(1, width - 2 * (horizontalInset + commentInset)), height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: font, .paragraphStyle: paragraph])
-        return max(17, ceil(bounds.height) + 4)
+            attributes: [.font: NSFont.systemFont(ofSize: 13), .paragraphStyle: paragraph])
+        return max(18, ceil(bounds.height) + 3)
     }
 
-    static func height(for threads: [InlineReviewItem], availableWidth: CGFloat) -> CGFloat {
-        let width = cardWidth(availableWidth: availableWidth)
-        return threads.reduce(CGFloat.zero) { total, thread in
-            total + 60 + thread.comments.reduce(CGFloat.zero) { $0 + 23 + bodyHeight($1.body, width: width) }
+    static func height(for threads: [InlineReviewItem], width: CGFloat,
+                       presentation: InlineReviewActions.Presentation?) -> CGFloat {
+        guard !threads.isEmpty else { return 0 }
+        return threads.reduce(CGFloat(42)) { total, thread in
+            let comments = thread.comments.reduce(CGFloat.zero) { $0 + 27 + bodyHeight($1.body, width: width) }
+            var controls: CGFloat = 0
+            if case .discussion(let discussion) = thread, discussion.canReply,
+               let presentation, presentation.acceptsReplies {
+                controls = presentation.composing.contains(discussion.id) ? 97 : 28
+            }
+            return total + (showsThreadTitle(thread, count: threads.count) ? 22 : 0) + comments + controls
         }
+    }
+
+    private static func showsThreadTitle(_ thread: InlineReviewItem, count: Int) -> Bool {
+        count > 1 || thread.isPrivate || thread.isResolved
+    }
+
+    private var sectionTitle: String {
+        let lines = threads.compactMap { item in
+            item.anchor.map { "\($0.side == .old ? "Before" : "After") line \($0.line)" }
+        }
+        var anchors: [String] = []
+        for line in lines where !anchors.contains(line) { anchors.append(line) }
+        let hosted = threads.filter { !$0.isPrivate }
+        let count = hosted.reduce(0) { $0 + $1.comments.count }
+        let summary = hosted.isEmpty ? "Private AI notes" : "\(hosted.count) \(hosted.count == 1 ? "discussion" : "discussions") · \(count) \(count == 1 ? "comment" : "comments")"
+        return (anchors + [summary]).joined(separator: " · ")
     }
 
     var body: some View {
-        let cardWidth = Self.cardWidth(availableWidth: width)
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Label(sectionTitle, systemImage: threads.allSatisfy(\.isPrivate) ? "sparkles" : "bubble.left.and.text.bubble.right")
+                    .font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.accent)
+                    .lineLimit(1).help(sectionTitle)
+                Spacer(minLength: 4)
+                Button {
+                    actions.collapse(threads.map(\.id))
+                } label: {
+                    Label("Collapse", systemImage: "chevron.up").lineLimit(1)
+                }.buttonStyle(SoftButton(compact: true))
+            }.frame(height: 26)
             ForEach(threads) { thread in
-                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-                VStack(alignment: .leading, spacing: 5) {
-                    Label(thread.title, systemImage: thread.isResolved ? "checkmark.circle.fill" : thread.isPrivate ? "sparkles" : "bubble.left.fill")
+                if Self.showsThreadTitle(thread, count: threads.count) {
+                    Text(thread.title)
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Theme.accent)
-                        .lineLimit(1)
-                        .frame(height: 14, alignment: .leading)
-                    ForEach(thread.comments.indices, id: \.self) { index in
-                        let comment = thread.comments[index]
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(comment.author).font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(Theme.secondary).lineLimit(1)
-                                .frame(height: 14, alignment: .leading)
-                            Text(comment.body).font(.system(size: 13)).foregroundStyle(Theme.text)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .topLeading)
-                                .frame(height: Self.bodyHeight(comment.body, width: cardWidth), alignment: .topLeading)
-                        }
-                        .background {
-                            if !thread.isPrivate && !index.isMultiple(of: 2) {
-                                RoundedRectangle(cornerRadius: 3).fill(Theme.soft.opacity(0.46))
-                            }
-                        }
+                        .foregroundStyle(thread.isPrivate ? Theme.violet : Theme.secondary)
+                        .lineLimit(1).frame(height: 22, alignment: .leading)
+                }
+                ForEach(thread.comments.indices, id: \.self) { index in
+                    let comment = thread.comments[index]
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(comment.author).font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.secondary).lineLimit(1)
+                            .frame(height: 15, alignment: .leading)
+                        Text(comment.body).font(.system(size: 13)).foregroundStyle(Theme.text)
+                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .topLeading)
+                            .frame(height: Self.bodyHeight(comment.body, width: width), alignment: .topLeading)
                     }
-                    Text(thread.footer).font(.system(size: 10)).foregroundStyle(Theme.muted)
-                        .lineLimit(1).frame(height: 13, alignment: .leading)
+                    .padding(.horizontal, Self.commentInset).padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(!thread.isPrivate && !index.isMultiple(of: 2) ? Theme.soft.opacity(0.46) : .clear,
+                                in: RoundedRectangle(cornerRadius: 4))
+                    .clipped()
                 }
-                .padding(.horizontal, 12).padding(.vertical, 8)
-                .frame(width: cardWidth, alignment: .leading)
-                .background {
-                    if translucent { shape.fill(.ultraThinMaterial) }
-                    shape.fill(Theme.canvas.opacity(translucent ? 0.64 : 1))
-                    shape.strokeBorder(Theme.accent.opacity(0.20), lineWidth: 1)
+                if case .discussion(let discussion) = thread, discussion.canReply, actions.presentation.acceptsReplies {
+                    InlineDiscussionReply(thread: discussion, actions: actions, drafts: actions.drafts)
                 }
-                .overlay(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Theme.accent.opacity(0.65))
-                        .frame(width: 6, height: 6)
-                        .rotationEffect(.degrees(45))
-                        .offset(x: 16, y: -3)
-                }
-                .shadow(color: .black.opacity(0.18), radius: 5, y: 3)
-                .padding(.top, 7)
             }
         }
-        .padding(.bottom, 5)
+        .padding(.horizontal, Self.horizontalInset).padding(.vertical, 8)
+        .frame(width: width, alignment: .leading)
+        .background(Theme.panel)
+        .tint(Theme.accent)
+        .environment(\.colorScheme, .dark)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.accent.opacity(0.38)).frame(height: 1).allowsHitTesting(false) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1).allowsHitTesting(false) }
+        .clipped()
+    }
+}
+
+private struct InlineDiscussionReply: View {
+    let thread: HostedDiscussion
+    let actions: InlineReviewActions
+    @ObservedObject var drafts: InlineReviewReplyDrafts
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        if let body = drafts.bodies[thread.id] {
+            VStack(alignment: .leading, spacing: 5) {
+                TextEditor(text: drafts.binding(for: thread.id))
+                    .font(.system(size: 12)).foregroundStyle(Theme.text).scrollContentBackground(.hidden)
+                    .padding(4).frame(height: 60)
+                    .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 6))
+                    .accessibilityLabel("Inline review reply")
+                    .focused($editing)
+                    .onAppear {
+                        if drafts.takeFocus(for: thread.id) { editing = true }
+                    }
+                    .disabled(!actions.presentation.enabled)
+                HStack(spacing: 8) {
+                    Button("Cancel") { drafts.cancel(thread.id) }.buttonStyle(SoftButton(compact: true))
+                    Button(actions.presentation.sample ? "Add Reply" : "Publish Reply") {
+                        actions.submit(thread)
+                    }.buttonStyle(SoftButton(active: true, compact: true))
+                        .disabled(!actions.presentation.enabled || body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }.frame(height: 26)
+            }.padding(.vertical, 3)
+        } else {
+            Button("Reply in Diff") {
+                drafts.begin(thread.id)
+            }.buttonStyle(SoftButton(compact: true))
+                .disabled(!actions.presentation.enabled)
+                .frame(height: 28)
+        }
     }
 }
