@@ -533,11 +533,11 @@ struct HostedReviewWorkspace: View {
                 selectedSide = side ?? privateItem.anchor?.side
                 inspectorMode.showAI = true
                 selectedLineReview = UUID()
+                inspectorVisible = true
             } else {
                 focusedDiscussionID = ids.compactMap { if case .discussion(let id) = $0 { return id }; return nil }.sorted().first
                 inspectorMode.showAI = false
             }
-            inspectorVisible = true
         }
     }
 
