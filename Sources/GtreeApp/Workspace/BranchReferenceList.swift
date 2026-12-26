@@ -25,15 +25,41 @@ struct BranchReferenceList<Row: View>: View {
         let matches = references.filter { term.isEmpty || $0.name.localizedCaseInsensitiveContains(term) }
         let namespace = references.first?.kind ?? ""
         let nodes = BranchReferenceNode.group(matches, namespace: namespace)
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(nodes) { node in
-                BranchReferenceNodeView(node: node, searching: !term.isEmpty, collapsed: $collapsed, row: row)
+        var visible: [BranchReferenceNode.Visible] = []
+        for node in nodes { node.appendVisible(to: &visible, collapsed: term.isEmpty ? collapsed : []) }
+        return LazyVStack(alignment: .leading, spacing: 2) {
+            ForEach(visible) { item in
+                let node = item.node
+                Group {
+                    if let ref = node.reference {
+                        row(ref, node.title)
+                    } else {
+                        folder(node, searching: !term.isEmpty)
+                    }
+                }.padding(.leading, CGFloat(min(item.depth, 6) * 10))
             }
             if nodes.isEmpty {
                 Text(term.isEmpty ? "None" : "No matching branches")
                     .font(.system(size: 10)).foregroundStyle(Theme.muted).padding(.leading, 15)
             }
         }
+    }
+
+    private func folder(_ node: BranchReferenceNode, searching: Bool) -> some View {
+        let closed = !searching && collapsed.contains(node.id)
+        return Button {
+            if closed { collapsed.remove(node.id) } else { collapsed.insert(node.id) }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: closed ? "chevron.right" : "chevron.down").frame(width: 9)
+                Image(systemName: "folder")
+                Text(node.title).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+            }.font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Theme.secondary).padding(5).contentShape(Rectangle())
+        }.buttonStyle(InteractiveStyle())
+            .accessibilityLabel((closed ? "Expand " : "Collapse ") + node.title)
+            .disabled(searching)
     }
 }
 
@@ -42,6 +68,18 @@ private struct BranchReferenceNode: Identifiable {
     let title: String
     let reference: Ref?
     let children: [Self]
+
+    struct Visible: Identifiable {
+        let node: BranchReferenceNode
+        let depth: Int
+        var id: String { node.id }
+    }
+
+    func appendVisible(to rows: inout [Visible], collapsed: Set<String>, depth: Int = 0) {
+        rows.append(Visible(node: self, depth: depth))
+        guard !collapsed.contains(id) else { return }
+        for child in children { child.appendVisible(to: &rows, collapsed: collapsed, depth: depth + 1) }
+    }
 
     static func group(_ refs: [Ref], namespace: String, prefix: String = "") -> [Self] {
         var folders: [String: [Ref]] = [:]
@@ -59,40 +97,5 @@ private struct BranchReferenceNode: Identifiable {
             return Self(id: namespace + ":" + path, title: component, reference: nil,
                         children: group(folders[component] ?? [], namespace: namespace, prefix: path))
         } + leaves
-    }
-}
-
-private struct BranchReferenceNodeView<Row: View>: View {
-    let node: BranchReferenceNode
-    let searching: Bool
-    @Binding var collapsed: Set<String>
-    let row: (Ref, String) -> Row
-
-    var body: some View {
-        if let ref = node.reference {
-            row(ref, node.title)
-        } else {
-            let closed = !searching && collapsed.contains(node.id)
-            VStack(alignment: .leading, spacing: 2) {
-                Button {
-                    if closed { collapsed.remove(node.id) } else { collapsed.insert(node.id) }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: closed ? "chevron.right" : "chevron.down").frame(width: 9)
-                        Image(systemName: "folder")
-                        Text(node.title).lineLimit(1).truncationMode(.middle)
-                        Spacer(minLength: 0)
-                    }.font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Theme.secondary).padding(5).contentShape(Rectangle())
-                }.buttonStyle(InteractiveStyle())
-                    .accessibilityLabel((closed ? "Expand " : "Collapse ") + node.title)
-                    .disabled(searching)
-                if !closed {
-                    ForEach(node.children) { child in
-                        Self(node: child, searching: searching, collapsed: $collapsed, row: row)
-                    }.padding(.leading, 10)
-                }
-            }
-        }
     }
 }
