@@ -62,6 +62,7 @@ struct WorkspaceView: View {
                 if let repo = model.repo, !model.showingWelcome {
                     GeometryReader { geometry in
                         let width = geometry.size.width
+                        let compactOverview = geometry.size.height < 390
                         let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
                         let railGutter: CGFloat = model.sidebarVisible ? 0 : 9
                         let showGitInspector = model.inspectorVisible && model.tab != .files && model.tab != .reviews && model.tab != .compare && model.tab != .branchGraph
@@ -75,9 +76,9 @@ struct WorkspaceView: View {
                                 SidebarRail(model: model, repo: repo).frame(width: left).transition(.opacity)
                             }
                             VStack(spacing: 0) {
-                                RepositoryHeader(repo: repo, compact: geometry.size.height < 390)
+                                RepositoryHeader(repo: repo, compact: compactOverview)
                                     .fixedSize(horizontal: false, vertical: true)
-                                    .measureDockFrame(\.overview)
+                                    .measureDockFrame(\.overview, compactOverview: compactOverview)
                                     .animation(motion) { $0.opacity(model.overviewVisible ? 1 : 0) }
                                     .frame(height: model.overviewVisible ? nil : 0, alignment: .top)
                                     .clipped()
@@ -148,7 +149,11 @@ struct WorkspaceView: View {
             }
         }
         .coordinateSpace(name: DockFrames.space)
-        .onPreferenceChange(DockFrames.self) { [frames = $dockFrames] in frames.wrappedValue = $0 }
+        .onPreferenceChange(DockFrames.self) { [frames = $dockFrames] sample in
+            let current = frames.wrappedValue
+            let next = current.updating(with: sample)
+            if next != current { frames.wrappedValue = next }
+        }
     }
 
     @ViewBuilder private func center(_ repo: Repository) -> some View {

@@ -10,6 +10,22 @@ struct DockFrames: PreferenceKey, Equatable, Sendable {
     var cards: CGRect?
     var column: CGRect?
     var overview: CGRect?
+    var compactOverview: Bool?
+
+    /// Keep the last coherent sample while SwiftUI publishes preference updates from either layout.
+    func updating(with next: Self) -> Self {
+        guard let column = next.column, let overview = next.overview, let compact = next.compactOverview,
+              !column.isEmpty, !overview.isEmpty, abs(column.minY - overview.minY) <= 1 else { return self }
+        if !compact {
+            let measuredFields = [next.title, next.path, next.cards]
+            let header = overview.insetBy(dx: -1, dy: -1)
+            guard measuredFields.allSatisfy({ frame in
+                guard let frame else { return false }
+                return !frame.isEmpty && header.contains(frame)
+            }) else { return self }
+        }
+        return next
+    }
 
     static func reduce(value: inout Self, nextValue: () -> Self) {
         let next = nextValue()
@@ -18,22 +34,25 @@ struct DockFrames: PreferenceKey, Equatable, Sendable {
         value.cards = next.cards ?? value.cards
         value.column = next.column ?? value.column
         value.overview = next.overview ?? value.overview
+        value.compactOverview = next.compactOverview ?? value.compactOverview
     }
 }
 
 extension DockFrames {
-    init(_ frame: CGRect, for field: WritableKeyPath<Self, CGRect?>) {
+    init(_ frame: CGRect, for field: WritableKeyPath<Self, CGRect?>, compactOverview: Bool?) {
         self.init()
         self[keyPath: field] = frame
+        self.compactOverview = compactOverview
     }
 }
 
 extension View {
-    func measureDockFrame(_ field: WritableKeyPath<DockFrames, CGRect?>) -> some View {
+    func measureDockFrame(_ field: WritableKeyPath<DockFrames, CGRect?>, compactOverview: Bool? = nil) -> some View {
         background {
             GeometryReader { geometry in
                 Color.clear.preference(key: DockFrames.self,
-                                       value: DockFrames(geometry.frame(in: .named(DockFrames.space)), for: field))
+                                       value: DockFrames(geometry.frame(in: .named(DockFrames.space)),
+                                                         for: field, compactOverview: compactOverview))
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -69,7 +88,7 @@ struct DockPlacement {
     }
 
     func titleRowCenter(in frames: DockFrames) -> CGPoint? {
-        guard let title = frames.title, let cards = frames.cards, !title.isEmpty, !cards.isEmpty else { return nil }
+        guard frames.compactOverview != true, let title = frames.title, let cards = frames.cards, !title.isEmpty, !cards.isEmpty else { return nil }
         let band = CGRect(x: 0, y: title.midY - dock.height / 2, width: workspace.width, height: dock.height)
         guard band.minY >= margin, band.maxY <= workspace.height - margin else { return nil }
         let pathRight = frames.path.flatMap { band.intersects($0) ? $0.maxX : nil }
