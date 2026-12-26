@@ -123,22 +123,15 @@ struct BranchGraphCamera: Equatable {
     static let maximumScale: CGFloat = 2.5
     static let dragThreshold: CGFloat = 5
 
-    static func initial(for layout: BranchGraphLayout, in viewport: CGSize,
-                        checkoutID: String?, baseID: String?, topicID: String?, avoiding controls: CGRect = .null) -> Self {
-        let anchor = [checkoutID, baseID, topicID].compactMap { $0 }
-            .compactMap { layout.nodesByID[$0]?.position }.first
-            ?? layout.nodes.last?.position
-            ?? CGPoint(x: layout.bounds.midX, y: layout.bounds.midY)
-        return Self(center: anchor, scale: 1.5)
-            .centeredKeepingVisible(anchor, graphBounds: layout.bounds, in: viewport)
-            .revealing(anchor, above: controls, in: viewport)
-    }
-
-    static func fit(_ bounds: CGRect, in viewport: CGSize, bottomInset: CGFloat = 0) -> Self {
-        let fitScale = min(1.2, max(1, viewport.width - 36) / bounds.width,
-                           max(1, viewport.height - 36 - bottomInset) / bounds.height)
-        let scale = max(minimumScale, fitScale)
-        return Self(center: CGPoint(x: bounds.midX, y: bounds.minY + max(0, viewport.height * 0.5 - 18) / scale),
+    static func fit(_ bounds: CGRect, in viewport: CGSize, topInset: CGFloat = 0, bottomInset: CGFloat = 0) -> Self {
+        let top = min(topInset, viewport.height * 0.45)
+        let bottom = min(bottomInset, viewport.height * 0.45)
+        let usableHeight = viewport.height - top - bottom
+        let verticalMargin = min(18, usableHeight * 0.2)
+        let scale = max(minimumScale, min(1.2, max(1, viewport.width - 36) / bounds.width,
+                                         max(1, usableHeight - 2 * verticalMargin) / bounds.height))
+        return Self(center: CGPoint(x: bounds.midX,
+                                    y: bounds.minY + (viewport.height * 0.5 - top - verticalMargin) / scale),
                     scale: scale)
     }
 
@@ -162,11 +155,18 @@ struct BranchGraphCamera: Equatable {
         Self(center: CGPoint(x: center.x - distance.width / scale, y: center.y - distance.height / scale), scale: scale)
     }
 
-    func revealing(_ node: CGPoint, above controls: CGRect, in viewport: CGSize) -> Self {
+    func revealing(_ node: CGPoint, avoiding overlays: [CGRect], in viewport: CGSize) -> Self {
         let point = screenPoint(node, in: viewport)
-        let obstruction = controls.insetBy(dx: -14, dy: -14)
-        guard obstruction.contains(point) else { return self }
-        return panned(by: CGSize(width: 0, height: obstruction.minY - point.y))
+        let obstacles = overlays.map { $0.insetBy(dx: -14, dy: -14) }
+        guard let covering = obstacles.first(where: { $0.contains(point) }) else { return self }
+        let vertical = [CGPoint(x: point.x, y: covering.minY - 1), CGPoint(x: point.x, y: covering.maxY + 1)]
+        let left = CGPoint(x: covering.minX - 1, y: point.y)
+        let visible = CGRect(origin: .zero, size: viewport).insetBy(dx: 12, dy: 12)
+        let target = (vertical + [left]).filter { candidate in
+            visible.contains(candidate) && !obstacles.contains { $0.contains(candidate) }
+        }.min { hypot($0.x - point.x, $0.y - point.y) < hypot($1.x - point.x, $1.y - point.y) }
+        guard let target else { return self }
+        return panned(by: CGSize(width: target.x - point.x, height: target.y - point.y))
     }
 
     func zoomed(by factor: CGFloat, around point: CGPoint, in viewport: CGSize) -> Self {
@@ -184,6 +184,9 @@ struct BranchGraphCamera: Equatable {
 
 enum BranchGraphCanvasMetrics {
     static let controlsInset: CGFloat = 10
+    static let controlPadding: CGFloat = 5
+    static let zoomControlHeight: CGFloat = 32
+    static let scopeControlSize = CGSize(width: 152, height: 36)
     static let surfaceInset: CGFloat = 8
     // Match Gtree's Panel outline when deciding where AppKit pointer events belong.
     static let cornerRadius: CGFloat = 13
@@ -193,10 +196,19 @@ enum BranchGraphCanvasMetrics {
                height: max(0, size.height - surfaceInset))
     }
 
-    static func controlsFrame(size: CGSize, in viewport: CGSize) -> CGRect {
-        guard size.width > 0, size.height > 0 else { return .null }
-        return CGRect(x: viewport.width - controlsInset - size.width, y: viewport.height - controlsInset - size.height,
-                      width: size.width, height: size.height)
+    static func controlsFrames(zoomWidth: CGFloat, in viewport: CGSize) -> [CGRect] {
+        let scope = CGRect(x: viewport.width - controlsInset - scopeControlSize.width, y: controlsInset,
+                           width: scopeControlSize.width, height: scopeControlSize.height)
+        guard zoomWidth > 0 else { return [scope] }
+        let zoomHeight = zoomControlHeight + 2 * controlPadding
+        let zoom = CGRect(x: viewport.width - controlsInset - zoomWidth, y: viewport.height - controlsInset - zoomHeight,
+                          width: zoomWidth, height: zoomHeight)
+        return [scope, zoom]
+    }
+
+    static func fittedCamera(for bounds: CGRect, in viewport: CGSize) -> BranchGraphCamera {
+        .fit(bounds, in: viewport, topInset: scopeControlSize.height + controlsInset,
+             bottomInset: zoomControlHeight + 2 * controlPadding + controlsInset)
     }
 
     static func outline(in bounds: CGRect) -> CGPath {
@@ -228,19 +240,22 @@ struct BranchGraphCanvasGeometry {
 
     let bounds: CGRect
     let outline: CGPath
-    let controlsFrame: CGRect
+    let controlsFrames: [CGRect]
     let nodes: [(id: String, point: CGPoint)]
     let labels: [VisibleLabel]
 
     init(layout: BranchGraphLayout, camera: BranchGraphCamera, viewport: CGSize, captions: [Caption],
-         controlsFrame: CGRect = .null) {
+         controlsFrames: [CGRect] = []) {
         let bounds = CGRect(origin: .zero, size: viewport)
         self.bounds = bounds
         let outline = BranchGraphCanvasMetrics.outline(in: bounds)
         self.outline = outline
-        self.controlsFrame = controlsFrame
+        self.controlsFrames = controlsFrames
         let positions = layout.nodes.map { ($0.id, camera.screenPoint($0.position, in: viewport)) }
-        let visibleNodes = positions.filter { outline.contains($0.1) }
+        let visibleNodes = positions.filter { node in
+            outline.contains(node.1) && !controlsFrames.contains { $0.contains(node.1) }
+        }
+        let controlsClearance = controlsFrames.map { $0.insetBy(dx: -4, dy: -4) }
         nodes = visibleNodes
         let positionsByID = Dictionary(uniqueKeysWithValues: visibleNodes)
         var placed: [VisibleLabel] = []
@@ -256,7 +271,7 @@ struct BranchGraphCanvasGeometry {
                     && outline.contains(CGPoint(x: candidate.maxX, y: candidate.minY))
                     && outline.contains(CGPoint(x: candidate.minX, y: candidate.maxY))
                     && outline.contains(CGPoint(x: candidate.maxX, y: candidate.maxY))
-                    && !controlsFrame.insetBy(dx: -4, dy: -4).intersects(candidate)
+                    && !controlsClearance.contains { $0.intersects(candidate) }
                     && !placed.contains { $0.rect.intersects(candidate.insetBy(dx: -5, dy: -3)) }
                     && !visibleNodes.contains { id, point in
                         id != caption.id && candidate.insetBy(dx: -7, dy: -7).contains(point)
@@ -270,7 +285,7 @@ struct BranchGraphCanvasGeometry {
     func commit(at point: CGPoint) -> String? { commitTarget(at: point)?.id }
 
     func commitTarget(at point: CGPoint) -> CommitTarget? {
-        guard outline.contains(point), !controlsFrame.contains(point) else { return nil }
+        guard outline.contains(point), !controlsFrames.contains(where: { $0.contains(point) }) else { return nil }
         if let label = labels.first(where: { $0.rect.contains(point) }) {
             return CommitTarget(id: label.id, anchor: label.rect)
         }

@@ -36,23 +36,27 @@ struct BranchGraphCommitPreview: View {
 
     /// Prefer a full-width card above or below its target. In a short canvas
     /// the card can narrow to fit alongside the target without covering it.
-    static func frame(height: CGFloat, near anchor: CGRect, in bounds: CGRect, avoiding controls: CGRect = .null) -> CGRect? {
+    static func frame(height: CGFloat, near anchor: CGRect, in bounds: CGRect, avoiding controls: [CGRect] = []) -> CGRect? {
         let inset = BranchGraphCanvasMetrics.cornerRadius
         let area = bounds.insetBy(dx: inset, dy: inset)
         let width = min(256, area.width)
         let gap: CGFloat = 9
         guard !area.isEmpty, width >= 120, area.height >= height else { return nil }
 
-        let obstruction = controls.insetBy(dx: -5, dy: -5)
-        func fits(_ rect: CGRect) -> Bool { area.contains(rect) && !obstruction.intersects(rect) }
+        let obstacles = controls.map { $0.insetBy(dx: -3, dy: -3) }
+        func fits(_ rect: CGRect) -> Bool { area.contains(rect) && !obstacles.contains { $0.intersects(rect) } }
 
-        let x = max(area.minX, min(anchor.midX - width / 2, area.maxX - width))
         for y in [anchor.maxY + gap, anchor.minY - height - gap] {
+            let x = max(area.minX, min(anchor.midX - width / 2, area.maxX - width))
             let candidate = CGRect(x: x, y: y, width: width, height: height)
             if fits(candidate) { return candidate }
-            // A card can shift left while staying on the same side of the anchor.
-            if obstruction.intersects(candidate) {
-                let shifted = CGRect(x: obstruction.minX - width, y: y, width: width, height: height)
+
+            // Keep the card on the same side of the anchor and tuck it left of the overlay.
+            let strip = CGRect(x: area.minX, y: y, width: area.width, height: height)
+            let rightEdge = obstacles.filter { $0.intersects(strip) }.map { $0.minX - 1 }.min() ?? area.maxX
+            let availableWidth = min(width, rightEdge - area.minX)
+            if availableWidth >= 120 {
+                let shifted = CGRect(x: min(x, rightEdge - availableWidth), y: y, width: availableWidth, height: height)
                 if fits(shifted) { return shifted }
             }
         }
@@ -64,10 +68,12 @@ struct BranchGraphCommitPreview: View {
         let leftWidth = min(width, leftEdge - area.minX)
         var sides = [CGRect(x: rightX, y: y, width: max(0, rightWidth), height: height),
                      CGRect(x: leftEdge - max(0, leftWidth), y: y, width: max(0, leftWidth), height: height)]
-        if obstruction.intersects(CGRect(x: area.minX, y: y, width: area.width, height: height)) {
-            let widthLeftOfControls = min(width, leftEdge - area.minX, obstruction.minX - area.minX)
+        let strip = CGRect(x: area.minX, y: y, width: area.width, height: height)
+        for obstruction in obstacles where obstruction.intersects(strip) {
+            let availableEdge = min(leftEdge, obstruction.minX - 1)
+            let widthLeftOfControls = min(width, availableEdge - area.minX)
             if widthLeftOfControls >= 120 {
-                sides.append(CGRect(x: min(leftEdge, obstruction.minX) - widthLeftOfControls, y: y,
+                sides.append(CGRect(x: availableEdge - widthLeftOfControls, y: y,
                                     width: widthLeftOfControls, height: height))
             }
         }

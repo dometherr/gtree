@@ -41,20 +41,18 @@ struct BranchGraphView: View {
         let request = GraphRequest(source: source, tips: tips, preferredTips: preferredTips)
         let labels = Dictionary(grouping: scope.branches, by: \.commit)
 
+        let displayed = topology.flatMap { result in
+            result.request == request && !result.snapshot.nodes.isEmpty ? result : nil
+        }
+        let message = tips.isEmpty ? emptyMessage : topologyError ?? "Loading branch graph…"
+
         Panel {
             VStack(alignment: .leading, spacing: 0) {
                 controls(scope)
-                if let topology, topology.request == request, !topology.snapshot.nodes.isEmpty {
-                    graph(topology.layout, labels: labels, scope: scope)
-                    if topology.snapshot.hasMore {
-                        DetailLabel("Showing the latest \(topology.snapshot.nodes.count) commits in topological order.")
-                            .padding(10)
-                    }
-                } else {
-                    Rectangle().fill(Theme.border).frame(height: 1)
-                    Text(tips.isEmpty ? emptyMessage : topologyError ?? "Loading branch graph…")
-                        .font(.system(size: 12)).foregroundStyle(Theme.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(16)
+                graph(displayed?.layout, labels: labels, scope: scope, message: message)
+                if let snapshot = displayed?.snapshot, snapshot.hasMore {
+                    DetailLabel("Showing the latest \(snapshot.nodes.count) commits in topological order.")
+                        .padding(10)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -108,10 +106,7 @@ struct BranchGraphView: View {
                 HStack(alignment: .center, spacing: 14) {
                     branchChoices(scope).fixedSize(horizontal: true, vertical: false)
                     Spacer(minLength: 0)
-                    VStack(alignment: .leading, spacing: 6) {
-                        sourceControl
-                        focusControl(scope)
-                    }.fixedSize(horizontal: true, vertical: false)
+                    focusControl(scope).fixedSize(horizontal: true, vertical: false)
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     ViewThatFits(in: .horizontal) {
@@ -121,16 +116,7 @@ struct BranchGraphView: View {
                             branchPicker("Base to compare against", refs: scope.branches, selected: scope.base) { baseID = $0 }
                         }
                     }
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 14) {
-                            sourceControl.fixedSize(horizontal: true, vertical: false)
-                            focusControl(scope).fixedSize(horizontal: true, vertical: false)
-                        }
-                        VStack(alignment: .leading, spacing: 6) {
-                            sourceControl
-                            focusControl(scope)
-                        }
-                    }
+                    focusControl(scope)
                 }
             }
 
@@ -163,8 +149,8 @@ struct BranchGraphView: View {
         }
     }
 
-    private var sourceControl: some View {
-        Picker("Branch scope", selection: Binding(get: { source }, set: { next in
+    private var sourceSelection: Binding<BranchGraphScope.Source> {
+        Binding(get: { source }, set: { next in
             guard source != next else { return }
             topicID = nil
             baseID = nil
@@ -174,15 +160,19 @@ struct BranchGraphView: View {
             relationshipError = nil
             topologyError = nil
             source = next
-        })) {
-            ForEach(BranchGraphScope.Source.allCases, id: \.self) { scope in
-                Text(scope.rawValue).tag(scope)
-            }
+        })
+    }
+
+    private func emptyCanvas(_ message: String) -> some View {
+        Panel {
+            Text(message)
+                .font(.system(size: 12)).foregroundStyle(Theme.secondary)
+                .padding(.horizontal, 16)
+                .padding(.top, BranchGraphCanvasMetrics.scopeControlSize.height + 2 * BranchGraphCanvasMetrics.controlsInset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .pickerStyle(.segmented)
-        .tint(Theme.accent)
-        .labelsHidden()
-        .help("Local branches or locally stored remote-tracking branches. Remote does not fetch.")
+        .padding(.horizontal, BranchGraphCanvasMetrics.surfaceInset)
+        .padding(.bottom, BranchGraphCanvasMetrics.surfaceInset)
     }
 
     private var emptyMessage: String {
@@ -263,7 +253,8 @@ struct BranchGraphView: View {
         }
     }
 
-    private func graph(_ layout: BranchGraphLayout, labels: [String: [Ref]], scope: BranchGraphScope) -> some View {
+    private func graph(_ layout: BranchGraphLayout?, labels: [String: [Ref]], scope: BranchGraphScope,
+                       message: String) -> some View {
         GeometryReader { geometry in
             let sizing = BranchGraphInspectorSplit(viewport: geometry.size, preferredWidth: inspectorWidth,
                                                    preferredHeight: inspectorHeight)
@@ -273,12 +264,23 @@ struct BranchGraphView: View {
                                              height: geometry.size.height - (wide ? 0 : occupied))
             let split = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             split {
-                BranchGraphCanvas(layout: layout, labels: labels, checkoutID: repository.headCommit,
-                                  checkoutName: scope.current?.name ?? "Detached HEAD",
-                                  topic: scope.topic, base: scope.base, mergeBases: relationship?.mergeBases ?? [],
-                                  inspectorViewport: BranchGraphCanvasMetrics.viewport(in: canvasWithInspector),
-                                  selectedID: $selectedID)
-                if let selectedID, let node = layout.nodesByID[selectedID] {
+                ZStack {
+                    if let layout {
+                        BranchGraphCanvas(layout: layout, labels: labels, checkoutID: repository.headCommit,
+                                          checkoutName: scope.current?.name ?? "Detached HEAD",
+                                          topic: scope.topic, base: scope.base, mergeBases: relationship?.mergeBases ?? [],
+                                          inspectorViewport: BranchGraphCanvasMetrics.viewport(in: canvasWithInspector),
+                                          selectedID: $selectedID)
+                    } else {
+                        emptyCanvas(message)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    BranchGraphScopeControl(source: sourceSelection)
+                        .padding(.top, BranchGraphCanvasMetrics.controlsInset)
+                        .padding(.trailing, BranchGraphCanvasMetrics.controlsInset + BranchGraphCanvasMetrics.surfaceInset)
+                }
+                if let selectedID, let node = layout?.nodesByID[selectedID] {
                     let height = wide ? geometry.size.height : sizing.size
                     let preference = Binding(get: { Double(sizing.size) }, set: { value in
                         if wide { inspectorWidth = value } else { inspectorHeight = value }

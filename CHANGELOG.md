@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Switch Branch Graph between Local and Remote branches. Zoom at the pointer with the mouse wheel, or enter a percentage beside the canvas Fit button.
+- Branch Graph opens fitted to the loaded history. Switch between Local and Remote in the canvas, zoom at the pointer with the mouse wheel, or enter a percentage beside Fit.
 
 - Hover a Branch Graph commit circle or its visible callout to preview the subject, author, date and branch context.
 

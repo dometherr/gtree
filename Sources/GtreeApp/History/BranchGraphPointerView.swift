@@ -13,7 +13,7 @@ struct BranchGraphPointerView: NSViewRepresentable {
     }
 
     let outline: CGPath
-    let controlsFrame: CGRect
+    let controlsFrames: [CGRect]
     let input: (Input) -> Void
     let isCommit: (CGPoint) -> Bool
 
@@ -21,14 +21,14 @@ struct BranchGraphPointerView: NSViewRepresentable {
 
     func updateNSView(_ view: Surface, context: Context) {
         view.outline = outline
-        view.controlsFrame = controlsFrame
+        view.controlsFrames = controlsFrames
         view.input = input
         view.isCommit = isCommit
     }
 
     final class Surface: NSView {
         var outline: CGPath?
-        var controlsFrame = CGRect.null
+        var controlsFrames: [CGRect] = []
         var input: ((Input) -> Void)?
         var isCommit: ((CGPoint) -> Bool)?
         private var tracking: NSTrackingArea?
@@ -44,7 +44,11 @@ struct BranchGraphPointerView: NSViewRepresentable {
         }
 
         private func containsViewport(_ point: CGPoint) -> Bool {
-            outline?.contains(point) == true && !controlsFrame.contains(point)
+            outline?.contains(point) == true && !coversControl(point)
+        }
+
+        private func coversControl(_ point: CGPoint) -> Bool {
+            controlsFrames.contains { $0.contains(point) }
         }
 
         override func updateTrackingAreas() {
@@ -61,7 +65,7 @@ struct BranchGraphPointerView: NSViewRepresentable {
         override func cursorUpdate(with event: NSEvent) { setCursor(at: point(of: event)) }
         override func mouseExited(with event: NSEvent) {
             input?(.hover(nil))
-            if lastDragPoint == nil { NSCursor.arrow.set() }
+            if lastDragPoint == nil && !coversControl(point(of: event)) { NSCursor.arrow.set() }
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -94,7 +98,7 @@ struct BranchGraphPointerView: NSViewRepresentable {
             self.start = nil
             lastDragPoint = nil
             setCursor(at: location)
-            if !containsViewport(location) { NSCursor.arrow.set() }
+            if !containsViewport(location) && !coversControl(location) { NSCursor.arrow.set() }
         }
 
         override func scrollWheel(with event: NSEvent) {
