@@ -68,7 +68,7 @@ struct DockPlacement {
 
     struct Automatic {
         let center: CGPoint?
-        let reservesRow: Bool
+        let reservedHeight: CGFloat
     }
 
     static let rowSpacing: CGFloat = 9
@@ -103,16 +103,26 @@ struct DockPlacement {
 
     func automatic(in frames: DockFrames, overviewVisible: Bool) -> Automatic {
         if overviewVisible, let title = titleRowCenter(in: frames) {
-            return Automatic(center: title, reservesRow: false)
+            return Automatic(center: title, reservedHeight: 0)
         }
-        // The column and the overview's natural size stay measurable in
-        // both modes, so a new reservation never has to publish its own frame.
+
+        let reservedHeight = overviewVisible ? dock.height + Self.rowSpacing : 0
+        // The column and overview remain measurable across both states.
         guard let column = frames.column, !column.isEmpty else {
-            return Automatic(center: nil, reservesRow: true)
+            return Automatic(center: nil, reservedHeight: reservedHeight)
         }
-        let overviewHeight = overviewVisible ? (frames.overview?.height ?? 0) + Self.rowSpacing : 0
-        let row = CGRect(x: column.minX, y: column.minY + overviewHeight, width: column.width, height: dock.height)
-        return Automatic(center: fallbackCenter(in: row), reservesRow: true)
+
+        let offset: CGFloat
+        if overviewVisible {
+            offset = (frames.overview?.height ?? 0) + Self.rowSpacing
+        } else {
+            // Float below the upper controls (including the History search)
+            // when there is room. Keep the whole dock in shorter columns.
+            let available = max(0, column.height - dock.height - Self.rowSpacing)
+            offset = min(120, available)
+        }
+        let row = CGRect(x: column.minX, y: column.minY + offset, width: column.width, height: dock.height)
+        return Automatic(center: fallbackCenter(in: row), reservedHeight: reservedHeight)
     }
 
     private func fallbackCenter(in frame: CGRect) -> CGPoint {

@@ -6,7 +6,7 @@
 
 - Open Branch Graph from commit History to see the loaded history fitted to a horizontal canvas. Switch between local branches and locally stored remote-tracking branches. Drag to pan, zoom around the pointer with the mouse wheel or pinch, or enter a scale beside Fit.
 
-- Keep the floating controls visible when showing or hiding the repository overview.
+- Keep the floating controls over the workspace when the repository overview is hidden, so History and other panels can use the full available height.
 
 - Hover over a Branch Graph commit circle or its callout to preview the subject, author, date and branch context. Select it to inspect the commit and its diffs in a resizable pane. Choose a topic and base to highlight their relationship or focus the graph on their history.
 
@@ -30,7 +30,7 @@
 
 - Keep ordinary commit drafts intact while a merge or rebase is paused. Use the operation controls to continue after staging resolutions.
 
-- Place the floating controls beside the repository title when there is room. Reset the dock to the current title-aligned or separate-row default.
+- Place the floating controls beside the repository title when there is room. Reset the dock to the automatic position for the current workspace layout.
 
 ## 0.8.0
 
