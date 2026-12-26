@@ -336,6 +336,21 @@ final class HostedReviewModel: ObservableObject {
         }
     }
 
+    func publishInlineReply(_ body: String, to thread: HostedDiscussion,
+                            in expectedRequest: HostedReviewRequest, onSuccess: @escaping () -> Void) {
+        guard reviewReady, let provider, let request, request.state == .open,
+              request.id == expectedRequest.id, request.revision == expectedRequest.revision,
+              request.targetProject == expectedRequest.targetProject,
+              let currentThread = discussions.first(where: { $0.id == thread.id && $0.anchor == thread.anchor && $0.canReply }),
+              !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        performWrite {
+            try await provider.reply(request, discussion: currentThread, body: body)
+            onSuccess()
+            self.report(self.sample ? "Reply added to the local sample." : "Reply published.")
+            await self.reloadAfterWrite(request.id)
+        }
+    }
+
     func resolve(_ thread: HostedDiscussion, resolved: Bool) {
         guard reviewReady, let provider, let request else { return }
         performWrite {

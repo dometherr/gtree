@@ -187,7 +187,7 @@ struct NativeDiffEditor: NSViewRepresentable {
                        sourceLineMatches: [Int: ConflictLineMatch] = [:]) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat, discussionRanges: [NSRange]) {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 5
+        paragraph.lineSpacing = showReviewGutter ? 8 : 5
         paragraph.lineBreakMode = .byCharWrapping
         paragraph.tabStops = [NSTextTab(textAlignment: .left, location: 28)]
         paragraph.defaultTabInterval = 28
@@ -196,7 +196,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         var ranges: [RenderedLine] = []
         var discussionRanges: [NSRange] = []
         let digits = max(3, String(lines.reduce(0) { max($0, max($1.oldNumber ?? 0, $1.newNumber ?? 0)) }).count)
-        let markerWidth = showReviewGutter ? 4 : 0
+        let markerWidth = showReviewGutter ? 5 : 0
         let diffParagraph = NSMutableParagraphStyle()
         diffParagraph.setParagraphStyle(paragraph)
         diffParagraph.headIndent = CGFloat(2 * digits + 5 + markerWidth) * ("0" as NSString).size(withAttributes: [.font: font]).width
@@ -230,7 +230,7 @@ struct NativeDiffEditor: NSViewRepresentable {
             let start = result.length
             let metadata = line.kind == .hunk || line.kind == .note
             let mark = line.kind == .addition ? "+" : line.kind == .deletion ? "−" : " "
-            let badge = showReviewGutter ? "    " : ""
+            let badge = String(repeating: " ", count: markerWidth)
             let prefix = metadata || source ? "" : badge + number(line.oldNumber) + " " + number(line.newNumber) + "  " + mark + " "
             let newline = !source || index < lines.count - 1 ? "\n" : ""
             let row = NSMutableAttributedString(string: prefix + line.text + newline,
@@ -279,8 +279,16 @@ struct NativeDiffEditor: NSViewRepresentable {
                         .foregroundColor: NSColor(Theme.text), .paragraphStyle: discussionParagraph
                     ]
                     result.append(NSAttributedString(string: (thread.isResolved ? "✓ " : "") + (thread.isPrivate ? "" : "Discussion · ") + thread.title + "\n", attributes: heading))
-                    for comment in thread.comments {
-                        result.append(NSAttributedString(string: "\(comment.author): \(comment.body)\n", attributes: body))
+                    for (index, comment) in thread.comments.enumerated() {
+                        var row = body
+                        if !thread.isPrivate && !index.isMultiple(of: 2) {
+                            row[.backgroundColor] = NSColor(Theme.soft).withAlphaComponent(0.46)
+                        }
+                        var author = row
+                        author[.font] = NSFont.systemFont(ofSize: 11, weight: .semibold)
+                        author[.foregroundColor] = NSColor(Theme.secondary)
+                        result.append(NSAttributedString(string: comment.author + "\n", attributes: author))
+                        result.append(NSAttributedString(string: comment.body + "\n", attributes: row))
                     }
                     let footer: [NSAttributedString.Key: Any] = [
                         .font: NSFont.systemFont(ofSize: 11),
@@ -390,7 +398,7 @@ final class DiffTextView: NSTextView {
         let badge = markerRect(marker, x: x, y: fragment.minY + textContainerOrigin.y, height: fragment.height)
         // Keep tracking across the entire clickable portion of the gutter row.
         let hit = NSRect(x: visibleRect.minX, y: fragment.minY + textContainerOrigin.y,
-                         width: max(0, (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 30 - visibleRect.minX),
+                         width: max(0, (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 43 - visibleRect.minX),
                          height: fragment.height)
         if reviewTooltip.frame != hit || reviewTooltip.superview == nil {
             reviewTooltip.removeFromSuperview()
@@ -457,16 +465,16 @@ final class DiffTextView: NSTextView {
     private func drawMarker(_ marker: ReviewLineMarker, x: CGFloat, y: CGFloat, height: CGFloat) {
         let color = NSColor(marker.color)
         let badge = markerRect(marker, x: x, y: y, height: height)
-        color.withAlphaComponent(0.12).setFill()
+        color.withAlphaComponent(0.20).setFill()
         NSBezierPath(roundedRect: badge, xRadius: 5, yRadius: 5).fill()
         if let image = NSImage(systemSymbolName: marker.symbol, accessibilityDescription: marker.label)?
-            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold).applying(.init(paletteColors: [color]))) {
-            image.draw(in: NSRect(x: badge.minX + 3, y: badge.midY - 5.5, width: 11, height: 11),
+            .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [color]))) {
+            image.draw(in: NSRect(x: badge.minX + 5, y: badge.midY - 6, width: 12, height: 12),
                        from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
         if marker.count > 1 {
             ((marker.count > 9 ? "9+" : String(marker.count)) as NSString)
-                .draw(at: NSPoint(x: badge.minX + 15, y: badge.midY - 5),
+                .draw(at: NSPoint(x: badge.minX + 19, y: badge.midY - 5),
                       withAttributes: [.font: NSFont.systemFont(ofSize: 8, weight: .semibold), .foregroundColor: color])
         }
     }
@@ -535,11 +543,11 @@ final class DiffTextView: NSTextView {
     }
 
     private func markerRect(_ marker: ReviewLineMarker, x: CGFloat, y: CGFloat, height: CGFloat) -> NSRect {
-        NSRect(x: x - 2, y: y + (height - 16) / 2, width: marker.count > 1 ? 27 : 17, height: 16)
+        NSRect(x: x - 2, y: y + (height - 20) / 2, width: marker.count > 1 ? 34 : 22, height: 20)
     }
 
     private func reviewRow(at point: NSPoint) -> NativeDiffEditor.RenderedLine? {
-        let markerEdge = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 30
+        let markerEdge = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 43
         guard !source, onReviewMarker != nil, !reviewMarkers.isEmpty, point.x <= markerEdge,
               visibleRect.contains(point) else { return nil }
         let character = characterIndexForInsertion(at: NSPoint(x: textContainerOrigin.x + 5, y: point.y))
