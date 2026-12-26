@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Right-click a repository tab to close it, the tabs to its right, or all other tabs.
+
 - Find larger comment controls and reply to an opened discussion within the diff. Inline conversations separate authors and replies with subtle row shading.
 
 - Read the full pull request description in Markdown, see when GitHub is still checking mergeability, and open the selected pull request on GitHub from its header.
