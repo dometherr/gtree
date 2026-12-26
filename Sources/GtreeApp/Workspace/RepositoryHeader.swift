@@ -42,8 +42,10 @@ struct RepositoryHeader: View {
                     }.padding(.horizontal, 7).padding(.vertical, 4)
                         .background(Theme.panelRaised, in: Capsule())
                 }
+                .measureDockFrame(\.title)
                 Text(repo.path.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                    .measureDockFrame(\.path)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
@@ -52,6 +54,7 @@ struct RepositoryHeader: View {
                 metric("Sync", repo.remotes.isEmpty ? "Local only" : repo.ahead + repo.behind == 0 ? "Up to date" : "Changes", "↑ \(repo.ahead)   ↓ \(repo.behind)", "arrow.triangle.swap")
             }
             .layoutPriority(1)
+            .measureDockFrame(\.cards)
         }
         .padding(.vertical, 8).padding(.horizontal, 6)
     }

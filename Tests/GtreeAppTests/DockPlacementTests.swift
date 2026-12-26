@@ -13,18 +13,46 @@ struct DockPlacementTests {
         #expect(restored == CGPoint(x: 0.5, y: 1))
     }
 
-    @Test func defaultDockPositionStaysNearTopCenterAtDifferentWindowSizes() {
-        let dock = CGSize(width: 454, height: 46)
-        for workspace in [CGSize(width: 1_400, height: 950), CGSize(width: 850, height: 560)] {
-            let placement = DockPlacement(workspace: workspace, dock: dock)
-            let center = placement.center(x: DockPlacement.defaultX, y: DockPlacement.defaultY)
-            #expect(abs(center.x - workspace.width / 2) < workspace.width * 0.05)
-            #expect(center.y > dock.height / 2)
-            #expect(center.y < workspace.height * 0.15)
-            let restored = placement.fractions(at: center)
-            #expect(abs(restored.x - DockPlacement.defaultX) < 0.0001)
-            #expect(abs(restored.y - DockPlacement.defaultY) < 0.0001)
-        }
+    @Test func centersOnTheWindowAndAlignsToTheMeasuredTitle() {
+        let placement = DockPlacement(workspace: CGSize(width: 1_856, height: 1_050), dock: CGSize(width: 454, height: 46))
+        var frames = DockFrames(title: CGRect(x: 250, y: 117, width: 360, height: 30),
+                                cards: CGRect(x: 1_396, y: 95, width: 432, height: 75))
+        #expect(placement.titleRowCenter(in: frames) == CGPoint(x: 928, y: 132))
+
+        frames.title?.size.width = 455
+        #expect(placement.titleRowCenter(in: frames) == CGPoint(x: 944, y: 132))
+
+        frames.title?.size.width = 350
+        frames.cards?.origin.x = 1_120
+        #expect(placement.titleRowCenter(in: frames) == CGPoint(x: 881, y: 132))
+    }
+
+    @Test func allowsRoomForThePathOnlyWhenItIntersectsTheDock() {
+        let placement = DockPlacement(workspace: CGSize(width: 1_856, height: 1_050), dock: CGSize(width: 454, height: 46))
+        var frames = DockFrames(title: CGRect(x: 250, y: 117, width: 350, height: 30),
+                                path: CGRect(x: 250, y: 152, width: 500, height: 13),
+                                cards: CGRect(x: 1_396, y: 95, width: 432, height: 75))
+        #expect(placement.titleRowCenter(in: frames) == CGPoint(x: 989, y: 132))
+
+        frames.path?.origin.y = 157
+        #expect(placement.titleRowCenter(in: frames) == CGPoint(x: 928, y: 132))
+    }
+
+    @Test func usesTheReservedRowWhenTheHeaderIsMissingOrCannotFitTheDock() {
+        let placement = DockPlacement(workspace: CGSize(width: 850, height: 560), dock: CGSize(width: 454, height: 46))
+        let row = CGRect(x: 238, y: 139, width: 602, height: 46)
+        let frames = DockFrames(title: CGRect(x: 248, y: 88, width: 350, height: 30),
+                                cards: CGRect(x: 630, y: 63, width: 205, height: 65), fallback: row)
+        #expect(placement.titleRowCenter(in: frames) == nil)
+        #expect(placement.titleRowCenter(in: DockFrames()) == nil)
+        #expect(placement.fallbackCenter(in: frames.fallback) == CGPoint(x: 465, y: 162))
+    }
+
+    @Test func resetAndLegacyDefaultsFollowTheHeaderWhileCustomPositionsPersist() {
+        let placement = DockPlacement(workspace: CGSize(width: 850, height: 560), dock: CGSize(width: 454, height: 46))
+        #expect(placement.savedCenter(x: nil, y: nil) == nil)
+        #expect(placement.savedCenter(x: 0.4692, y: 0.0586) == nil)
+        #expect(placement.savedCenter(x: 0.8, y: 0.2) == placement.center(x: 0.8, y: 0.2))
     }
 
     @Test func adaptsASavedLocationToACompactWindow() {
