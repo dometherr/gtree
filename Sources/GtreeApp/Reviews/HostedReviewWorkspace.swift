@@ -397,7 +397,7 @@ struct HostedReviewWorkspace: View {
     private func requestContent(_ request: HostedReviewRequest, compactInspector: Bool,
                                 inlineFileChooser: Bool, compactActions: Bool) -> some View {
         let pane = reviewPane == .inspector && !compactInspector ? .diff : reviewPane
-        let options: [ReviewPane] = compactInspector ? [.diff, .description, .inspector] : [.diff, .description]
+        let options: [ReviewPane] = compactInspector ? [.description, .diff, .inspector] : [.description, .diff]
         return VStack(spacing: 0) {
             ReviewTabs(options: options, selection: Binding(get: { pane }, set: { reviewPane = $0 })) { $0.rawValue }
                 .accessibilityElement(children: .contain)
