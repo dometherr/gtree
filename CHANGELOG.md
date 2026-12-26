@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Filter local and remote branches and navigate collapsible branch folders in either sidebar layout.
+
 - Show a clean working tree and a shortcut to History in Changes while keeping message-only amend available.
 
 - See the branch upstream and sync counts in both headers. The headers identify missing and gone upstreams.
