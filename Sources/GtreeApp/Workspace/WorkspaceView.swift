@@ -130,16 +130,13 @@ struct WorkspaceView: View {
                 }
             }
             if let notice = model.notice {
-                HStack(spacing: 10) {
-                    Image(systemName: model.noticeError ? "exclamationmark.circle" : "checkmark.circle.fill")
-                        .foregroundStyle(model.noticeError ? Theme.red : Theme.accent)
-                    Text(notice).font(.system(size: 12)).foregroundStyle(Theme.text).lineLimit(4)
-                    GlyphButton(symbol: "xmark", label: "Dismiss") { model.notice = nil }
+                WorkspaceNoticeContent(message: notice, failed: model.noticeError, dismissLabel: "Dismiss") {
+                    model.notice = nil
                 }
-                .padding(11).frame(maxWidth: 440, alignment: .leading)
                 .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border).allowsHitTesting(false))
                 .shadow(color: .black.opacity(0.35), radius: 20, y: 8)
+                .frame(maxWidth: 440, alignment: .trailing)
                 .padding(.trailing, 24).padding(.bottom, 55)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }

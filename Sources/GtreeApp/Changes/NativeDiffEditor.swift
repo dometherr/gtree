@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 import GtreeCore
 
 @MainActor
@@ -25,6 +26,7 @@ struct NativeDiffEditor: NSViewRepresentable {
     var reviewMarkers: [Int: Int] = [:]
     var markerStyles: [Int: ReviewLineMarker] = [:]
     var reviewThreads: [Int: [InlineReviewItem]] = [:]
+    var discussionActions: InlineReviewActions? = nil
     var onReviewMarker: ((Int) -> Void)? = nil
     var accessibilityName: String? = nil
     var sourceLineMatches: [Int: ConflictLineMatch] = [:]
@@ -66,6 +68,9 @@ struct NativeDiffEditor: NSViewRepresentable {
         let coordinator = context.coordinator
         coordinator.parent = self
         editor.onReviewMarker = onReviewMarker
+        editor.reviewThreads = source ? [:] : reviewThreads
+        editor.discussionActions = discussionActions
+        editor.translucentDiscussions = translucent
         let markersChanged = editor.reviewMarkers != reviewMarkers || editor.hasReviewGutter != (onReviewMarker != nil)
         editor.reviewMarkers = reviewMarkers
         if editor.markerStyles != markerStyles { editor.markerStyles = markerStyles; editor.needsDisplay = true }
@@ -75,10 +80,6 @@ struct NativeDiffEditor: NSViewRepresentable {
         view.deferReviewReflow = editor.hasReviewGutter
         view.reviewWrap = wrap
         view.gutter.translucent = translucent
-        if editor.translucentDiscussions != translucent {
-            editor.translucentDiscussions = translucent
-            editor.needsDisplay = true
-        }
         let sourceChanged = coordinator.previousSource != source
         if coordinator.previousLines != lines || coordinator.previousSource != source || coordinator.previousKey != scrollKey || coordinator.previousSyntax != syntax ||
             coordinator.previousSourceMatches != sourceLineMatches || markersChanged || threadsChanged {
@@ -95,7 +96,7 @@ struct NativeDiffEditor: NSViewRepresentable {
                                        showReviewGutter: editor.hasReviewGutter, reviewThreads: reviewThreads,
                                        sourceLineMatches: sourceLineMatches)
             editor.lineRanges = rendered.ranges
-            editor.discussionRanges = rendered.discussionRanges
+            editor.discussionGaps = rendered.discussionGaps
             editor.gutterWidth = rendered.gutterWidth
             editor.source = source
             view.setGutterWidth(source ? rendered.gutterWidth : 0)
@@ -131,6 +132,7 @@ struct NativeDiffEditor: NSViewRepresentable {
             view.applyReviewWidth()
             view.gutter.needsDisplay = true
         }
+        editor.updateDiscussionWidth(viewportWidth: scroll.contentSize.width)
         let selected = editor.selectedLineIDs()
         if selected != selection {
             coordinator.isUpdating = true
@@ -184,7 +186,7 @@ struct NativeDiffEditor: NSViewRepresentable {
 
     static func render(_ lines: [DiffLine], source: Bool, syntax: SourceSyntax?, reviewMarkers: [Int: Int] = [:],
                        showReviewGutter: Bool = false, reviewThreads: [Int: [InlineReviewItem]] = [:],
-                       sourceLineMatches: [Int: ConflictLineMatch] = [:]) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat, discussionRanges: [NSRange]) {
+                       sourceLineMatches: [Int: ConflictLineMatch] = [:]) -> (text: NSAttributedString, ranges: [RenderedLine], gutterWidth: CGFloat, discussionGaps: [Int: NSRange]) {
         let font = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = showReviewGutter ? 8 : 5
@@ -194,24 +196,12 @@ struct NativeDiffEditor: NSViewRepresentable {
         let base: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph, .foregroundColor: NSColor(srgbRed: 0.88, green: 0.90, blue: 0.93, alpha: 1)]
         let result = NSMutableAttributedString(string: "")
         var ranges: [RenderedLine] = []
-        var discussionRanges: [NSRange] = []
+        var discussionGaps: [Int: NSRange] = [:]
         let digits = max(3, String(lines.reduce(0) { max($0, max($1.oldNumber ?? 0, $1.newNumber ?? 0)) }).count)
         let markerWidth = showReviewGutter ? 5 : 0
         let diffParagraph = NSMutableParagraphStyle()
         diffParagraph.setParagraphStyle(paragraph)
         diffParagraph.headIndent = CGFloat(2 * digits + 5 + markerWidth) * ("0" as NSString).size(withAttributes: [.font: font]).width
-        let discussionParagraph = NSMutableParagraphStyle()
-        discussionParagraph.headIndent = diffParagraph.headIndent + 14
-        discussionParagraph.firstLineHeadIndent = discussionParagraph.headIndent
-        discussionParagraph.tailIndent = discussionParagraph.headIndent + InlineReviewDiscussion.maximumWidth - 22
-        discussionParagraph.lineBreakMode = .byWordWrapping
-        discussionParagraph.paragraphSpacing = 4
-        let discussionHeading = NSMutableParagraphStyle()
-        discussionHeading.setParagraphStyle(discussionParagraph)
-        discussionHeading.paragraphSpacingBefore = 9
-        let discussionFooter = NSMutableParagraphStyle()
-        discussionFooter.setParagraphStyle(discussionParagraph)
-        discussionFooter.paragraphSpacing = 12
         var diffAttributes = base
         diffAttributes[.paragraphStyle] = diffParagraph
         func number(_ value: Int?) -> String {
@@ -267,49 +257,36 @@ struct NativeDiffEditor: NSViewRepresentable {
             sourceOffset = NSMaxRange(contentRange) + 1
             result.append(row)
             ranges.append(RenderedLine(line: line, range: NSRange(location: start, length: row.length)))
-            if !source, let threads = reviewThreads[line.id] {
-                for thread in threads {
-                    let discussionStart = result.length
-                    let heading: [NSAttributedString.Key: Any] = [
-                        .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
-                        .foregroundColor: green, .paragraphStyle: discussionHeading
-                    ]
-                    let body: [NSAttributedString.Key: Any] = [
-                        .font: NSFont.systemFont(ofSize: 12),
-                        .foregroundColor: NSColor(Theme.text), .paragraphStyle: discussionParagraph
-                    ]
-                    result.append(NSAttributedString(string: (thread.isResolved ? "✓ " : "") + (thread.isPrivate ? "" : "Discussion · ") + thread.title + "\n", attributes: heading))
-                    for (index, comment) in thread.comments.enumerated() {
-                        var row = body
-                        if !thread.isPrivate && !index.isMultiple(of: 2) {
-                            row[.backgroundColor] = NSColor(Theme.soft).withAlphaComponent(0.46)
-                        }
-                        var author = row
-                        author[.font] = NSFont.systemFont(ofSize: 11, weight: .semibold)
-                        author[.foregroundColor] = NSColor(Theme.secondary)
-                        result.append(NSAttributedString(string: comment.author + "\n", attributes: author))
-                        result.append(NSAttributedString(string: comment.body + "\n", attributes: row))
-                    }
-                    let footer: [NSAttributedString.Key: Any] = [
-                        .font: NSFont.systemFont(ofSize: 11),
-                        .foregroundColor: muted, .paragraphStyle: discussionFooter
-                    ]
-                    result.append(NSAttributedString(string: thread.footer + "\n", attributes: footer))
-                    discussionRanges.append(NSRange(location: discussionStart, length: result.length - discussionStart))
-                }
+            if !source, let threads = reviewThreads[line.id], !threads.isEmpty {
+                // A blank paragraph leaves TextKit in charge of the surrounding code rows.
+                discussionGaps[line.id] = NSRange(location: result.length, length: 2)
+                result.append(NSAttributedString(string: " \n", attributes: [.font: NSFont.systemFont(ofSize: 1)]))
             }
         }
         let gutterCharacters = source ? digits + 2 : 2 * digits + 5 + markerWidth
         let gutterWidth = CGFloat(gutterCharacters) * font.maximumAdvancement.width + 12
-        return (result, ranges, gutterWidth, discussionRanges)
+        return (result, ranges, gutterWidth, discussionGaps)
     }
 }
 
 final class DiffTextView: NSTextView {
     var lineRanges: [NativeDiffEditor.RenderedLine] = []
-    var discussionRanges: [NSRange] = [] { didSet { discussionViewportWidth = nil } }
-    private var discussionViewportWidth: CGFloat?
-    var translucentDiscussions = true
+    var discussionGaps: [Int: NSRange] = [:] { didSet { discussionHeights.removeAll() } }
+    var reviewThreads: [Int: [InlineReviewItem]] = [:]
+    var discussionActions: InlineReviewActions?
+    var translucentDiscussions = false
+    weak var discussionViewport: DiscussionViewport?
+    private var discussionHeights: [Int: CGFloat] = [:]
+    private var discussionHosts: [Int: DiscussionHost] = [:]
+
+    private struct DiscussionHost {
+        let view: NSHostingView<InlineReviewDiscussion>
+        let focus: PassthroughSubject<Void, Never>
+        let translucent: Bool
+        let threads: [InlineReviewItem]
+        let presentation: InlineReviewActions.Presentation
+        let width: CGFloat
+    }
     var gutterWidth: CGFloat = 80
     var source = false
     private var anchor: Int?
@@ -317,7 +294,7 @@ final class DiffTextView: NSTextView {
     var fixedGutter = false
     var reviewMarkers: [Int: Int] = [:] {
         didSet {
-            if reviewMarkers != oldValue { reviewTooltip.removeFromSuperview() }
+            if reviewMarkers != oldValue { clearReviewHover() }
         }
     }
     var markerStyles: [Int: ReviewLineMarker] = [:]
@@ -328,28 +305,105 @@ final class DiffTextView: NSTextView {
         }
     }
     private let reviewTooltip = TooltipAnchor()
+    private var hoveredReviewLine: Int? {
+        didSet { if oldValue != hoveredReviewLine { needsDisplay = true } }
+    }
     private var reviewTracking: NSTrackingArea?
 
-    /// Discussion paragraphs wrap to the visible panel even when code lines use
-    /// an unbounded text container for horizontal scrolling.
     func updateDiscussionWidth(viewportWidth: CGFloat) {
-        guard viewportWidth > 0, !discussionRanges.isEmpty, let storage = textStorage,
-              discussionViewportWidth != viewportWidth else { return }
-        discussionViewportWidth = viewportWidth
-        let available = viewportWidth - 2 * textContainerInset.width - 22
-        storage.beginEditing()
-        for range in discussionRanges where NSMaxRange(range) <= storage.length {
-            var updates: [(NSRange, NSParagraphStyle)] = []
-            storage.enumerateAttribute(.paragraphStyle, in: range) { value, range, _ in
-                guard let style = value as? NSParagraphStyle,
-                      let paragraph = style.mutableCopy() as? NSMutableParagraphStyle else { return }
-                paragraph.tailIndent = max(style.headIndent + 32, min(available, style.headIndent + InlineReviewDiscussion.maximumWidth - 22))
-                updates.append((range, paragraph))
+        guard viewportWidth > 0, let storage = textStorage, let viewport = discussionViewport else { return }
+        let previousIDs = Set(discussionHosts.keys)
+        defer {
+            viewport.isHidden = discussionHosts.isEmpty
+            if previousIDs != Set(discussionHosts.keys), let window {
+                window.recalculateKeyViewLoop()
+                NSAccessibility.post(element: viewport, notification: .layoutChanged)
             }
-            for (range, style) in updates { storage.addAttribute(.paragraphStyle, value: style, range: range) }
         }
-        storage.endEditing()
-        needsDisplay = true
+        for id in Array(discussionHosts.keys) where discussionGaps[id] == nil || discussionActions == nil {
+            guard let host = discussionHosts.removeValue(forKey: id) else { continue }
+            if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: host.view) {
+                window?.makeFirstResponder(self)
+            }
+            host.view.removeFromSuperview()
+        }
+        guard let actions = discussionActions, !discussionGaps.isEmpty else { return }
+
+        for (id, range) in discussionGaps where NSMaxRange(range) <= storage.length {
+            guard let threads = reviewThreads[id] else { continue }
+            let height = InlineReviewDiscussion.height(for: threads, width: viewportWidth, presentation: actions.presentation)
+            if discussionHeights[id] != height {
+                discussionHeights[id] = height
+                let style = NSMutableParagraphStyle()
+                style.minimumLineHeight = height
+                style.maximumLineHeight = height
+                storage.addAttribute(.paragraphStyle, value: style, range: range)
+            }
+            let existing = discussionHosts[id]
+            if let existing, existing.threads == threads, existing.presentation == actions.presentation,
+               existing.width == viewportWidth, existing.translucent == translucentDiscussions { continue }
+            let sectionActions = InlineReviewActions(presentation: actions.presentation, drafts: actions.drafts,
+                collapse: { [weak self] ids in
+                    actions.collapse(ids)
+                    if let self { self.window?.makeFirstResponder(self) }
+                }, submit: actions.submit, resolve: actions.resolve)
+            let focus = existing?.focus ?? PassthroughSubject<Void, Never>()
+            let section = InlineReviewDiscussion(threads: threads, width: viewportWidth, actions: sectionActions,
+                                                 focusRequest: focus, workspaceTranslucent: translucentDiscussions)
+            let view: NSHostingView<InlineReviewDiscussion>
+            if let existing {
+                view = existing.view
+                view.rootView = section
+            } else {
+                view = NSHostingView(rootView: section)
+                view.sizingOptions = []
+                view.clipsToBounds = true
+                viewport.addSubview(view)
+            }
+            discussionHosts[id] = DiscussionHost(view: view, focus: focus, translucent: translucentDiscussions,
+                threads: threads, presentation: actions.presentation, width: viewportWidth)
+        }
+        positionDiscussionSections()
+    }
+
+    func discussionFrame(for id: Int) -> NSRect? {
+        guard let range = discussionGaps[id], let height = discussionHeights[id],
+              let host = discussionHosts[id], let layout = layoutManager,
+              range.location < (textStorage?.length ?? 0) else { return nil }
+        layout.ensureLayout(forCharacterRange: range)
+        let glyph = layout.glyphIndexForCharacter(at: range.location)
+        let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        return NSRect(x: visibleRect.minX, y: fragment.minY + textContainerOrigin.y,
+                      width: host.width, height: height)
+    }
+
+    func positionDiscussionSections() {
+        guard let viewport = discussionViewport else { return }
+        for (id, host) in discussionHosts {
+            guard let frame = discussionFrame(for: id) else { continue }
+            let positioned = viewport.convert(frame, from: self)
+            if host.view.frame != positioned { host.view.frame = positioned }
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.shift, .command, .control, .option])
+        let location = selectedRange().location
+        guard modifiers.isEmpty, location != NSNotFound,
+              let id = rows(intersecting: NSRange(location: location, length: 1)).first?.line.id else {
+            super.keyDown(with: event)
+            return
+        }
+        if event.charactersIgnoringModifiers == "\r", reviewMarkers[id] != nil, let onReviewMarker {
+            onReviewMarker(id)
+        } else if event.charactersIgnoringModifiers == "\t",
+                  let host = discussionHosts[id], let frame = discussionFrame(for: id) {
+            scrollToVisible(NSRect(x: frame.minX, y: frame.minY, width: 1, height: 36))
+            positionDiscussionSections()
+            host.focus.send()
+        } else {
+            super.keyDown(with: event)
+        }
     }
 
     func resetSelectionState() {
@@ -367,14 +421,15 @@ final class DiffTextView: NSTextView {
 
     @objc private func clipBoundsChanged(_ notification: Notification) {
         if fixedGutter { needsDisplay = true }
-        if reviewTooltip.superview != nil { reviewTooltip.removeFromSuperview() }
+        positionDiscussionSections()
+        clearReviewHover()
     }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let reviewTracking { removeTrackingArea(reviewTracking); self.reviewTracking = nil }
         guard onReviewMarker != nil else {
-            reviewTooltip.removeFromSuperview()
+            clearReviewHover()
             return
         }
         let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .inVisibleRect,
@@ -387,36 +442,33 @@ final class DiffTextView: NSTextView {
         super.mouseMoved(with: event)
         let point = convert(event.locationInWindow, from: nil)
         guard let row = reviewRow(at: point), let count = reviewMarkers[row.line.id],
-              let layout = layoutManager, let container = textContainer else {
-            if reviewTooltip.superview != nil { reviewTooltip.removeFromSuperview() }
+              let badge = reviewMarkerFrame(for: row) else {
+            clearReviewHover()
             return
         }
-        let glyph = layout.glyphIndexForCharacter(at: row.range.location)
-        let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-        let x = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + container.lineFragmentPadding
+        hoveredReviewLine = row.line.id
         let marker = markerStyles[row.line.id] ?? ReviewLineMarker(count: count)
-        let badge = markerRect(marker, x: x, y: fragment.minY + textContainerOrigin.y, height: fragment.height)
-        // Keep tracking across the entire clickable portion of the gutter row.
-        let hit = NSRect(x: visibleRect.minX, y: fragment.minY + textContainerOrigin.y,
-                         width: max(0, (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 43 - visibleRect.minX),
-                         height: fragment.height)
-        if reviewTooltip.frame != hit || reviewTooltip.superview == nil {
+        if reviewTooltip.frame != badge || reviewTooltip.superview == nil {
             reviewTooltip.removeFromSuperview()
-            reviewTooltip.frame = hit
+            reviewTooltip.frame = badge
             addSubview(reviewTooltip)
         }
-        reviewTooltip.placementRect = convert(badge, to: reviewTooltip)
-        reviewTooltip.update(text: "Show line discussions · \(marker.label)", enabled: true, focused: false, pointerInside: false)
+        reviewTooltip.update(text: marker.actionTitle(expanded: reviewThreads[row.line.id]?.isEmpty == false),
+                             enabled: true, focused: false, pointerInside: false)
         reviewTooltip.trackPointer(at: event.locationInWindow)
     }
 
     override func mouseExited(with event: NSEvent) {
-        reviewTooltip.removeFromSuperview()
+        clearReviewHover()
         super.mouseExited(with: event)
     }
 
+    private func clearReviewHover() {
+        hoveredReviewLine = nil
+        if reviewTooltip.superview != nil { reviewTooltip.removeFromSuperview() }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        drawDiscussionBubbles(in: dirtyRect)
         super.draw(dirtyRect)
         if source { return }
         let visible = visibleRect
@@ -457,58 +509,31 @@ final class DiffTextView: NSTextView {
             }
             if let count = reviewMarkers[row.line.id] {
                 let marker = markerStyles[row.line.id] ?? ReviewLineMarker(count: count)
-                drawMarker(marker, x: x, y: y, height: fragment.height)
+                let badge = ReviewLineMarker.frame(x: x - 2, rowY: y, rowHeight: fragment.height)
+                drawMarker(marker, in: badge, expanded: reviewThreads[row.line.id]?.isEmpty == false,
+                           hovered: hoveredReviewLine == row.line.id)
             }
         }
     }
 
-    private func drawMarker(_ marker: ReviewLineMarker, x: CGFloat, y: CGFloat, height: CGFloat) {
+    private func drawMarker(_ marker: ReviewLineMarker, in badge: NSRect, expanded: Bool, hovered: Bool) {
         let color = NSColor(marker.color)
-        let badge = markerRect(marker, x: x, y: y, height: height)
-        color.withAlphaComponent(0.20).setFill()
-        NSBezierPath(roundedRect: badge, xRadius: 5, yRadius: 5).fill()
-        if let image = NSImage(systemSymbolName: marker.symbol, accessibilityDescription: marker.label)?
+        let radius = ReviewLineMarker.radius
+        let shape = NSBezierPath(roundedRect: badge, xRadius: radius, yRadius: radius)
+        NSColor(Theme.panelRaised).setFill()
+        shape.fill()
+        color.withAlphaComponent(hovered ? 0.34 : expanded ? 0.24 : 0.12).setFill()
+        shape.fill()
+        color.withAlphaComponent(hovered ? 0.96 : expanded ? 0.76 : 0.52).setStroke()
+        NSBezierPath(roundedRect: badge.insetBy(dx: 0.5, dy: 0.5), xRadius: radius, yRadius: radius).stroke()
+        if let image = NSImage(systemSymbolName: marker.symbol, accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [color]))) {
             image.draw(in: NSRect(x: badge.minX + 5, y: badge.midY - 6, width: 12, height: 12),
                        from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
-        if marker.count > 1 {
-            ((marker.count > 9 ? "9+" : String(marker.count)) as NSString)
-                .draw(at: NSPoint(x: badge.minX + 19, y: badge.midY - 5),
-                      withAttributes: [.font: NSFont.systemFont(ofSize: 8, weight: .semibold), .foregroundColor: color])
-        }
-    }
-
-    private func drawDiscussionBubbles(in dirtyRect: NSRect) {
-        guard !discussionRanges.isEmpty, let layout = layoutManager, let container = textContainer else { return }
-        let origin = textContainerOrigin
-        let visible = dirtyRect.insetBy(dx: -15, dy: -15).offsetBy(dx: -origin.x, dy: -origin.y)
-        let visibleGlyphs = layout.glyphRange(forBoundingRect: visible, in: container)
-        let visibleCharacters = layout.characterRange(forGlyphRange: visibleGlyphs, actualGlyphRange: nil)
-        for range in discussionRanges where NSIntersectionRange(range, visibleCharacters).length > 0 {
-            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            var bounds = NSRect.null
-            layout.enumerateLineFragments(forGlyphRange: glyphs) { _, used, _, _, _ in
-                bounds = bounds.union(used)
-            }
-            guard !bounds.isNull, !bounds.isEmpty else { continue }
-            var bubble = bounds.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -11, dy: -3)
-            bubble.size.width = min(InlineReviewDiscussion.maximumWidth, max(125, bubble.width))
-            guard dirtyRect.intersects(bubble.insetBy(dx: -8, dy: -8)) else { continue }
-            let shape = NSBezierPath(roundedRect: bubble, xRadius: 13, yRadius: 13)
-            NSGraphicsContext.saveGraphicsState()
-            let shadow = NSShadow()
-            shadow.shadowColor = NSColor.black.withAlphaComponent(0.18)
-            shadow.shadowBlurRadius = 5
-            shadow.shadowOffset = NSSize(width: 0, height: -2)
-            shadow.set()
-            NSColor(Theme.canvas).withAlphaComponent(translucentDiscussions ? 0.68 : 1).setFill()
-            shape.fill()
-            NSGraphicsContext.restoreGraphicsState()
-            NSColor(Theme.accent).withAlphaComponent(0.22).setStroke()
-            shape.lineWidth = 1
-            shape.stroke()
-        }
+        let font = NSFont.monospacedSystemFont(ofSize: 9, weight: .semibold)
+        (marker.countText as NSString).draw(at: NSPoint(x: badge.minX + 20, y: badge.midY - (font.ascender - font.descender) / 2),
+                                           withAttributes: [.font: font, .foregroundColor: color])
     }
 
     func selectedLineIDs() -> Set<Int> {
@@ -542,24 +567,49 @@ final class DiffTextView: NSTextView {
         else { setSelectedRanges(ranges, affinity: .downstream, stillSelecting: false) }
     }
 
-    private func markerRect(_ marker: ReviewLineMarker, x: CGFloat, y: CGFloat, height: CGFloat) -> NSRect {
-        NSRect(x: x - 2, y: y + (height - 20) / 2, width: marker.count > 1 ? 34 : 22, height: 20)
+    func reviewMarkerFrame(for row: NativeDiffEditor.RenderedLine) -> NSRect? {
+        guard let layout = layoutManager, let container = textContainer else { return nil }
+        let glyph = layout.glyphIndexForCharacter(at: row.range.location)
+        let fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+        let x = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + container.lineFragmentPadding - 2
+        return ReviewLineMarker.frame(x: x, rowY: fragment.minY + textContainerOrigin.y, rowHeight: fragment.height)
     }
 
-    private func reviewRow(at point: NSPoint) -> NativeDiffEditor.RenderedLine? {
-        let markerEdge = (fixedGutter ? visibleRect.minX : 0) + textContainerOrigin.x + 43
-        guard !source, onReviewMarker != nil, !reviewMarkers.isEmpty, point.x <= markerEdge,
+    func reviewRow(at point: NSPoint) -> NativeDiffEditor.RenderedLine? {
+        guard !source, onReviewMarker != nil, !reviewMarkers.isEmpty,
+              point.x <= (fixedGutter ? visibleRect.minX : 0) + gutterWidth,
               visibleRect.contains(point) else { return nil }
         let character = characterIndexForInsertion(at: NSPoint(x: textContainerOrigin.x + 5, y: point.y))
-        guard character >= 0, let row = rows(intersecting: NSRange(location: character, length: 1)).first,
-              reviewMarkers[row.line.id] != nil else { return nil }
+        guard character != NSNotFound, let row = rows(intersecting: NSRange(location: character, length: 1)).first,
+              reviewMarkers[row.line.id] != nil, reviewMarkerFrame(for: row)?.contains(point) == true else { return nil }
         return row
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        let existing = super.accessibilityCustomActions()
+        let location = selectedRange().location
+        guard !source, onReviewMarker != nil, location != NSNotFound,
+              let line = rows(intersecting: NSRange(location: location, length: 1)).first?.line,
+              let count = reviewMarkers[line.id] else { return existing }
+        let marker = markerStyles[line.id] ?? ReviewLineMarker(count: count)
+        let lineNumber = line.newNumber ?? line.oldNumber
+        let label = marker.actionLabel(expanded: reviewThreads[line.id]?.isEmpty == false,
+                                       location: lineNumber.map { "Line \($0)" } ?? "Selected line")
+        let action = NSAccessibilityCustomAction(name: label) { [weak self] in
+            guard let self, let activate = onReviewMarker, reviewMarkers[line.id] != nil,
+                  selectedRange().location != NSNotFound,
+                  rows(intersecting: NSRange(location: selectedRange().location, length: 1)).first?.line.id == line.id else { return false }
+            activate(line.id)
+            return true
+        }
+        return (existing ?? []) + [action]
     }
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         if !source, point.x <= (fixedGutter ? visibleRect.minX : 0) + gutterWidth && !lineRanges.isEmpty {
             if let row = reviewRow(at: point), let onReviewMarker {
+                window?.makeFirstResponder(self)
                 onReviewMarker(row.line.id)
                 return
             }
@@ -623,14 +673,7 @@ final class DiffTextView: NSTextView {
                 return overlap.length > 0 ? display.substring(with: overlap) : nil
             }.joined()
         }.joined(separator: "\n")
-        if copied.isEmpty {
-            // A selection confined to an inline discussion contains no source rows.
-            let selected = selectedRanges.map(\.rangeValue).filter { $0.length > 0 }
-            if !reviewMarkers.isEmpty, !selected.isEmpty, selected.allSatisfy({ rows(intersecting: $0).isEmpty }) {
-                super.copy(sender)
-            }
-            return
-        }
+        guard !copied.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(copied, forType: .string)
     }

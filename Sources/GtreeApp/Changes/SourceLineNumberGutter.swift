@@ -6,6 +6,7 @@ import SwiftUI
 final class DiffEditorContainer: NSView {
     let scroll: NSScrollView
     let gutter: SourceLineNumberGutter
+    let discussionViewport: DiscussionViewport
     private var gutterWidth: CGFloat = 0
     private var pendingReflow: DispatchWorkItem?
     private var lastViewportWidth: CGFloat = 0
@@ -14,11 +15,14 @@ final class DiffEditorContainer: NSView {
 
     init(scroll: NSScrollView, editor: DiffTextView) {
         self.scroll = scroll
+        discussionViewport = DiscussionViewport(scroll: scroll)
         gutter = SourceLineNumberGutter(editor: editor, clip: scroll.contentView)
         super.init(frame: .zero)
         clipsToBounds = true
         addSubview(scroll)
         addSubview(gutter)
+        addSubview(discussionViewport)
+        editor.discussionViewport = discussionViewport
         gutter.isHidden = true
     }
 
@@ -36,6 +40,8 @@ final class DiffEditorContainer: NSView {
         super.layout()
         gutter.frame = NSRect(x: 0, y: 0, width: gutterWidth, height: bounds.height)
         scroll.frame = NSRect(x: gutterWidth, y: 0, width: max(0, bounds.width - gutterWidth), height: bounds.height)
+        discussionViewport.frame = scroll.contentView.convert(scroll.contentView.bounds, to: self)
+        (scroll.documentView as? DiffTextView)?.positionDiscussionSections()
         let width = scroll.contentSize.width
         if deferReviewReflow {
             if lastViewportWidth == 0 {
@@ -69,6 +75,41 @@ final class DiffEditorContainer: NSView {
         editor.updateDiscussionWidth(viewportWidth: width)
     }
 
+}
+
+/// The actual discussion controls are peers of the scroll view so the text
+/// view's accessibility element cannot hide them from the native tree.
+final class DiscussionViewport: NSView {
+    private weak var scroll: NSScrollView?
+    override var isFlipped: Bool { true }
+
+    init(scroll: NSScrollView) {
+        self.scroll = scroll
+        super.init(frame: .zero)
+        clipsToBounds = true
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Inline discussions")
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func isAccessibilityElement() -> Bool { !isHidden }
+
+    override func accessibilityChildren() -> [Any]? {
+        NSAccessibility.unignoredChildren(from: subviews.filter { !$0.isHidden && bounds.intersects($0.frame) }
+            .sorted { $0.frame.minY < $1.frame.minY })
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        return hit === self ? nil : hit
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if let scroll { scroll.scrollWheel(with: event) }
+        else { super.scrollWheel(with: event) }
+    }
 }
 
 final class SourceLineNumberGutter: NSView {

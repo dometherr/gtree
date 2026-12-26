@@ -27,6 +27,7 @@ struct ReviewDiscussionCard: View {
     let focused: Bool
     let navigationEnabled: Bool
     let actionsEnabled: Bool
+    let resolutionAvailable: Bool
     let navigate: (HostedLineAnchor) -> Void
     let reply: () -> Void
     let resolve: (Bool) -> Void
@@ -115,9 +116,12 @@ struct ReviewDiscussionCard: View {
             }
             HStack {
                 if thread.canReply { Button("Reply", action: reply).buttonStyle(SoftButton(compact: true)) }
-                if let resolved = thread.resolved {
-                    Button(resolved ? "Reopen" : "Resolve") { resolve(!resolved) }
-                        .buttonStyle(SoftButton(compact: true))
+                if resolutionAvailable, let resolved = thread.resolved {
+                    if resolved {
+                        Button("Reopen") { resolve(false) }.buttonStyle(SoftButton(compact: true))
+                    } else {
+                        Button("Resolve") { resolve(true) }.buttonStyle(AccentButton(compact: true))
+                    }
                 }
             }.disabled(!actionsEnabled)
         }

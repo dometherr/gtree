@@ -20,8 +20,7 @@ struct HostedReviewWorkspace: View {
     @State private var selectedLines: Set<Int> = []
     @State private var selectedSide: HostedLineAnchor.Side?
     @State private var inlineThreadIDs: Set<InlineReviewItem.ID> = []
-    @State private var inlineReplyTarget: HostedDiscussion?
-    @State private var inlineReply = ""
+    @StateObject private var inlineReplyDrafts = InlineReviewReplyDrafts()
     @State private var selectedLineReview: UUID?
     @State private var lines: [DiffLine] = []
     @State private var parsedFile: HostedReviewFile?
@@ -105,18 +104,13 @@ struct HostedReviewWorkspace: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if let notice = model.notice {
-                HStack(alignment: .center, spacing: 8) {
-                    Image(systemName: model.failed ? "exclamationmark.circle" : "checkmark.circle.fill")
-                        .foregroundStyle(model.failed ? Theme.red : Theme.accent)
-                    Text(notice).font(.system(size: 12)).foregroundStyle(Theme.text)
-                        .lineLimit(4).fixedSize(horizontal: false, vertical: true)
-                    GlyphButton(symbol: "xmark", label: "Dismiss review notification") { model.notice = nil }
+                WorkspaceNoticeContent(message: notice, failed: model.failed, dismissLabel: "Dismiss review notification") {
+                    model.notice = nil
                 }
-                .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 3)
-                .frame(maxWidth: 420, alignment: .leading)
                 .background(Theme.canvas.opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border, lineWidth: 1).allowsHitTesting(false))
                 .shadow(color: .black.opacity(0.25), radius: 12, y: 3)
+                .frame(maxWidth: 420, alignment: .trailing)
                 .padding(12)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
@@ -129,10 +123,13 @@ struct HostedReviewWorkspace: View {
         }
         .tint(Theme.accent)
         .onAppear(perform: model.start)
-        .onDisappear(perform: model.cancelRead)
+        .onDisappear {
+            inlineReplyDrafts.discardPendingFocus()
+            model.cancelRead()
+        }
         .onChange(of: model.privateReviewKey) { _, _ in
             pendingLineNavigation = nil; inlineThreadIDs = []; selectedLineReview = nil; reveal = nil
-            clearInlineReply()
+            inlineReplyDrafts.clear()
             selectedLines = []; selectedSide = nil; focusedDiscussionID = nil
             updateLineItems(forceMarkers: true)
         }
@@ -150,9 +147,9 @@ struct HostedReviewWorkspace: View {
             updateLineItems(discussions: discussions)
         }
         .task(id: model.selectedFile) {
+            inlineReplyDrafts.discardPendingFocus()
             let file = model.selectedFile
             lines = []; parsedFile = nil; selectedLines = []; reveal = nil
-            clearInlineReply()
             selectedSide = nil; inlineThreadIDs = []; selectedLineReview = nil; focusedDiscussionID = nil
             guard let file else { updateLineItems(forceMarkers: true); return }
             let parser = Task.detached(priority: .userInitiated) { file.lines }
@@ -475,11 +472,12 @@ struct HostedReviewWorkspace: View {
                 let markers = cachedLineMarkers
                 let oldThreads = openedThreads(markers.old, items: items)
                 let newThreads = openedThreads(markers.new, items: items)
+                let discussionActions = inlineDiscussionActions
                 if split {
                     SplitDiffView(lines: lines, wrap: wrap, selection: $selectedLines,
                                   oldReviewMarkers: markers.old.mapValues(\.count), newReviewMarkers: markers.new.mapValues(\.count),
                                   oldMarkerStyles: oldMarkerStyles, newMarkerStyles: newMarkerStyles,
-                                  oldReviewThreads: oldThreads, newReviewThreads: newThreads,
+                                  oldReviewThreads: oldThreads, newReviewThreads: newThreads, discussionActions: discussionActions,
                                   onReviewMarker: { id, old in showLineDiscussion(id, side: old ? .old : .new, markers: markers, items: items) },
                                   onSelectSide: { selectedSide = $0 ? .old : .new })
                 } else {
@@ -487,10 +485,9 @@ struct HostedReviewWorkspace: View {
                                      scrollCache: scrollCache, reveal: reveal,
                                      reviewMarkers: markers.old.merging(markers.new, uniquingKeysWith: +).mapValues(\.count),
                                      markerStyles: unifiedMarkerStyles,
-                                     reviewThreads: oldThreads.merging(newThreads, uniquingKeysWith: +),
+                                     reviewThreads: oldThreads.merging(newThreads, uniquingKeysWith: +), discussionActions: discussionActions,
                                      onReviewMarker: { id in showLineDiscussion(id, side: nil, markers: markers, items: items) }, selection: $selectedLines)
                 }
-                inlineReplyBar(items)
             } else if (model.loading && !model.filesReady) || (model.selectedFile?.patch != nil && parsedFile != model.selectedFile) {
                 ReviewLoadingSkeleton(kind: .preview).padding(9)
             }
@@ -560,7 +557,7 @@ struct HostedReviewWorkspace: View {
         selectedSide = side
         let ids = Set((side == .new ? [] : markers.old[id] ?? []) + (side == .old ? [] : markers.new[id] ?? []))
         if ids.isSubset(of: inlineThreadIDs) {
-            inlineThreadIDs.subtract(ids)
+            collapseInlineDiscussions(ids)
         } else {
             inlineThreadIDs.formUnion(ids)
             if let privateItem = items.first(where: { $0.isPrivate && ids.contains($0.id) }) {
@@ -575,57 +572,32 @@ struct HostedReviewWorkspace: View {
         }
     }
 
-    @ViewBuilder
-    private func inlineReplyBar(_ items: [InlineReviewItem]) -> some View {
-        let threads = items.compactMap { item -> HostedDiscussion? in
-            guard inlineThreadIDs.contains(item.id), case .discussion(let discussion) = item, discussion.canReply else { return nil }
-            return discussion
-        }
-        if let request = model.request, request.state == .open, !threads.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                if let target = inlineReplyTarget, threads.contains(where: { $0.id == target.id }) {
-                    HStack(spacing: 8) {
-                        Text(target.anchor.map { "Reply to line \($0.line)" } ?? "Reply to discussion")
-                            .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.accent)
-                        Spacer()
-                        Button("Cancel", action: clearInlineReply).buttonStyle(SoftButton(compact: true))
-                        Button(model.sample ? "Add Reply" : "Publish Reply") {
-                            model.publishInlineReply(inlineReply, to: target, in: request, onSuccess: clearInlineReply)
-                        }.buttonStyle(SoftButton(active: true, compact: true))
-                            .disabled(!model.reviewReady || model.loading || model.writing ||
-                                      inlineReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                    TextEditor(text: $inlineReply).font(.system(size: 12)).scrollContentBackground(.hidden)
-                        .frame(height: 56).padding(5)
-                        .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 7))
-                        .accessibilityLabel("Inline review reply")
-                        .disabled(model.writing)
-                } else if threads.count == 1, let thread = threads.first {
-                    Button("Reply in Diff") { beginInlineReply(thread) }.buttonStyle(SoftButton(compact: true))
-                        .disabled(model.writing || model.loading || !model.reviewReady)
-                } else {
-                    ReviewChooser(label: "Reply in Diff", symbol: "arrowshape.turn.up.left",
-                                  options: threads.map(\.id), selection: nil, action: { id in
-                        if let thread = threads.first(where: { $0.id == id }) { beginInlineReply(thread) }
-                    }) { id in
-                        if let thread = threads.first(where: { $0.id == id }) {
-                            Text(thread.anchor.map { "Line \($0.line) · @\(thread.comments.first?.author ?? "")" } ?? "Discussion")
-                                .font(.system(size: 11)).foregroundStyle(Theme.text)
-                        }
-                    }.disabled(model.writing || model.loading || !model.reviewReady)
+    private func collapseInlineDiscussions(_ ids: Set<InlineReviewItem.ID>) {
+        inlineReplyDrafts.discardFocus(forClosing: ids)
+        inlineThreadIDs.subtract(ids)
+    }
+
+    private var inlineDiscussionActions: InlineReviewActions {
+        let scope = model.privateReviewKey
+        let request = model.request
+        let open = !scope.isEmpty && request?.state == .open
+        let presentation = InlineReviewActions.Presentation(
+            scope: scope, acceptsReplies: open, supportsResolution: open && model.capabilities?.canResolveDiscussions == true,
+            enabled: model.reviewReady && !model.loading && !model.writing,
+            sample: model.sample, composing: Set(inlineReplyDrafts.bodies.keys))
+        return InlineReviewActions(presentation: presentation, drafts: inlineReplyDrafts,
+            collapse: { collapseInlineDiscussions(Set($0)) },
+            submit: { thread in
+                guard scope == model.privateReviewKey, let request,
+                      let body = inlineReplyDrafts.bodies[thread.id] else { return }
+                model.publishInlineReply(body, to: thread, in: request) {
+                    if scope == model.privateReviewKey { inlineReplyDrafts.cancel(thread.id) }
                 }
-            }.padding(8).frame(maxWidth: .infinity, alignment: .leading).background(Theme.panelRaised)
-        }
-    }
-
-    private func beginInlineReply(_ thread: HostedDiscussion) {
-        if inlineReplyTarget?.id != thread.id { inlineReply = "" }
-        inlineReplyTarget = thread
-    }
-
-    private func clearInlineReply() {
-        inlineReplyTarget = nil
-        inlineReply = ""
+            },
+            resolve: { thread in
+                guard scope == model.privateReviewKey, let request else { return }
+                model.resolve(thread, resolved: true, in: request)
+            })
     }
 
     private func openedThreads(_ markers: [Int: [InlineReviewItem.ID]], items: [InlineReviewItem]) -> [Int: [InlineReviewItem]] {
@@ -638,6 +610,8 @@ struct HostedReviewWorkspace: View {
 
     private var discussionPanel: some View {
         let visibleDiscussions = model.discussions.filter { !$0.isEmptyCommentActivity }
+        let request = model.request
+        let scope = model.privateReviewKey
         return VStack(alignment: .leading, spacing: 10) {
             HStack { SectionTitle(text: "Discussion"); Spacer(); CountBadge(value: visibleDiscussions.count) }
             ScrollViewReader { reader in
@@ -647,9 +621,13 @@ struct HostedReviewWorkspace: View {
                             ReviewDiscussionCard(thread: thread, focused: focusedDiscussionID == thread.id,
                                                  navigationEnabled: model.filesReady,
                                                  actionsEnabled: model.reviewReady && model.request?.state == .open && !model.writing && !model.loading,
+                                                 resolutionAvailable: model.capabilities?.canResolveDiscussions == true,
                                                  navigate: { navigateToAnchor($0, discussionID: thread.id) },
                                                  reply: { model.replyingTo = thread; model.anchor = nil },
-                                                 resolve: { model.resolve(thread, resolved: $0) })
+                                                 resolve: { resolved in
+                                                     guard let request, scope == model.privateReviewKey else { return }
+                                                     model.resolve(thread, resolved: resolved, in: request)
+                                                 })
                                 .id(thread.id)
                         }
                         if visibleDiscussions.isEmpty {
