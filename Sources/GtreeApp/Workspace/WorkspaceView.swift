@@ -282,10 +282,27 @@ struct WorkspaceView: View {
     private var workspaceFooter: some View {
         HStack(spacing: 12) {
             HStack(spacing: 7) {
-                if model.busy { ProgressView().controlSize(.mini) } else { EmeraldDot() }
-                Text(model.busy ? "Git operation in progress" : "Ready")
-                    .foregroundStyle(model.busy ? Theme.secondary : Theme.accent)
-                    .lineLimit(1)
+                if model.busy {
+                    ProgressView().controlSize(.mini)
+                    Text("Git operation in progress").lineLimit(1)
+                } else if let repo = model.repo, let operation = repo.operation, !model.showingWelcome {
+                    Button {
+                        model.reviewOperation(in: repo.path)
+                    } label: {
+                        let count = operation.paths.count
+                        let conflicts = count == 1 ? "1 conflict" : "\(count) conflicts"
+                        Label("\(operation.kind.rawValue) paused · \(conflicts)", systemImage: "pause.circle")
+                            .foregroundStyle(Theme.amber)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(InteractiveStyle())
+                    .accessibilityHint("Open \(operation.kind.rawValue.lowercased()) controls in History")
+                    .help("Open \(operation.kind.rawValue.lowercased()) controls")
+                    .fixedSize()
+                } else {
+                    EmeraldDot()
+                    Text("Ready").foregroundStyle(Theme.accent).lineLimit(1)
+                }
                 if let repo = model.repo {
                     Text("·").foregroundStyle(Theme.muted)
                     Text(repo.branch).fontDesign(.monospaced).lineLimit(1).truncationMode(.middle)
