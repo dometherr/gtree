@@ -10,6 +10,7 @@ struct HostedReviewWorkspace: View {
     let refreshLocal: (String) -> Void
     @State private var composer = false
     @State private var decisionSheet = false
+    @State private var descriptionRequest: HostedReviewRequest?
     @State private var pendingApproval: HostedReviewRequest?
     @State private var pendingMerge: HostedMergeMethod?
     @State private var compactDiscussion = false
@@ -163,6 +164,9 @@ struct HostedReviewWorkspace: View {
         }
         .sheet(isPresented: $composer) { HostedRequestComposer(model: model, agent: model.agentReview, branch: repository.branch) }
         .sheet(isPresented: $decisionSheet) { HostedDecisionComposer(model: model) }
+        .sheet(item: $descriptionRequest) { request in
+            ReviewDescriptionSheet(request: request)
+        }
         .sheet(item: $pendingApproval) { request in
             VStack(alignment: .leading, spacing: 14) {
                 Text("Approve \(model.requestName.lowercased())?").font(.system(size: 21, weight: .semibold))
@@ -325,17 +329,44 @@ struct HostedReviewWorkspace: View {
         let title = VStack(alignment: .leading, spacing: 4) {
             Text(request.title).font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2)
             Text("\(request.sourceBranch)  →  \(request.targetBranch)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.secondary).lineLimit(1)
-            Text("\(request.state.title) · @\(request.author) · \(request.mergeStatus.replacingOccurrences(of: "_", with: " "))")
-                .font(.system(size: 11)).foregroundStyle(request.state == .open ? Theme.accent : Theme.muted)
+            HStack(spacing: 5) {
+                Text("\(request.state.title) · @\(request.author)")
+                    .foregroundStyle(request.state == .open ? Theme.accent : Theme.muted)
+                if request.state == .open {
+                    if model.remote?.provider == .github, ["unknown", "pending"].contains(request.mergeStatus) {
+                        Text("· Mergeability pending").foregroundStyle(Theme.secondary)
+                            .help("GitHub is still determining whether this pull request can merge. Refresh to check again.")
+                    } else if !request.mergeStatus.isEmpty {
+                        Text("· " + request.mergeStatus.replacingOccurrences(of: "_", with: " "))
+                            .foregroundStyle(Theme.secondary)
+                    }
+                }
+            }.font(.system(size: 11))
+            if !request.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button {
+                    descriptionRequest = request
+                } label: {
+                    Label("View Description", systemImage: "doc.text")
+                }.buttonStyle(SoftButton(compact: true))
+            }
         }
-        return VStack(alignment: .leading, spacing: 8) {
-            if request.state == .open {
+        let githubURL = model.sample ? nil : model.remote?.githubPullRequestURL(request)
+        return Group {
+            if request.state == .open || githubURL != nil {
                 ReviewRequestHeaderLayout {
                     title
-                    requestActions(request)
+                    ReviewActionLayout {
+                        if request.state == .open { requestActions(request) }
+                        if let githubURL {
+                            Link(destination: githubURL) {
+                                Label("Open on GitHub", systemImage: "arrow.up.right")
+                            }.buttonStyle(AccentButton())
+                        }
+                    }
                 }
-            } else { title }
-            if !request.description.isEmpty { Text(request.description).font(.system(size: 12)).foregroundStyle(Theme.secondary).lineLimit(3).textSelection(.enabled) }
+            } else {
+                title
+            }
         }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -353,8 +384,11 @@ struct HostedReviewWorkspace: View {
         let merge = ReviewChooser(label: "Merge", symbol: "arrow.triangle.merge", options: HostedMergeMethod.allCases.filter { model.capabilities?.mergeMethods.contains($0) == true }, selection: nil, action: { pendingMerge = $0 }, compact: false) { method in
             Text(method == .merge ? "Merge commit" : method == .squash ? "Squash and merge" : "Rebase and merge").font(.system(size: 12)).foregroundStyle(Theme.text)
         }.disabled(!model.reviewReady || model.loading || model.writing || !request.mergeable || request.draft || request.revision == nil)
-        return ReviewActionLayout {
-            ai; approve; review; merge
+        return Group {
+            ai
+            approve
+            review
+            merge
         }
     }
 

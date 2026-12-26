@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read the full pull request description in Markdown, see when GitHub is still checking mergeability, and open the selected pull request on GitHub from its header.
+
 - Filter local and remote branches and navigate collapsible branch folders in either sidebar layout.
 
 - Show a clean working tree and a shortcut to History in Changes while keeping message-only amend available.
