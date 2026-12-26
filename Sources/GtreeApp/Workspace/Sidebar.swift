@@ -184,6 +184,10 @@ struct ReferenceRow: View {
                         Button(ref.kind == "local" ? "Delete local branch…" : "Delete remote branch…", role: .destructive) {
                             model.prepareBranchDeletion(ref)
                         }.disabled(current || model.busy)
+                    } else if ref.kind == "tag" {
+                        Divider()
+                        Button("Delete local tag…", role: .destructive) { model.confirmLocalTagDeletion(ref) }
+                            .disabled(model.busy)
                     }
                 }
             if ref.kind == "local" && !current {
