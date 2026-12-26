@@ -13,6 +13,7 @@ struct BranchGraphPointerView: NSViewRepresentable {
     }
 
     let outline: CGPath
+    let controlsFrames: [CGRect]
     let input: (Input) -> Void
     let isCommit: (CGPoint) -> Bool
 
@@ -20,12 +21,14 @@ struct BranchGraphPointerView: NSViewRepresentable {
 
     func updateNSView(_ view: Surface, context: Context) {
         view.outline = outline
+        view.controlsFrames = controlsFrames
         view.input = input
         view.isCommit = isCommit
     }
 
     final class Surface: NSView {
         var outline: CGPath?
+        var controlsFrames: [CGRect] = []
         var input: ((Input) -> Void)?
         var isCommit: ((CGPoint) -> Bool)?
         private var tracking: NSTrackingArea?
@@ -41,7 +44,11 @@ struct BranchGraphPointerView: NSViewRepresentable {
         }
 
         private func containsViewport(_ point: CGPoint) -> Bool {
-            outline?.contains(point) == true
+            outline?.contains(point) == true && !coversControl(point)
+        }
+
+        private func coversControl(_ point: CGPoint) -> Bool {
+            controlsFrames.contains { $0.contains(point) }
         }
 
         override func updateTrackingAreas() {
@@ -58,7 +65,7 @@ struct BranchGraphPointerView: NSViewRepresentable {
         override func cursorUpdate(with event: NSEvent) { setCursor(at: point(of: event)) }
         override func mouseExited(with event: NSEvent) {
             input?(.hover(nil))
-            if lastDragPoint == nil { NSCursor.arrow.set() }
+            if lastDragPoint == nil && !coversControl(point(of: event)) { NSCursor.arrow.set() }
         }
 
         override func mouseDown(with event: NSEvent) {
@@ -91,20 +98,19 @@ struct BranchGraphPointerView: NSViewRepresentable {
             self.start = nil
             lastDragPoint = nil
             setCursor(at: location)
-            if !containsViewport(location) { NSCursor.arrow.set() }
+            if !containsViewport(location) && !coversControl(location) { NSCursor.arrow.set() }
         }
 
         override func scrollWheel(with event: NSEvent) {
             let location = point(of: event)
             guard containsViewport(location), let input else { super.scrollWheel(with: event); return }
             let momentum = !event.momentumPhase.isEmpty
-            if !momentum { scrollZooming = event.modifierFlags.contains(.command) }
-            if momentum && scrollZooming { return }
-            let delta = CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY)
-            guard delta != .zero else { return }
-            let scroll = BranchGraphScroll(delta: delta,
-                                           precise: event.hasPreciseScrollingDeltas, zoom: scrollZooming,
-                                           horizontal: event.modifierFlags.contains(.shift))
+            let scroll = BranchGraphScroll(delta: CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY),
+                                           precise: event.hasPreciseScrollingDeltas,
+                                           gesture: !event.phase.isEmpty || momentum,
+                                           command: event.modifierFlags.contains(.command))
+            if !momentum { scrollZooming = scroll.zooms }
+            guard !(momentum && (scrollZooming || scroll.zooms)), scroll.delta != .zero else { return }
             input(.scroll(scroll, location))
         }
 

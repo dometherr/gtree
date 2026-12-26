@@ -14,11 +14,14 @@ struct BranchGraphCanvas: View {
     @Binding var selectedID: String?
     @State private var savedCamera: BranchGraphCamera?
     @State private var pointer: CGPoint?
+    @State private var zoomControlsWidth: CGFloat = 0
+    @State private var zoomText = ""
+    @FocusState private var editingZoom: Bool
     @State private var previewTarget: BranchGraphCanvasGeometry.CommitTarget?
     @Environment(\.translucentWorkspace) private var translucent
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    private static let controlHeight: CGFloat = 32
+    private static let controlHeight = BranchGraphCanvasMetrics.zoomControlHeight
     private static let topicColor = Color(hex: 0x82D7DC)
     private static let zoomStep: CGFloat = 1.24
     private static let palette = [
@@ -29,59 +32,78 @@ struct BranchGraphCanvas: View {
     var body: some View {
         GeometryReader { geometry in
             let viewport = BranchGraphCanvasMetrics.viewport(in: geometry.size)
-            let initial = BranchGraphCamera.initial(for: layout, in: viewport, checkoutID: checkoutID,
-                                                     baseID: base?.commit, topicID: topic?.commit)
-            let camera = savedCamera ?? initial
+            let controlsFrames = BranchGraphCanvasMetrics.controlsFrames(zoomWidth: zoomControlsWidth, in: viewport)
+            let fitted = BranchGraphCanvasMetrics.fittedCamera(for: layout.bounds, in: viewport)
+            let camera = savedCamera ?? fitted
             let scene = BranchGraphCanvasGeometry(layout: layout, camera: camera, viewport: viewport,
-                                                  captions: captions(scale: camera.scale))
+                                                  captions: captions(scale: camera.scale), controlsFrames: controlsFrames)
             let hovered = pointer.flatMap { scene.commitTarget(at: $0) }
-            VStack(spacing: 0) {
-                toolbar(camera, viewport: viewport)
-                    .frame(height: BranchGraphCanvasMetrics.toolbarHeight)
-                    .padding(.bottom, BranchGraphCanvasMetrics.toolbarGap)
-                Panel(translucentOpacity: 0) {
-                    Canvas { context, _ in
-                        drawGraph(context, scene: scene, camera: camera, hovered: hovered?.id)
-                    }
-                    .frame(width: viewport.width, height: viewport.height)
-                    .background {
-                        let material = translucent && !reduceTransparency
-                        LinearGradient(colors: [Theme.panelRaised.opacity(material ? 0.42 : 1),
-                                                Theme.panel.opacity(material ? 0.24 : 1)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-                    .overlay {
-                        BranchGraphPointerView(outline: scene.outline, input: { value in
-                            handle(value, initial: initial, scene: scene, viewport: viewport)
-                        }, isCommit: { scene.commit(at: $0) != nil })
-                        .help("Scroll or drag to pan · ⌘ scroll or pinch to zoom")
-                        .accessibilityHidden(true)
-                    }
-                    .overlay(alignment: .topLeading) {
-                        if let hovered, previewTarget == hovered {
-                            commitPreview(for: hovered, scene: scene)
-                        }
-                    }
+            Panel(translucentOpacity: 0) {
+                Canvas { context, _ in
+                    drawGraph(context, scene: scene, camera: camera, hovered: hovered?.id)
                 }
-                .padding(.horizontal, BranchGraphCanvasMetrics.surfaceInset)
-                .padding(.bottom, BranchGraphCanvasMetrics.surfaceInset)
+                .frame(width: viewport.width, height: viewport.height)
+                .background {
+                    let material = translucent && !reduceTransparency
+                    LinearGradient(colors: [Theme.panelRaised.opacity(material ? 0.42 : 1),
+                                            Theme.panel.opacity(material ? 0.24 : 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                .overlay {
+                    BranchGraphPointerView(outline: scene.outline, controlsFrames: controlsFrames, input: { value in
+                        handle(value, fitted: fitted, scene: scene, viewport: viewport)
+                    }, isCommit: { scene.commit(at: $0) != nil })
+                    .help("Drag or use trackpad scrolling to pan. Use the mouse wheel or pinch to zoom.")
+                    .accessibilityHidden(true)
+                }
+                .focusable()
+                .onKeyPress(.leftArrow) {
+                    step(-1, camera: camera, viewport: viewport)
+                    return .handled
+                }
+                .onKeyPress(.rightArrow) {
+                    step(1, camera: camera, viewport: viewport)
+                    return .handled
+                }
+                .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Branch Graph canvas")
-                .accessibilityHint("Use the commit chooser to read and select commits.")
+                .accessibilityHint("Use left and right arrow keys or the commit actions to inspect commits.")
                 .accessibilityValue(selectedID.map(commitDescription) ?? "No commit selected")
-                .task(id: hovered) {
-                    previewTarget = nil
-                    guard let hovered else { return }
-                    try? await Task.sleep(for: .milliseconds(350))
-                    guard !Task.isCancelled else { return }
-                    previewTarget = hovered
+                .accessibilityAction(named: Text("Previous commit")) { step(-1, camera: camera, viewport: viewport) }
+                .accessibilityAction(named: Text("Next commit")) { step(1, camera: camera, viewport: viewport) }
+                .overlay(alignment: .topLeading) {
+                    if let hovered, previewTarget == hovered {
+                        commitPreview(for: hovered, scene: scene)
+                    }
                 }
-                .onChange(of: viewport) { _, _ in clearHover() }
-                .onChange(of: labels) { _, _ in clearHover() }
-                .onChange(of: [topic, base]) { _, _ in clearHover() }
-                .onChange(of: selectedID) { _, _ in clearHover() }
-                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-                    clearHover()
+                .overlay(alignment: .bottomTrailing) {
+                    zoomControls(camera, fitted: fitted, viewport: viewport)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { zoomControlsWidth = $0 }
+                        .padding(BranchGraphCanvasMetrics.controlsInset)
                 }
+            }
+            .padding(.horizontal, BranchGraphCanvasMetrics.surfaceInset)
+            .padding(.bottom, BranchGraphCanvasMetrics.surfaceInset)
+            .task(id: hovered) {
+                previewTarget = nil
+                guard let hovered else { return }
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
+                previewTarget = hovered
+            }
+            .onChange(of: camera.scale, initial: true) { _, scale in
+                zoomText = BranchGraphZoomPercentage.display(scale)
+            }
+            .onChange(of: editingZoom) { _, editing in
+                if editing { clearHover() }
+                else { zoomText = BranchGraphZoomPercentage.display((savedCamera ?? fitted).scale) }
+            }
+            .onChange(of: viewport) { _, _ in clearHover() }
+            .onChange(of: labels) { _, _ in clearHover() }
+            .onChange(of: [topic, base]) { _, _ in clearHover() }
+            .onChange(of: selectedID) { _, _ in clearHover() }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+                clearHover()
             }
         }
     }
@@ -96,8 +118,10 @@ struct BranchGraphCanvas: View {
             // On a compact canvas, try the pointer itself when the full label
             // leaves no room for a card beside it.
             let pointerAnchor = pointer.map { CGRect(x: $0.x - 2, y: $0.y - 2, width: 4, height: 4) }
-            let frame = BranchGraphCommitPreview.frame(height: preview.height, near: target.anchor, in: scene.bounds)
-                ?? pointerAnchor.flatMap { BranchGraphCommitPreview.frame(height: preview.height, near: $0, in: scene.bounds) }
+            let frame = BranchGraphCommitPreview.frame(height: preview.height, near: target.anchor, in: scene.bounds,
+                                                       avoiding: scene.controlsFrames)
+                ?? pointerAnchor.flatMap { BranchGraphCommitPreview.frame(height: preview.height, near: $0, in: scene.bounds,
+                                                                           avoiding: scene.controlsFrames) }
             if let frame {
                 preview.frame(width: frame.width, height: frame.height)
                     .offset(x: frame.minX, y: frame.minY)
@@ -112,45 +136,55 @@ struct BranchGraphCanvas: View {
         previewTarget = nil
     }
 
-    private func toolbar(_ camera: BranchGraphCamera, viewport: CGSize) -> some View {
-        let percentage = Double(camera.scale).formatted(.percent.precision(.fractionLength(0)))
-        return HStack(spacing: 8) {
-            ReviewChooser(label: selectedID.map { "Commit · \($0.prefix(8))" } ?? "Choose commit", symbol: "circle.circle",
-                          options: layout.nodes.reversed().map(\.id), selection: selectedID,
-                          action: { select($0, camera: camera, viewport: viewport, reveal: true) },
-                          searchText: commitDescription, searchPlaceholder: "Search commits",
-                          compact: true, minimumHeight: Self.controlHeight) { id in
-                Text(commitDescription(id)).font(.system(size: 11))
-                    .lineLimit(3).foregroundStyle(id == selectedID ? Theme.accent : Theme.text)
-            }.accessibilityLabel("Choose commit")
-            Spacer(minLength: 0)
-            HStack(spacing: 5) {
-                zoomButton("minus", label: "Zoom out") {
-                    zoom(camera, factor: 1 / Self.zoomStep, viewport: viewport)
-                }.disabled(camera.scale <= BranchGraphCamera.minimumScale)
-                    .keyboardShortcut("-", modifiers: .command)
-                Text(percentage)
-                    .font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(Theme.secondary)
-                    .frame(minWidth: 44, minHeight: Self.controlHeight)
-                    .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border))
-                    .accessibilityLabel("Graph zoom \(percentage)")
-                zoomButton("plus", label: "Zoom in") {
-                    zoom(camera, factor: Self.zoomStep, viewport: viewport)
-                }.disabled(camera.scale >= BranchGraphCamera.maximumScale)
-                    .keyboardShortcut("=", modifiers: .command)
-                Button {
-                    clearHover()
-                    savedCamera = .fit(layout.bounds, in: viewport)
-                } label: {
-                    Label("Fit", systemImage: "arrow.up.left.and.arrow.down.right")
+    private func zoomControls(_ camera: BranchGraphCamera, fitted: BranchGraphCamera, viewport: CGSize) -> some View {
+        HStack(spacing: 5) {
+            zoomButton("minus", label: "Zoom out") {
+                zoom(camera, factor: 1 / Self.zoomStep, viewport: viewport)
+            }.disabled(camera.scale <= BranchGraphCamera.minimumScale)
+                .keyboardShortcut("-", modifiers: .command)
+            TextField("Zoom percentage", text: $zoomText)
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.center)
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(Theme.text)
+                .tint(Theme.accent)
+                .frame(width: 56, height: Self.controlHeight)
+                .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(editingZoom ? Theme.accent : Theme.border)
+                    .allowsHitTesting(false))
+                .focused($editingZoom)
+                .help("Enter a percentage and press Return. Press Escape to cancel.")
+                .onSubmit {
+                    if let scale = BranchGraphZoomPercentage.scale(from: zoomText) {
+                        setZoom(scale, camera: camera, viewport: viewport)
+                    }
+                    finishZoomEditing(camera: savedCamera ?? camera)
                 }
-                .buttonStyle(SoftButton(active: true, compact: true, minimumHeight: Self.controlHeight))
-                .keyboardShortcut("0", modifiers: .command)
-                .accessibilityLabel("Fit full loaded graph")
-            }.fixedSize(horizontal: true, vertical: false)
+                .onExitCommand { finishZoomEditing(camera: savedCamera ?? camera) }
+            zoomButton("plus", label: "Zoom in") {
+                zoom(camera, factor: Self.zoomStep, viewport: viewport)
+            }.disabled(camera.scale >= BranchGraphCamera.maximumScale)
+                .keyboardShortcut("=", modifiers: .command)
+            Button {
+                clearHover()
+                savedCamera = fitted
+                finishZoomEditing(camera: fitted)
+            } label: {
+                Label("Fit", systemImage: "arrow.up.left.and.arrow.down.right")
+            }
+            .buttonStyle(SoftButton(active: true, compact: true, minimumHeight: Self.controlHeight))
+            .keyboardShortcut("0", modifiers: .command)
+            .accessibilityLabel("Fit full loaded graph")
         }
-        .padding(.horizontal, 12)
+        .fixedSize()
+        .frame(height: Self.controlHeight)
+        .padding(BranchGraphCanvasMetrics.controlPadding)
+        .modifier(BranchGraphControlSurface())
+    }
+
+    private func finishZoomEditing(camera: BranchGraphCamera) {
+        zoomText = BranchGraphZoomPercentage.display(camera.scale)
+        editingZoom = false
     }
 
     private func zoomButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
@@ -161,9 +195,9 @@ struct BranchGraphCanvas: View {
         .iconAction(label)
     }
 
-    private func handle(_ value: BranchGraphPointerView.Input, initial: BranchGraphCamera,
+    private func handle(_ value: BranchGraphPointerView.Input, fitted: BranchGraphCamera,
                         scene: BranchGraphCanvasGeometry, viewport: CGSize) {
-        let camera = savedCamera ?? initial
+        let camera = savedCamera ?? fitted
         switch value {
         case .pan(let delta):
             clearHover()
@@ -185,33 +219,41 @@ struct BranchGraphCanvas: View {
     }
 
     private func zoom(_ camera: BranchGraphCamera, factor: CGFloat, viewport: CGSize) {
+        setZoom(camera.scale * factor, camera: camera, viewport: viewport)
+    }
+
+    private func setZoom(_ scale: CGFloat, camera: BranchGraphCamera, viewport: CGSize) {
         clearHover()
-        savedCamera = camera.zoomed(by: factor, around: CGPoint(x: viewport.width * 0.5, y: viewport.height * 0.5), in: viewport)
+        savedCamera = camera.zoomed(to: scale, around: CGPoint(x: viewport.width * 0.5, y: viewport.height * 0.5), in: viewport)
     }
 
     private func select(_ id: String, camera: BranchGraphCamera, viewport: CGSize, reveal: Bool) {
         guard let node = layout.nodesByID[id] else { return }
         clearHover()
         if selectedID == nil {
-            savedCamera = camera.centeredKeepingVisible(node.position, graphBounds: layout.bounds, in: inspectorViewport)
+            let centered = camera.centeredKeepingVisible(node.position, graphBounds: layout.bounds, in: inspectorViewport)
+            let controls = BranchGraphCanvasMetrics.controlsFrames(zoomWidth: zoomControlsWidth, in: inspectorViewport)
+            savedCamera = centered.revealing(node.position, avoiding: controls, in: inspectorViewport)
         } else if reveal {
             let visible = CGRect(origin: .zero, size: viewport).insetBy(dx: 18, dy: 18)
-            if !visible.contains(camera.screenPoint(node.position, in: viewport)) {
+            let screen = camera.screenPoint(node.position, in: viewport)
+            let controls = BranchGraphCanvasMetrics.controlsFrames(zoomWidth: zoomControlsWidth, in: viewport)
+            if !visible.contains(screen) || controls.contains(where: { $0.insetBy(dx: -14, dy: -14).contains(screen) }) {
                 savedCamera = BranchGraphCamera(center: node.position, scale: camera.scale)
+                    .revealing(node.position, avoiding: controls, in: viewport)
             }
         }
         selectedID = id
     }
 
     private func step(_ direction: Int, camera: BranchGraphCamera, viewport: CGSize) {
-        let anchor = selectedID ?? checkoutID
-        if let anchor, let index = layout.nodes.firstIndex(where: { $0.id == anchor }) {
+        if let selectedID, let index = layout.nodes.firstIndex(where: { $0.id == selectedID }) {
             let next = index + direction
             if layout.nodes.indices.contains(next) {
                 select(layout.nodes[next].id, camera: camera, viewport: viewport, reveal: true)
             }
-        } else if let newest = layout.nodes.last {
-            select(newest.id, camera: camera, viewport: viewport, reveal: true)
+        } else if let first = checkoutID.flatMap({ layout.nodesByID[$0] }) ?? layout.nodes.last {
+            select(first.id, camera: camera, viewport: viewport, reveal: true)
         }
     }
 
@@ -405,5 +447,43 @@ struct BranchGraphCanvas: View {
         if topic?.commit == id || base?.commit == id { return 2 }
         if labels[id] != nil || mergeBases.contains(id) || (layout.nodesByID[id]?.commit.parents.count ?? 0) > 1 { return 1 }
         return 0
+    }
+}
+
+
+struct BranchGraphScopeControl: View {
+    @Binding var source: BranchGraphScope.Source
+
+    var body: some View {
+        let size = BranchGraphCanvasMetrics.scopeControlSize
+        let padding = BranchGraphCanvasMetrics.controlPadding
+        let spacing: CGFloat = 2
+        let height = size.height - 2 * padding
+        HStack(spacing: spacing) {
+            ForEach(BranchGraphScope.Source.allCases, id: \.self) { scope in
+                Button {
+                    source = scope
+                } label: {
+                    Text(scope.rawValue).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(SoftButton(active: source == scope, compact: true, minimumHeight: height))
+                .frame(width: (size.width - 2 * padding - spacing) / 2, height: height)
+                .accessibilityAddTraits(source == scope ? .isSelected : [])
+                .help(scope == .local ? "Show local branches" : "Show stored remote-tracking branches")
+            }
+        }
+        .padding(padding)
+        .modifier(BranchGraphControlSurface())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Branch scope")
+    }
+}
+
+private struct BranchGraphControlSurface: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 11))
+            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.border).allowsHitTesting(false))
+            .contentShape(Rectangle())
     }
 }

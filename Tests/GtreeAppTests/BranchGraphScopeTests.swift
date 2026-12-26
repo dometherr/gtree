@@ -34,13 +34,15 @@ struct BranchGraphScopeTests {
         _ = try await git.git(directory, ["switch", "main"])
 
         let local = try await git.overview(directory)
-        let noTopic = BranchGraphScope(repository: local, topicID: nil, baseID: nil, includeRemote: true, focus: true)
+        let noTopic = BranchGraphScope(repository: local, topicID: nil, baseID: nil, source: .local, focus: true)
         #expect(noTopic.topic == nil && noTopic.base?.commit == main)
         #expect(noTopic.focusedPair == nil)
-        #expect(!noTopic.hasRemoteBranches && !noTopic.includesRemoteBranches)
+        let emptyRemote = BranchGraphScope(repository: local, topicID: nil, baseID: nil, source: .remote, focus: true)
+        #expect(emptyRemote.branches.isEmpty && emptyRemote.tips.isEmpty)
+        #expect(emptyRemote.base == nil && emptyRemote.focusedPair == nil)
         #expect(noTopic.tips.contains(unrelated))
         let sameRef = BranchGraphScope(repository: local, topicID: "refs/heads/main", baseID: nil,
-                                       includeRemote: false, focus: true)
+                                       source: .local, focus: true)
         #expect(sameRef.focusedPair == nil)
         #expect(sameRef.tips == noTopic.tips)
 
@@ -49,22 +51,31 @@ struct BranchGraphScopeTests {
         let remote = try await git.headSummary(directory).id
         _ = try await git.git(directory, ["switch", "main"])
         _ = try await git.git(directory, ["update-ref", "refs/remotes/origin/review", remote])
+        _ = try await git.git(directory, ["update-ref", "refs/remotes/mirror/review", merged])
+        _ = try await git.git(directory, ["update-ref", "refs/remotes/origin/main", root])
+        _ = try await git.git(directory, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"])
+        _ = try await git.git(directory, ["config", "remote.mirror.url", "https://example.test/repo"])
+        _ = try await git.git(directory, ["config", "remote.mirror.fetch", "+refs/heads/*:refs/remotes/mirror/*"])
+        _ = try await git.git(directory, ["branch", "--set-upstream-to=mirror/review", "main"])
         _ = try await git.git(directory, ["branch", "-D", "remote-fixture"])
         let repository = try await git.overview(directory)
 
         let topicID = "refs/heads/feature/topic"
-        let allLocal = BranchGraphScope(repository: repository, topicID: topicID, baseID: nil, includeRemote: false, focus: false)
-        #expect(allLocal.hasRemoteBranches && !allLocal.branches.contains { $0.commit == remote })
+        let allLocal = BranchGraphScope(repository: repository, topicID: topicID, baseID: nil, source: .local, focus: false)
+        #expect(allLocal.branches.allSatisfy { $0.kind == "local" })
         let localGraph = try await git.branchGraph(directory, tips: allLocal.tips)
         #expect(localGraph.nodes.contains { $0.id == unrelated })
         #expect(!localGraph.nodes.contains { $0.id == remote })
 
-        let all = BranchGraphScope(repository: repository, topicID: topicID, baseID: nil, includeRemote: true, focus: false)
-        #expect(all.branches.contains { $0.id == "refs/remotes/origin/review" })
-        let allGraph = try await git.branchGraph(directory, tips: all.tips)
-        #expect(allGraph.nodes.contains { $0.id == remote })
+        let allRemote = BranchGraphScope(repository: repository, topicID: nil, baseID: nil, source: .remote, focus: false)
+        #expect(allRemote.branches.map(\.name) == ["mirror/review", "origin/main", "origin/review"])
+        #expect(allRemote.base?.name == "mirror/review" && allRemote.topic == nil)
+        #expect(allRemote.current?.commit == main)
+        let remoteGraph = try await git.branchGraph(directory, tips: allRemote.tips)
+        #expect(Set(remoteGraph.nodes.map(\.id)) == [remote, merged, root])
+        #expect(!allRemote.tips.contains(main))
 
-        let focused = BranchGraphScope(repository: repository, topicID: topicID, baseID: nil, includeRemote: true, focus: true)
+        let focused = BranchGraphScope(repository: repository, topicID: topicID, baseID: nil, source: .local, focus: true)
         #expect(Set(focused.tips) == [main, topic])
         let graph = try await git.branchGraph(directory, tips: focused.tips)
         #expect(Set(graph.nodes.map(\.id)) == [main, merged, topic, root])
@@ -76,15 +87,19 @@ struct BranchGraphScopeTests {
         #expect(diff.contains("+Topic source"))
 
         let remoteTopic = BranchGraphScope(repository: repository, topicID: "refs/remotes/origin/review", baseID: nil,
-                                           includeRemote: true, focus: true)
-        #expect(Set(remoteTopic.tips) == [main, remote])
+                                           source: .remote, focus: true)
+        #expect(Set(remoteTopic.tips) == [merged, remote])
+        let hiddenLocalTopic = BranchGraphScope(repository: repository, topicID: topicID, baseID: nil,
+                                                source: .remote, focus: true)
+        #expect(hiddenLocalTopic.focusedPair == nil)
+        #expect(hiddenLocalTopic.tips == allRemote.tips)
         let hiddenRemoteTopic = BranchGraphScope(repository: repository, topicID: "refs/remotes/origin/review", baseID: nil,
-                                                 includeRemote: false, focus: true)
+                                                 source: .local, focus: true)
         #expect(hiddenRemoteTopic.focusedPair == nil)
         #expect(hiddenRemoteTopic.tips == allLocal.tips)
 
         let otherBase = BranchGraphScope(repository: repository, topicID: topicID, baseID: "refs/heads/feature/unrelated",
-                                         includeRemote: false, focus: true)
+                                         source: .local, focus: true)
         #expect(Set(otherBase.tips) == [unrelated, topic])
         #expect(otherBase.current?.commit == main)
         #expect(try await git.headSummary(directory).id == main)
