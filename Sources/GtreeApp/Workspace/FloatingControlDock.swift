@@ -68,7 +68,7 @@ struct DockPlacement {
 
     struct Automatic {
         let center: CGPoint?
-        let reservesRow: Bool
+        let reservedHeight: CGFloat
     }
 
     static let rowSpacing: CGFloat = 9
@@ -102,17 +102,19 @@ struct DockPlacement {
     }
 
     func automatic(in frames: DockFrames, overviewVisible: Bool) -> Automatic {
-        if overviewVisible, let title = titleRowCenter(in: frames) {
-            return Automatic(center: title, reservesRow: false)
+        // The natural header and column frames stay measurable even while
+        // Overview is collapsed. Only the content reservation changes.
+        if let title = titleRowCenter(in: frames) {
+            return Automatic(center: title, reservedHeight: 0)
         }
-        // The column and the overview's natural size stay measurable in
-        // both modes, so a new reservation never has to publish its own frame.
+
+        let reservedHeight = overviewVisible ? dock.height + Self.rowSpacing : 0
         guard let column = frames.column, !column.isEmpty else {
-            return Automatic(center: nil, reservesRow: true)
+            return Automatic(center: nil, reservedHeight: reservedHeight)
         }
-        let overviewHeight = overviewVisible ? (frames.overview?.height ?? 0) + Self.rowSpacing : 0
-        let row = CGRect(x: column.minX, y: column.minY + overviewHeight, width: column.width, height: dock.height)
-        return Automatic(center: fallbackCenter(in: row), reservesRow: true)
+        let offset = (frames.overview?.height ?? 0) + Self.rowSpacing
+        let row = CGRect(x: column.minX, y: column.minY + offset, width: column.width, height: dock.height)
+        return Automatic(center: fallbackCenter(in: row), reservedHeight: reservedHeight)
     }
 
     private func fallbackCenter(in frame: CGRect) -> CGPoint {

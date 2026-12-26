@@ -55,7 +55,7 @@ struct WorkspaceView: View {
     private func workspaceContent(size: CGSize) -> some View {
         let dockPlacement = DockPlacement(workspace: size, dock: dockSize)
         let automaticDock = dockPlacement.automatic(in: dockFrames, overviewVisible: model.overviewVisible)
-        let reserveDockRow = automaticDock.reservesRow && dockPlacement.savedCenter(x: dockX, y: dockY) == nil
+        let reservedDockHeight = dockPlacement.savedCenter(x: dockX, y: dockY) == nil ? automaticDock.reservedHeight : 0
         return ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
                 workspaceHeader
@@ -85,8 +85,8 @@ struct WorkspaceView: View {
                                     .accessibilityHidden(!model.overviewVisible)
                                     .allowsHitTesting(model.overviewVisible)
                                     .padding(.bottom, model.overviewVisible ? DockPlacement.rowSpacing : 0)
-                                if reserveDockRow {
-                                    Color.clear.frame(height: dockSize.height + DockPlacement.rowSpacing)
+                                if reservedDockHeight > 0 {
+                                    Color.clear.frame(height: reservedDockHeight)
                                         .accessibilityHidden(true)
                                         .allowsHitTesting(false)
                                 }
