@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- See the branch upstream and sync counts in both headers. The headers identify missing and gone upstreams.
+
 - See paused merges and rebases, remaining conflicts, and a shortcut to recovery from the workspace footer.
 
 - Keep ordinary commit drafts intact while a merge or rebase is paused. Use the operation controls to continue after staging resolutions.

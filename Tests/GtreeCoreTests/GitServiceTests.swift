@@ -112,4 +112,29 @@ struct GitServiceTests {
         #expect(try await git.headSummary(directory).id == base)
         #expect(try await git.git(directory, ["status", "--porcelain"]).isEmpty)
     }
+
+    @Test func syncStatusDistinguishesTrackingStates() async throws {
+        let git = GitService()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = try await git.git(directory, ["init", "-b", "main"])
+        _ = try await git.git(directory, ["config", "user.name", "Gtree Tests"])
+        _ = try await git.git(directory, ["config", "user.email", "test@example.test"])
+        _ = try await git.git(directory, ["config", "commit.gpgsign", "false"])
+        _ = try await git.git(directory, ["commit", "--allow-empty", "-m", "Base"])
+        #expect(try await git.overview(directory).sync == .localOnly)
+        _ = try await git.git(directory, ["remote", "add", "origin", "./fixture-remote"])
+        #expect(try await git.overview(directory).sync == .noUpstream)
+        _ = try await git.git(directory, ["update-ref", "refs/remotes/origin/main", "HEAD"])
+        _ = try await git.git(directory, ["branch", "--set-upstream-to=origin/main"])
+        #expect(try await git.overview(directory).sync == .tracking(upstream: "origin/main", ahead: 0, behind: 0))
+        _ = try await git.git(directory, ["commit", "--allow-empty", "-m", "Local"])
+        #expect(try await git.overview(directory).sync == .tracking(upstream: "origin/main", ahead: 1, behind: 0))
+        let remoteTip = try await git.git(directory, ["commit-tree", "HEAD^{tree}", "-p", "HEAD^", "-m", "Remote"])
+        _ = try await git.git(directory, ["update-ref", "refs/remotes/origin/main", remoteTip.trimmingCharacters(in: .newlines)])
+        #expect(try await git.overview(directory).sync == .tracking(upstream: "origin/main", ahead: 1, behind: 1))
+        _ = try await git.git(directory, ["update-ref", "-d", "refs/remotes/origin/main"])
+        #expect(try await git.overview(directory).sync == .upstreamGone("origin/main"))
+    }
 }

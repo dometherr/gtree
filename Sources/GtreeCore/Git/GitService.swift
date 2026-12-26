@@ -93,11 +93,6 @@ public actor GitService {
             let name = full.split(separator: "/", maxSplits: 2).last.map(String.init) ?? full
             return Ref(id: full, commit: values[4].isEmpty ? values[1] : values[4], name: name, kind: kind, upstream: values[2], tracking: values[3])
         }
-        let tracking = refs.first { $0.kind == "local" && $0.name == branch }?.tracking ?? ""
-        func trackingCount(_ term: String) -> Int {
-            guard let range = tracking.range(of: term + " ") else { return 0 }
-            return Int(tracking[range.upperBound...].prefix(while: \.isNumber)) ?? 0
-        }
         let stashes = try git(directory, ["stash", "list", "--format=%gd%x09%gs"]).split(separator: "\n").compactMap { row -> Stash? in
             let values = row.split(separator: "\t", maxSplits: 1).map(String.init)
             guard values.count == 2 else { return nil }
@@ -107,8 +102,22 @@ public actor GitService {
         let worktrees = try git(directory, ["worktree", "list", "--porcelain"]).split(separator: "\n").filter { $0.hasPrefix("worktree ") }.map { URL(fileURLWithPath: String($0.dropFirst(9)), isDirectory: true) }
         let version = try git(directory, ["--version"]).trimmingCharacters(in: .newlines)
         let name = directory.lastPathComponent == "demo" && directory.path.contains("/.gtree/") ? "Canopy" : directory.lastPathComponent
-        return Repository(path: directory, name: name, branch: branch.isEmpty ? "Detached HEAD" : branch, headCommit: headCommit, changes: changes, commits: Array(commits.prefix(limit)), hasMoreCommits: commits.count > limit, refs: refs, stashes: stashes, remotes: remotes, worktrees: worktrees, ahead: trackingCount("ahead"), behind: trackingCount("behind"), version: version,
+        return Repository(path: directory, name: name, branch: branch.isEmpty ? "Detached HEAD" : branch, headCommit: headCommit, changes: changes, commits: Array(commits.prefix(limit)), hasMoreCommits: commits.count > limit, refs: refs, stashes: stashes, remotes: remotes, worktrees: worktrees, sync: syncStatus(branch: branch, refs: refs, remotes: remotes), version: version,
                           operation: try? operationState(directory))
+    }
+
+    private func syncStatus(branch: String, refs: [Ref], remotes: [String]) -> RepositorySync {
+        guard let current = refs.first(where: { $0.kind == "local" && $0.name == branch }),
+              !current.upstream.isEmpty else {
+            return remotes.isEmpty ? .localOnly : .noUpstream
+        }
+        if current.tracking == "[gone]" { return .upstreamGone(current.upstream) }
+
+        func count(_ term: String) -> Int {
+            guard let range = current.tracking.range(of: term + " ") else { return 0 }
+            return Int(current.tracking[range.upperBound...].prefix(while: \.isNumber)) ?? 0
+        }
+        return .tracking(upstream: current.upstream, ahead: count("ahead"), behind: count("behind"))
     }
 
     public func detail(_ directory: URL, _ id: String, outputLimit: Int? = nil, localOnly: Bool = false) throws -> CommitDetail {
