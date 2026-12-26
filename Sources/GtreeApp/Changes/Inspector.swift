@@ -210,10 +210,18 @@ struct Inspector: View {
                         Text(isAmending ? "Amend Commit" : "Commit to \(repo.branch)").lineLimit(1)
                     }.frame(maxWidth: .infinity)
                 }.buttonStyle(AccentButton()).disabled(!canSubmitCommit)
-                HStack(spacing: 5) {
-                    Image(systemName: "lock").font(.system(size: 9))
-                    Text("Commits stay local until pushed.")
-                }.font(.system(size: 10)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
+                if let operation = repo.operation {
+                    Text(operation.canManage
+                         ? "Use the \(operation.kind.rawValue.lowercased()) controls above to continue."
+                         : "Use Git in the terminal to continue the \(operation.kind.rawValue.lowercased()).")
+                        .font(.system(size: 10)).foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    HStack(spacing: 5) {
+                        Image(systemName: "lock").font(.system(size: 9))
+                        Text("Commits stay local until pushed.")
+                    }.font(.system(size: 10)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
+                }
             }
         }.padding(14)
             .background(Theme.panelRaised.opacity(0.55))
@@ -229,7 +237,7 @@ struct Inspector: View {
     }
 
     private var canSubmitCommit: Bool {
-        guard !model.busy else { return false }
+        guard !model.busy, repo.operation == nil else { return false }
         if isAmending {
             guard let draft = amendDraft else { return false }
             return isCurrent(draft.plan) && draft.canSubmit

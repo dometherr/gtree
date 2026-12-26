@@ -163,6 +163,10 @@ struct InteractiveRebaseTests {
         #expect(state.isEditStop && state.messageEdit == nil && state.paths.isEmpty)
         try "edited first\n".write(to: root.appendingPathComponent("First"), atomically: true, encoding: .utf8)
         _ = try await git.perform(root, .stage(["First"]))
+        await #expect(throws: GitFailure.self) {
+            try await git.perform(root, .commit("Unrelated draft"))
+        }
+        #expect(try await git.operationState(root) == state)
         _ = try await git.perform(root, .operation(state, .proceed))
         #expect(try await git.operationState(root) == nil)
         #expect(try await git.git(root, ["log", "--format=%s", "-3"]) == "Third\nFirst\nBase\n")

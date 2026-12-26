@@ -44,6 +44,12 @@ struct ConflictResolutionTests {
         }
         let ready = try #require(await git.operationState(root))
         #expect(ready.paths.isEmpty)
+        let stagedTree = try await git.git(root, ["write-tree"])
+        await #expect(throws: GitFailure.self) {
+            try await git.perform(root, .commit("Unrelated draft"))
+        }
+        #expect(try await git.operationState(root) == ready)
+        #expect(try await git.git(root, ["write-tree"]) == stagedTree)
         _ = try await git.perform(root, .operation(ready, .proceed))
         #expect(try await git.operationState(root) == nil)
         #expect(try await git.git(root, ["show", "HEAD:conflict.txt"]) == "resolved\n")
@@ -142,6 +148,9 @@ struct ConflictResolutionTests {
         let linked = parent.appendingPathComponent("linked\nworktree")
         _ = try await git.git(root, ["worktree", "add", "-b", "linked", linked.path, "HEAD"])
         #expect(try await git.operationState(linked) == nil)
+        try "linked\n".write(to: linked.appendingPathComponent("linked.txt"), atomically: true, encoding: .utf8)
+        _ = try await git.perform(linked, .stage(["linked.txt"]))
+        _ = try await git.perform(linked, .commit("Independent linked worktree change"))
         _ = try await git.git(linked, ["merge", "--no-edit", "other"], accepted: [1])
         let localState = try #require(await git.operationState(root))
         let linkedState = try #require(await git.operationState(linked))
