@@ -45,7 +45,7 @@ struct Sidebar: View {
                     .overlay(RoundedRectangle(cornerRadius: 11).stroke(Theme.border))
             }.buttonStyle(InteractiveStyle())
             VStack(spacing: 4) {
-                ForEach(WorkspaceTab.allCases, id: \.self) { tab in
+                ForEach(WorkspaceTab.sidebarTabs, id: \.self) { tab in
                     nav(tab, count: tab == .changes ? repo.changes.count : nil)
                 }
             }
@@ -175,7 +175,7 @@ struct Sidebar: View {
 
 extension WorkspaceModel {
     func navigationSelected(_ tab: WorkspaceTab) -> Bool {
-        let historical = self.tab == .changes && commitFile != nil
+        let historical = self.tab == .branchGraph || (self.tab == .changes && commitFile != nil)
         return historical ? tab == .history : self.tab == tab && (tab != .history || ref == nil)
     }
 }

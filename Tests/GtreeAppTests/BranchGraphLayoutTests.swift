@@ -1,0 +1,238 @@
+import CoreGraphics
+import Testing
+@testable import Gtree
+@testable import GtreeCore
+
+struct BranchGraphLayoutTests {
+    private func example() -> BranchGraphLayout {
+        BranchGraphLayout(snapshot: BranchGraphSnapshot(nodes: [
+            .init(id: "merge", parents: ["main", "topic"], subject: "Merge topic"),
+            .init(id: "main", parents: ["fork"], subject: "Base work"),
+            .init(id: "topic", parents: ["fork"], subject: "Topic work"),
+            .init(id: "fork", parents: [], subject: "Common ancestor")
+        ], hasMore: false))
+    }
+
+    @Test func actualParentEdgesTravelRightThroughTheSplitAndMerge() throws {
+        let graph = example()
+        #expect(graph.nodes.map(\.id) == ["fork", "topic", "main", "merge"])
+        #expect(graph.edges.count == 4)
+        #expect(graph.edges.allSatisfy { $0.parent.position.x < $0.child.position.x })
+        let main = try #require(graph.nodesByID["main"])
+        let topic = try #require(graph.nodesByID["topic"])
+        #expect(main.position.y != topic.position.y)
+        #expect(graph.edges.contains { $0.parent.id == "fork" && $0.child.id == "topic" })
+        #expect(graph.edges.contains { $0.parent.id == "topic" && $0.child.id == "merge" && !$0.isFirstParent })
+        #expect(graph.firstParentLine(from: "merge") == ["merge", "main", "fork"])
+        #expect(graph.firstParentLine(from: "topic") == ["topic", "fork"])
+    }
+
+    @Test func checkoutLineStaysContinuousWhenUnmergedTipsPrecedeIt() throws {
+        // Match the fixture's Git topological walk: unrelated branch tips appear before HEAD.
+        let graph = BranchGraphLayout(snapshot: BranchGraphSnapshot(nodes: [
+            .init(id: "preview", parents: ["root"], subject: "Preview layout"),
+            .init(id: "search-tip", parents: ["search"], subject: "Keep recent searches"),
+            .init(id: "search", parents: ["root"], subject: "Add search filters"),
+            .init(id: "merge", parents: ["main", "navigation"], subject: "Merge navigation"),
+            .init(id: "navigation", parents: ["root"], subject: "Keyboard navigation"),
+            .init(id: "main", parents: ["root"], subject: "Workspace defaults"),
+            .init(id: "root", parents: [], subject: "Start the workspace")
+        ], hasMore: false), preferredTips: ["merge"])
+
+        let root = try #require(graph.nodesByID["root"])
+        let main = try #require(graph.nodesByID["main"])
+        let checkout = try #require(graph.nodesByID["merge"])
+        let searchTip = try #require(graph.nodesByID["search-tip"])
+        let navigation = try #require(graph.nodesByID["navigation"])
+        let preview = try #require(graph.nodesByID["preview"])
+        #expect(navigation.position.y < preview.position.y && navigation.position.y < searchTip.position.y)
+        #expect(root.position.y == main.position.y && main.position.y == checkout.position.y)
+        let parallel = ["preview", "search", "navigation", "main"].compactMap { graph.nodesByID[$0]?.position }
+        #expect(parallel.count == 4 && Set(parallel.map(\.x)).count == 1 && Set(parallel.map(\.y)).count == 4)
+        #expect(searchTip.position.x == checkout.position.x)
+        #expect(searchTip.position.y != checkout.position.y)
+        #expect(graph.edges.count == 7)
+        #expect(graph.edges.allSatisfy { $0.parent.position.x < $0.child.position.x })
+        let fork = try #require(graph.edges.first { $0.parent.id == "root" && $0.child.id == "navigation" })
+        let convergence = try #require(graph.edges.first { $0.parent.id == "navigation" && !$0.isFirstParent })
+        #expect(fork.transition.start.y == fork.transition.control1.y)
+        #expect(convergence.transition.end.y == convergence.transition.control2.y)
+        #expect(fork.transition.start.x - fork.parent.position.x < BranchGraphLayout.columnSpacing * 0.15)
+        #expect(convergence.child.position.x - convergence.transition.end.x < BranchGraphLayout.columnSpacing * 0.15)
+    }
+
+    @Test func cameraKeepsZoomAnchoredAndHitTestingTracksTheTransformedNodes() throws {
+        let graph = example()
+        let viewport = CGSize(width: 520, height: 290)
+        let fit = BranchGraphCamera.fit(graph.bounds, in: viewport)
+        let area = CGRect(origin: .zero, size: viewport)
+        #expect(graph.nodes.allSatisfy { area.contains(fit.screenPoint($0.position, in: viewport)) })
+        let node = try #require(graph.nodesByID["topic"])
+        let point = fit.screenPoint(node.position, in: viewport)
+        #expect(BranchGraphCanvasGeometry(layout: graph, camera: fit, viewport: viewport, captions: []).commit(at: point) == node.id)
+        let zoomed = fit.zoomed(by: 1.5, around: point, in: viewport)
+        let afterZoom = zoomed.screenPoint(node.position, in: viewport)
+        #expect(abs(afterZoom.x - point.x) < 0.001)
+        #expect(abs(afterZoom.y - point.y) < 0.001)
+        let panned = zoomed.panned(by: CGSize(width: 30, height: -14))
+        let afterPan = panned.screenPoint(node.position, in: viewport)
+        #expect(abs(afterPan.x - point.x - 30) < 0.001)
+        #expect(abs(afterPan.y - point.y + 14) < 0.001)
+        let pannedScene = BranchGraphCanvasGeometry(layout: graph, camera: panned, viewport: viewport, captions: [])
+        #expect(pannedScene.commit(at: afterPan) == node.id)
+        #expect(pannedScene.commit(at: CGPoint(x: -100, y: -100)) == nil)
+    }
+
+    @Test func openingAt150PercentKeepsCheckoutVisibleAndFitRemainsDynamic() throws {
+        let commits = (0..<240).reversed().map { index in
+            BranchGraphSnapshot.Node(id: String(index), parents: index > 0 ? [String(index - 1)] : [], subject: "Change \(index)")
+        }
+        let graph = BranchGraphLayout(snapshot: BranchGraphSnapshot(nodes: commits, hasMore: true))
+        let checkout = try #require(graph.nodesByID["239"])
+        for viewport in [CGSize(width: 690, height: 380), CGSize(width: 299, height: 150)] {
+            let area = CGRect(origin: .zero, size: viewport)
+            let initial = BranchGraphCamera.initial(for: graph, in: viewport, checkoutID: checkout.id, baseID: nil, topicID: nil)
+            #expect(initial.scale == 1.5)
+            #expect(area.insetBy(dx: 24, dy: 24).contains(initial.screenPoint(checkout.position, in: viewport)))
+
+            let fit = BranchGraphCamera.fit(graph.bounds, in: viewport)
+            #expect(fit.scale < initial.scale)
+            #expect(area.contains(fit.screenPoint(graph.bounds.origin, in: viewport)))
+            #expect(area.contains(fit.screenPoint(CGPoint(x: graph.bounds.maxX, y: graph.bounds.maxY), in: viewport)))
+        }
+    }
+
+    @Test func openingWithoutCheckoutKeepsTheBaseOrNewestCommitVisible() throws {
+        let graph = example()
+        let viewport = CGSize(width: 299, height: 150)
+        let visible = CGRect(origin: .zero, size: viewport).insetBy(dx: 24, dy: 24)
+        let base = try #require(graph.nodesByID["fork"])
+        let baseCamera = BranchGraphCamera.initial(for: graph, in: viewport, checkoutID: "outside-scope", baseID: base.id, topicID: "topic")
+        #expect(baseCamera.scale == 1.5)
+        #expect(visible.contains(baseCamera.screenPoint(base.position, in: viewport)))
+
+        let newest = try #require(graph.nodes.last)
+        let newestCamera = BranchGraphCamera.initial(for: graph, in: viewport, checkoutID: nil, baseID: nil, topicID: nil)
+        #expect(newestCamera.scale == 1.5)
+        #expect(visible.contains(newestCamera.screenPoint(newest.position, in: viewport)))
+    }
+
+    @Test func scrollPansAndCommandScrollKeepsThePointerAnchored() {
+        let viewport = CGSize(width: 600, height: 360)
+        let initial = BranchGraphCamera(center: CGPoint(x: 150, y: 60), scale: 1)
+        let node = CGPoint(x: 180, y: 98)
+        let pointer = initial.screenPoint(node, in: viewport)
+        let scroll = BranchGraphScroll(delta: CGSize(width: 0, height: 2), precise: false, zoom: true, horizontal: false)
+        let zoomed = scroll.applying(to: initial, at: pointer, in: viewport)
+        #expect(zoomed.scale > initial.scale)
+        let afterZoom = zoomed.screenPoint(node, in: viewport)
+        #expect(abs(afterZoom.x - pointer.x) < 0.001)
+        #expect(abs(afterZoom.y - pointer.y) < 0.001)
+        let trackpad = BranchGraphScroll(delta: CGSize(width: 14, height: -9), precise: true, zoom: false, horizontal: false)
+        let panned = trackpad.applying(to: initial, at: pointer, in: viewport)
+        #expect(panned.scale == initial.scale)
+        #expect(panned.screenPoint(node, in: viewport) == CGPoint(x: pointer.x + 14, y: pointer.y - 9))
+        let shiftWheel = BranchGraphScroll(delta: CGSize(width: 0, height: -2), precise: false, zoom: false, horizontal: true)
+        #expect(shiftWheel.applying(to: initial, at: pointer, in: viewport).screenPoint(node, in: viewport)
+            == CGPoint(x: pointer.x - 30, y: pointer.y))
+    }
+
+    @Test func onlyDrawnLabelRectsSelectAfterPanningAndZooming() throws {
+        let graph = example()
+        let viewport = CGSize(width: 620, height: 360)
+        let captions: [BranchGraphCanvasGeometry.Caption] = [
+            .init(id: "topic", text: "Topic label", width: 70, priority: 2),
+            .init(id: "topic", text: "Second position", width: 90, priority: 1),
+            .init(id: "topic", text: "Suppressed label", width: 70, priority: 0)
+        ]
+        let fit = BranchGraphCamera.fit(graph.bounds, in: viewport)
+        let initial = BranchGraphCanvasGeometry(layout: graph, camera: fit, viewport: viewport, captions: captions)
+        #expect(initial.labels.count == 2)
+        #expect(!initial.labels.contains { $0.text == "Suppressed label" })
+        let label = try #require(initial.labels.first)
+        let oldCenter = CGPoint(x: label.rect.midX, y: label.rect.midY)
+        #expect(initial.commit(at: oldCenter) == "topic")
+        let moved = fit.zoomed(by: 1.18, around: .zero, in: viewport).panned(by: CGSize(width: 92, height: 70))
+        let updated = BranchGraphCanvasGeometry(layout: graph, camera: moved, viewport: viewport, captions: captions)
+        let newLabel = try #require(updated.labels.first)
+        #expect(updated.commit(at: CGPoint(x: newLabel.rect.midX, y: newLabel.rect.midY)) == "topic")
+        #expect(updated.commit(at: oldCenter) != "topic")
+        let away = moved.panned(by: CGSize(width: -1_000, height: -1_000))
+        let empty = BranchGraphCanvasGeometry(layout: graph, camera: away, viewport: viewport, captions: captions)
+        #expect(empty.labels.isEmpty)
+        #expect(empty.commit(at: oldCenter) == nil)
+    }
+
+    @Test func canvasViewportReservesToolbarGapAndInsetsAtBothWidths() {
+        let wide = BranchGraphCanvasMetrics.viewport(in: CGSize(width: 896, height: 440))
+        let narrow = BranchGraphCanvasMetrics.viewport(in: CGSize(width: 315, height: 216))
+        #expect(wide == CGSize(width: 880, height: 374))
+        #expect(narrow == CGSize(width: 299, height: 150))
+
+        let graph = example()
+        for viewport in [wide, narrow] {
+            let camera = BranchGraphCamera.fit(graph.bounds, in: viewport)
+            let scene = BranchGraphCanvasGeometry(layout: graph, camera: camera, viewport: viewport, captions: [])
+            #expect(scene.nodes.count == graph.nodes.count)
+            #expect(scene.commit(at: CGPoint(x: 1, y: 1)) == nil)
+            let outline = BranchGraphCanvasMetrics.outline(in: scene.bounds)
+            #expect(!outline.contains(CGPoint(x: 1, y: 1)))
+            #expect(outline.contains(CGPoint(x: viewport.width / 2, y: 1)))
+        }
+    }
+
+    @Test func subjectAndContextShareOneClickableCallout() throws {
+        let graph = example()
+        let viewport = BranchGraphCanvasMetrics.viewport(in: CGSize(width: 550, height: 410))
+        let camera = BranchGraphCamera.fit(graph.bounds, in: viewport)
+        let captions: [BranchGraphCanvasGeometry.Caption] = [
+            .init(id: "topic", text: "Topic work", width: 112, priority: 1, context: "feature/topic"),
+            .init(id: "merge", text: "Merge topic", width: 152, priority: 3, context: "Checked out · main · Merge")
+        ]
+        let scene = BranchGraphCanvasGeometry(layout: graph, camera: camera, viewport: viewport, captions: captions)
+        let merge = try #require(scene.labels.first(where: { $0.id == "merge" }))
+        #expect(merge.text == "Merge topic")
+        #expect(merge.context == "Checked out · main · Merge")
+        #expect(scene.commit(at: CGPoint(x: merge.rect.midX, y: merge.rect.minY + 8)) == "merge")
+        #expect(scene.commit(at: CGPoint(x: merge.rect.midX, y: merge.rect.maxY - 8)) == "merge")
+        let topic = try #require(scene.labels.first(where: { $0.id == "topic" }))
+        #expect(topic.text == "Topic work" && topic.context == "feature/topic")
+        #expect(!topic.rect.intersects(merge.rect))
+    }
+
+    @Test func inspectorOpeningRecentersAPannedGraphWithoutChangingZoom() throws {
+        let graph = example()
+        let full = BranchGraphCanvasMetrics.viewport(in: CGSize(width: 800, height: 440))
+        let open = BranchGraphCanvasMetrics.viewport(in: CGSize(width: 320, height: 440))
+        let node = try #require(graph.nodesByID["fork"])
+        let before = BranchGraphCamera(center: CGPoint(x: graph.bounds.midX, y: graph.bounds.midY), scale: 1.66)
+            .panned(by: CGSize(width: -140, height: 0))
+        #expect(CGRect(origin: .zero, size: full).contains(before.screenPoint(node.position, in: full)))
+        #expect(!CGRect(origin: .zero, size: open).contains(before.screenPoint(node.position, in: open)))
+        let adjusted = before.centeredKeepingVisible(node.position, graphBounds: graph.bounds, in: open)
+        #expect(adjusted.scale == before.scale)
+        #expect(CGRect(origin: .zero, size: open).insetBy(dx: 22, dy: 22)
+            .contains(adjusted.screenPoint(node.position, in: open)))
+        #expect(adjusted.center != node.position)
+
+        let zoomedOut = BranchGraphCamera(center: before.center, scale: 0.40)
+        let centered = zoomedOut.centeredKeepingVisible(node.position, graphBounds: graph.bounds, in: open)
+        #expect(centered.scale == zoomedOut.scale)
+        #expect(centered.center == CGPoint(x: graph.bounds.midX, y: graph.bounds.midY))
+    }
+
+    @Test func inspectorFitsAndCanResizeInBothOrientations() {
+        let wide = BranchGraphInspectorSplit(viewport: CGSize(width: 960, height: 480),
+                                            preferredWidth: 420, preferredHeight: 900)
+        #expect(wide.horizontal && wide.size == 420)
+        #expect(wide.minimum == 260 && wide.maximum == 635)
+        let compact = BranchGraphInspectorSplit(viewport: CGSize(width: 560, height: 310),
+                                               preferredWidth: 420, preferredHeight: 900)
+        #expect(!compact.horizontal)
+        #expect(compact.maximum == 204 && compact.size == compact.maximum)
+        let short = BranchGraphInspectorSplit(viewport: CGSize(width: 560, height: 190),
+                                             preferredWidth: 0, preferredHeight: 0)
+        #expect(short.maximum > short.minimum)
+        #expect(short.size == short.defaultSize && short.size <= short.maximum)
+    }
+}

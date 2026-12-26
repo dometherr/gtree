@@ -1,17 +1,20 @@
 import GtreeCore
 import SwiftUI
 
-/// A read-only preview of a commit in the plan, independent of the workspace's History selection.
-struct RebaseCommitInspector: View {
+/// Inspect an immutable commit without changing the workspace's History selection.
+struct ReadOnlyCommitInspector: View {
     let repository: URL
-    let commit: RebaseInstruction
+    let commitID: String
+    let subject: String
     let git: GitService
-    let detailOnly: Bool
+    var backTitle: String? = nil
+    var localOnly = false
+    var messageHeightLimit: CGFloat = 102
     @Binding var rememberedPath: String?
     @Binding var wrap: Bool
     @Environment(\.translucentWorkspace) private var translucent
     @State private var messageHeight: CGFloat = 38
-    let close: () -> Void
+    var close: (() -> Void)? = nil
 
     @State private var detail: CommitDetail?
     @State private var detailError: String?
@@ -60,7 +63,7 @@ struct RebaseCommitInspector: View {
         }
         .task {
             do {
-                let result = try await git.detail(repository, commit.id, outputLimit: 2_000_000)
+                let result = try await git.detail(repository, commitID, outputLimit: 2_000_000, localOnly: localOnly)
                 try Task.checkCancellation()
                 detail = result
             } catch {
@@ -72,9 +75,9 @@ struct RebaseCommitInspector: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            if detailOnly {
+            if let backTitle, let close {
                 Button(action: close) {
-                    Label("Back to plan", systemImage: "chevron.left")
+                    Label(backTitle, systemImage: "chevron.left")
                 }
                 .buttonStyle(SoftButton(compact: true))
                 .keyboardShortcut(.cancelAction)
@@ -83,7 +86,11 @@ struct RebaseCommitInspector: View {
                     .foregroundStyle(Theme.text).accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: 0)
-            Text(commit.id.prefix(8)).font(.caption.monospaced()).foregroundStyle(Theme.accent)
+            Text(commitID.prefix(8)).font(.caption.monospaced()).foregroundStyle(Theme.accent)
+            if backTitle == nil, let close {
+                GlyphButton(symbol: "xmark", label: "Close commit details", action: close)
+                    .keyboardShortcut(.cancelAction)
+            }
         }
     }
 
@@ -91,14 +98,14 @@ struct RebaseCommitInspector: View {
         VStack(alignment: .leading, spacing: 5) {
             SectionTitle(text: "Commit message")
             ScrollView {
-                Text(verbatim: body.isEmpty ? commit.subject : body)
+                Text(verbatim: body.isEmpty ? subject : body)
                     .font(.system(size: 12)).foregroundStyle(Theme.text)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { messageHeight = $0 }
             }
-            .frame(height: min(messageHeight, 102))
+            .frame(height: min(messageHeight, messageHeightLimit))
             .compactScrollbars()
         }
         .padding(.horizontal, 8).padding(.vertical, 7)
@@ -175,7 +182,7 @@ struct RebaseCommitInspector: View {
         selection = []
         fileResult = nil
         do {
-            let patch = try await git.commitFileDiff(repository, commit.id, file.path, original: file.original)
+            let patch = try await git.commitFileDiff(repository, commitID, file.path, original: file.original, localOnly: localOnly)
             try Task.checkCancellation()
             fileResult = FileResult(path: file.path, lines: UnifiedDiff(patch).lines)
         } catch {

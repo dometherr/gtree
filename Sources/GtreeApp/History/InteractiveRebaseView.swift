@@ -71,10 +71,10 @@ struct InteractiveRebaseView: View {
                                         accessibilityName: "Resize rebase inspector")
                         }
                         if showInspector, let commit = inspectedCommit {
-                            RebaseCommitInspector(repository: repository, commit: commit, git: git, detailOnly: !showPlan,
-                                                  rememberedPath: $reviewedFiles[commit.id], wrap: $wrapDiff) {
-                                compactInspectorVisible = false
-                            }
+                            ReadOnlyCommitInspector(repository: repository, commitID: commit.id, subject: commit.subject,
+                                                    git: git, backTitle: showPlan ? nil : "Back to plan",
+                                                    rememberedPath: $reviewedFiles[commit.id], wrap: $wrapDiff,
+                                                    close: showPlan ? nil : { compactInspectorVisible = false })
                             .id(commit.id)
                             .frame(width: isWide ? split.width : nil)
                         }

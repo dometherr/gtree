@@ -58,7 +58,7 @@ struct WorkspaceView: View {
                         let width = geometry.size.width
                         let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
                         let railGutter: CGFloat = model.sidebarVisible ? 0 : 9
-                        let showGitInspector = model.inspectorVisible && model.tab != .files && model.tab != .reviews && model.tab != .compare
+                        let showGitInspector = model.inspectorVisible && model.tab != .files && model.tab != .reviews && model.tab != .compare && model.tab != .branchGraph
                         let inspectorLimit = max(250, width - left - railGutter - 340)
                         let right = showGitInspector ? min(max(250, inspectorWidth), inspectorLimit) : 0
                         HStack(alignment: .top, spacing: 0) {
@@ -147,6 +147,9 @@ struct WorkspaceView: View {
         case .history: HistoryView(model: model, repo: repo)
         case .changes: DiffWorkspace(model: model, mode: $previewMode, scrollCache: diffScrollCache)
         case .activity: ActivityView(model: model)
+        case .branchGraph:
+            BranchGraphView(git: model.git, repository: repo, returnToHistory: { model.navigate(.history) })
+                .id(repo.path)
         case .files: BranchFilesView(model: model, repo: repo).id(repo.path)
         case .compare: BranchComparisonView(model: model, repository: repo).id(repo.path)
         case .reviews:
@@ -175,9 +178,11 @@ struct WorkspaceView: View {
                 .keyboardShortcut("k", modifiers: .command)
             DockIconButton(symbol: "rectangle.topthird.inset.filled", label: model.overviewVisible ? "Hide overview" : "Show overview",
                            active: model.overviewVisible) { model.overviewVisible.toggle() }
-            DockIconButton(symbol: "sidebar.right", label: model.inspectorVisible ? "Hide inspector" : "Show inspector", active: model.inspectorVisible && model.tab != .files) {
+            let inspectorAvailable = model.tab != .files && model.tab != .branchGraph
+            DockIconButton(symbol: "sidebar.right", label: model.inspectorVisible ? "Hide inspector" : "Show inspector",
+                           active: model.inspectorVisible && inspectorAvailable) {
                 model.inspectorVisible.toggle()
-            }.disabled(model.tab == .files)
+            }.disabled(!inspectorAvailable)
             DockIconButton(symbol: "terminal", label: terminals.visible ? "Hide terminal" : "Show terminal", active: terminals.visible) {
                 if let repo = model.repo { terminals.toggle(repository: repo, reference: model.ref, git: model.git) }
             }.disabled(model.repo == nil).keyboardShortcut("j", modifiers: .command)

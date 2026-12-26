@@ -77,4 +77,39 @@ struct GitServiceTests {
         #expect(rename.count == 2 && rename[0].original == "old name" && rename[1].path == "line\nbreak")
         print("Native Git service passed repository, staging, history, file preview, merge and stash checks.")
     }
+
+    @Test func branchGraphShowsDivergedAndMergedTopics() async throws {
+        let git = GitService()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = try await git.git(directory, ["init", "-b", "main"])
+        _ = try await git.git(directory, ["config", "user.name", "Gtree Tests"])
+        _ = try await git.git(directory, ["config", "user.email", "test@example.test"])
+        _ = try await git.git(directory, ["config", "commit.gpgsign", "false"])
+        _ = try await git.git(directory, ["commit", "--allow-empty", "-m", "Fork point"])
+        let fork = try await git.headSummary(directory).id
+        _ = try await git.git(directory, ["switch", "-c", "merged"])
+        _ = try await git.git(directory, ["commit", "--allow-empty", "-m", "Merged topic"])
+        let merged = try await git.headSummary(directory).id
+        _ = try await git.git(directory, ["switch", "-c", "topic", fork])
+        _ = try await git.git(directory, ["commit", "--allow-empty", "-m", "Unmerged topic"])
+        let topic = try await git.headSummary(directory).id
+        _ = try await git.git(directory, ["switch", "main"])
+        _ = try await git.git(directory, ["commit", "--allow-empty", "-m", "Base work"])
+        let baseWork = try await git.headSummary(directory).id
+        _ = try await git.git(directory, ["merge", "--no-ff", "--no-edit", "merged"])
+        let base = try await git.headSummary(directory).id
+
+        let graph = try await git.branchGraph(directory, tips: [topic, base, merged])
+        #expect(graph.nodes.count == 5)
+        #expect(graph.nodes.first(where: { $0.id == base })?.parents == [baseWork, merged])
+        #expect(graph.nodes.first(where: { $0.id == topic })?.parents == [fork])
+        let diverged = try await git.branchGraphRelationship(directory, topic: topic, base: base)
+        #expect(diverged.topicOnly == 1 && diverged.baseOnly == 3 && diverged.mergeBases == [fork])
+        let integrated = try await git.branchGraphRelationship(directory, topic: merged, base: base)
+        #expect(integrated.topicOnly == 0 && integrated.baseOnly == 2 && integrated.mergeBases == [merged])
+        #expect(try await git.headSummary(directory).id == base)
+        #expect(try await git.git(directory, ["status", "--porcelain"]).isEmpty)
+    }
 }
