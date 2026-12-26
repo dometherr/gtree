@@ -55,6 +55,10 @@ struct HistoryPresentation {
 }
 
 func graphRows(_ commits: [Commit]) -> [GraphRow] {
+    graphRows(commits.map { (id: $0.id, parents: $0.parents) })
+}
+
+func graphRows(_ commits: [(id: String, parents: [String])]) -> [GraphRow] {
     var lanes = [GraphLane?](), nextColor = 0
     return commits.map { commit in
         let before = lanes

@@ -235,7 +235,7 @@ public actor GitService {
         return try git(directory, ["diff", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"] + (staged ? ["--cached"] : []) + ["--", current.path] + (current.original.map { [$0] } ?? []), literalPaths: true, outputLimit: diffPreviewLimit)
     }
 
-    private func validateCommit(_ id: String) throws {
+    func validateCommit(_ id: String) throws {
         guard (id.count == 40 || id.count == 64) && id.allSatisfy(\.isHexDigit) else { throw GitFailure(message: "Invalid commit.") }
     }
     private func validateBranch(_ directory: URL, _ name: String) throws {

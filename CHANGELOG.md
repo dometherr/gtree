@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inspect named branches, the current checkout, divergence and merges in the dedicated Branch Graph. Choose a topic and base to compare their commit counts and find merge bases.
+
 ## 0.8.0
 
 - Show Source on the left and Target on the right in Compare. Default Target to main and remember branch selections when switching views.

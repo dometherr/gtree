@@ -3,9 +3,9 @@ import GtreeCore
 import AppKit
 
 enum WorkspaceTab: String, CaseIterable {
-    case history = "History", changes = "Changes", files = "Files", compare = "Compare", reviews = "Reviews", activity = "Activity"
+    case history = "History", changes = "Changes", files = "Files", compare = "Compare", branchGraph = "Branch Graph", reviews = "Reviews", activity = "Activity"
     var icon: String {
-        switch self { case .history: "point.3.connected.trianglepath.dotted"; case .changes: "square.stack"; case .files: "folder"; case .compare: "arrow.left.arrow.right"; case .reviews: "arrow.triangle.branch"; case .activity: "terminal" }
+        switch self { case .history: "point.3.connected.trianglepath.dotted"; case .changes: "square.stack"; case .files: "folder"; case .compare: "arrow.left.arrow.right"; case .branchGraph: "point.topleft.down.curvedto.point.bottomright.up"; case .reviews: "arrow.triangle.branch"; case .activity: "terminal" }
     }
 }
 
@@ -563,7 +563,7 @@ final class WorkspaceModel: ObservableObject {
             switch destination {
             case .history where ref == nil && query.isEmpty: return
             case .changes where selectedFile != nil: return
-            case .files, .reviews, .compare, .activity: return
+            case .files, .reviews, .compare, .branchGraph, .activity: return
             default: break
             }
         }
@@ -573,7 +573,7 @@ final class WorkspaceModel: ObservableObject {
             invalidatePreview()
         }
         if destination == .changes { selectWorktree(); restoreWorkingFile() }
-        if destination == .files || destination == .activity || destination == .reviews || destination == .compare { clearChangePreview() }
+        if destination == .files || destination == .activity || destination == .reviews || destination == .compare || destination == .branchGraph { clearChangePreview() }
     }
 
     func comparisonSelection(for repository: Repository, branches: [Ref]) -> BranchComparisonSelection {
