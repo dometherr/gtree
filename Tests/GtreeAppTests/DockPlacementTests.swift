@@ -40,12 +40,38 @@ struct DockPlacementTests {
 
     @Test func usesTheReservedRowWhenTheHeaderIsMissingOrCannotFitTheDock() {
         let placement = DockPlacement(workspace: CGSize(width: 850, height: 560), dock: CGSize(width: 454, height: 46))
-        let row = CGRect(x: 238, y: 139, width: 602, height: 46)
         let frames = DockFrames(title: CGRect(x: 248, y: 88, width: 350, height: 30),
-                                cards: CGRect(x: 630, y: 63, width: 205, height: 65), fallback: row)
+                                cards: CGRect(x: 630, y: 63, width: 205, height: 65),
+                                column: CGRect(x: 238, y: 49, width: 602, height: 450),
+                                overview: CGRect(x: 238, y: 49, width: 602, height: 81))
         #expect(placement.titleRowCenter(in: frames) == nil)
         #expect(placement.titleRowCenter(in: DockFrames()) == nil)
-        #expect(placement.fallbackCenter(in: frames.fallback) == CGPoint(x: 465, y: 162))
+        let shown = placement.automatic(in: frames, overviewVisible: true)
+        let hidden = placement.automatic(in: frames, overviewVisible: false)
+        #expect(shown.reservesRow && hidden.reservesRow)
+        #expect(shown.center == CGPoint(x: 465, y: 162))
+        #expect(hidden.center == CGPoint(x: 465, y: 72))
+    }
+
+    @Test func automaticDockHasASettledPositionThroughRapidOverviewReversals() {
+        let placement = DockPlacement(workspace: CGSize(width: 1_856, height: 1_050), dock: CGSize(width: 454, height: 46))
+        var frames = DockFrames(title: CGRect(x: 250, y: 117, width: 360, height: 30),
+                                cards: CGRect(x: 1_396, y: 95, width: 432, height: 75),
+                                column: CGRect(x: 248, y: 49, width: 1_598, height: 900),
+                                overview: CGRect(x: 248, y: 49, width: 1_598, height: 121))
+        for visible in [true, false, true, false, true] {
+            let automatic = placement.automatic(in: frames, overviewVisible: visible)
+            #expect(automatic.reservesRow == !visible)
+            #expect(automatic.center == CGPoint(x: 928, y: visible ? 132 : 72))
+        }
+
+        frames.title = nil
+        frames.cards = nil
+        let hidden = placement.automatic(in: frames, overviewVisible: false)
+        let awaitingTitle = placement.automatic(in: frames, overviewVisible: true)
+        #expect(hidden.center == CGPoint(x: 928, y: 72))
+        #expect(awaitingTitle.center == CGPoint(x: 928, y: 202))
+        #expect(awaitingTitle.reservesRow)
     }
 
     @Test func resetAndLegacyDefaultsFollowTheHeaderWhileCustomPositionsPersist() {
