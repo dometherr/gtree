@@ -1,0 +1,352 @@
+import AppKit
+import GtreeCore
+import SwiftUI
+
+struct BranchGraphCanvas: View {
+    let layout: BranchGraphLayout
+    let labels: [String: [Ref]]
+    let checkoutID: String?
+    let checkoutName: String
+    let topic: Ref?
+    let base: Ref?
+    let mergeBases: Set<String>
+    let inspectorViewport: CGSize
+    @Binding var selectedID: String?
+    @State private var savedCamera: BranchGraphCamera?
+    @State private var pointer: CGPoint?
+    @Environment(\.translucentWorkspace) private var translucent
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private static let controlHeight: CGFloat = 32
+    private static let topicColor = Color(hex: 0x82D7DC)
+    private static let zoomStep: CGFloat = 1.24
+    private static let palette = [
+        Color(hex: 0x86A0AA), Color(hex: 0xCBAB78), Color(hex: 0xBB839D),
+        Color(hex: 0x72AAA9), Color(hex: 0xA1AC83)
+    ]
+
+    var body: some View {
+        GeometryReader { geometry in
+            let viewport = BranchGraphCanvasMetrics.viewport(in: geometry.size)
+            let initial = BranchGraphCamera.initial(for: layout, in: viewport, checkoutID: checkoutID,
+                                                     baseID: base?.commit, topicID: topic?.commit)
+            let camera = savedCamera ?? initial
+            let scene = BranchGraphCanvasGeometry(layout: layout, camera: camera, viewport: viewport,
+                                                  captions: captions(scale: camera.scale))
+            let hovered = pointer.flatMap { scene.commit(at: $0) }
+            VStack(spacing: 0) {
+                toolbar(camera, viewport: viewport)
+                    .frame(height: BranchGraphCanvasMetrics.toolbarHeight)
+                    .padding(.bottom, BranchGraphCanvasMetrics.toolbarGap)
+                Panel(translucentOpacity: 0) {
+                    Canvas { context, _ in
+                        drawGraph(context, scene: scene, camera: camera, hovered: hovered)
+                    }
+                    .frame(width: viewport.width, height: viewport.height)
+                    .background {
+                        let material = translucent && !reduceTransparency
+                        LinearGradient(colors: [Theme.panelRaised.opacity(material ? 0.42 : 1),
+                                                Theme.panel.opacity(material ? 0.24 : 1)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
+                    .overlay {
+                        BranchGraphPointerView(outline: scene.outline, input: { value in
+                            handle(value, initial: initial, scene: scene, viewport: viewport)
+                        }, isCommit: { scene.commit(at: $0) != nil })
+                        .help("Scroll or drag to pan · ⌘ scroll or pinch to zoom")
+                        .accessibilityHidden(true)
+                    }
+                }
+                .padding(.horizontal, BranchGraphCanvasMetrics.surfaceInset)
+                .padding(.bottom, BranchGraphCanvasMetrics.surfaceInset)
+                .accessibilityLabel("Branch Graph canvas")
+                .accessibilityHint("Use the commit chooser to read and select commits.")
+                .accessibilityValue(selectedID.map(commitDescription) ?? "No commit selected")
+            }
+        }
+    }
+
+    private func toolbar(_ camera: BranchGraphCamera, viewport: CGSize) -> some View {
+        let percentage = Double(camera.scale).formatted(.percent.precision(.fractionLength(0)))
+        return HStack(spacing: 8) {
+            ReviewChooser(label: selectedID.map { "Commit · \($0.prefix(8))" } ?? "Choose commit", symbol: "circle.circle",
+                          options: layout.nodes.reversed().map(\.id), selection: selectedID,
+                          action: { select($0, camera: camera, viewport: viewport, reveal: true) },
+                          searchText: commitDescription, searchPlaceholder: "Search commits",
+                          compact: true, minimumHeight: Self.controlHeight) { id in
+                Text(commitDescription(id)).font(.system(size: 11))
+                    .lineLimit(3).foregroundStyle(id == selectedID ? Theme.accent : Theme.text)
+            }.accessibilityLabel("Choose commit")
+            Spacer(minLength: 0)
+            HStack(spacing: 5) {
+                zoomButton("minus", label: "Zoom out") {
+                    zoom(camera, factor: 1 / Self.zoomStep, viewport: viewport)
+                }.disabled(camera.scale <= BranchGraphCamera.minimumScale)
+                    .keyboardShortcut("-", modifiers: .command)
+                Text(percentage)
+                    .font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(Theme.secondary)
+                    .frame(minWidth: 44, minHeight: Self.controlHeight)
+                    .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.border))
+                    .accessibilityLabel("Graph zoom \(percentage)")
+                zoomButton("plus", label: "Zoom in") {
+                    zoom(camera, factor: Self.zoomStep, viewport: viewport)
+                }.disabled(camera.scale >= BranchGraphCamera.maximumScale)
+                    .keyboardShortcut("=", modifiers: .command)
+                Button {
+                    savedCamera = .fit(layout.bounds, in: viewport)
+                } label: {
+                    Label("Fit", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(SoftButton(active: true, compact: true, minimumHeight: Self.controlHeight))
+                .keyboardShortcut("0", modifiers: .command)
+                .accessibilityLabel("Fit full loaded graph")
+            }.fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, 12)
+    }
+
+    private func zoomButton(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).frame(width: 16)
+        }
+        .buttonStyle(SoftButton(compact: true, minimumHeight: Self.controlHeight))
+        .iconAction(label)
+    }
+
+    private func handle(_ value: BranchGraphPointerView.Input, initial: BranchGraphCamera,
+                        scene: BranchGraphCanvasGeometry, viewport: CGSize) {
+        let camera = savedCamera ?? initial
+        switch value {
+        case .pan(let delta):
+            savedCamera = camera.panned(by: delta)
+        case .scroll(let scroll, let point):
+            pointer = point
+            savedCamera = scroll.applying(to: camera, at: point, in: viewport)
+        case .magnify(let factor, let point):
+            pointer = point
+            savedCamera = camera.zoomed(by: factor, around: point, in: viewport)
+        case .hover(let point):
+            pointer = point
+        case .select(let point):
+            if let id = scene.commit(at: point) { select(id, camera: camera, viewport: viewport, reveal: false) }
+        case .step(let direction):
+            step(direction, camera: camera, viewport: viewport)
+        }
+    }
+
+    private func zoom(_ camera: BranchGraphCamera, factor: CGFloat, viewport: CGSize) {
+        savedCamera = camera.zoomed(by: factor, around: CGPoint(x: viewport.width * 0.5, y: viewport.height * 0.5), in: viewport)
+    }
+
+    private func select(_ id: String, camera: BranchGraphCamera, viewport: CGSize, reveal: Bool) {
+        guard let node = layout.nodesByID[id] else { return }
+        if selectedID == nil {
+            savedCamera = camera.centeredKeepingVisible(node.position, graphBounds: layout.bounds, in: inspectorViewport)
+        } else if reveal {
+            let visible = CGRect(origin: .zero, size: viewport).insetBy(dx: 18, dy: 18)
+            if !visible.contains(camera.screenPoint(node.position, in: viewport)) {
+                savedCamera = BranchGraphCamera(center: node.position, scale: camera.scale)
+            }
+        }
+        selectedID = id
+    }
+
+    private func step(_ direction: Int, camera: BranchGraphCamera, viewport: CGSize) {
+        let anchor = selectedID ?? checkoutID
+        if let anchor, let index = layout.nodes.firstIndex(where: { $0.id == anchor }) {
+            let next = index + direction
+            if layout.nodes.indices.contains(next) {
+                select(layout.nodes[next].id, camera: camera, viewport: viewport, reveal: true)
+            }
+        } else if let newest = layout.nodes.last {
+            select(newest.id, camera: camera, viewport: viewport, reveal: true)
+        }
+    }
+
+    private func commitDescription(_ id: String) -> String {
+        guard let node = layout.nodesByID[id] else { return "" }
+        var parts = [String(id.prefix(8)), node.commit.subject]
+        if checkoutID == id { parts.append("\(checkoutName) checked out") }
+        if let topic, topic.commit == id { parts.append("Topic \(topic.name)") }
+        if let base, base.commit == id { parts.append("Base \(base.name)") }
+        parts += labels[id, default: []].filter { $0.id != topic?.id && $0.id != base?.id }.map(\.name)
+        if mergeBases.contains(id) { parts.append("Merge base") }
+        if node.commit.parents.count > 1 { parts.append("Merge") }
+        return parts.joined(separator: " · ")
+    }
+
+    private func drawGraph(_ context: GraphicsContext, scene: BranchGraphCanvasGeometry,
+                           camera: BranchGraphCamera, hovered: String?) {
+        let viewport = scene.bounds.size
+        let visible = scene.bounds.insetBy(dx: -12, dy: -12)
+        drawGrid(context, camera: camera, viewport: viewport)
+        let topicLine = layout.firstParentLine(from: topic?.commit)
+        let baseLine = layout.firstParentLine(from: base?.commit)
+        let checkoutLine = layout.firstParentLine(from: checkoutID)
+        let highlight: (String) -> Color? = { id in
+            let onTopic = topicLine.contains(id), onBase = baseLine.contains(id)
+            if onTopic && onBase { return Theme.secondary }
+            if onTopic { return Self.topicColor }
+            if onBase { return base?.commit == checkoutID ? Theme.accent : Theme.violet }
+            return checkoutLine.contains(id) ? Theme.accent : nil
+        }
+
+        // Paint connecting edges before the first-parent lines so the active lineage stays continuous.
+        for isMainPass in [false, true] {
+            for edge in layout.edges {
+                let color = edge.isFirstParent ? highlight(edge.child.id) : nil
+                let emphasis = edge.child.id == selectedID || edge.parent.id == selectedID
+                let prominent = color != nil || emphasis
+                guard prominent == isMainPass else { continue }
+                let start = camera.screenPoint(edge.parent.position, in: viewport)
+                let end = camera.screenPoint(edge.child.position, in: viewport)
+                let edgeBounds = CGRect(x: start.x, y: min(start.y, end.y), width: end.x - start.x,
+                                        height: abs(end.y - start.y)).insetBy(dx: -3, dy: -3)
+                guard visible.intersects(edgeBounds) else { continue }
+                let stroke = color ?? Self.palette[edge.color % Self.palette.count].opacity(emphasis ? 1 : 0.86)
+                let weight: CGFloat = prominent ? (emphasis ? 4.6 : 3.8) : 2.6
+                let width = camera.scale < 0.30 ? weight * 0.58 : weight
+                let path = edgePath(edge, camera: camera, viewport: viewport, start: start, end: end)
+                if prominent && camera.scale >= 0.30 {
+                    context.stroke(path, with: .color(Theme.canvas.opacity(0.60)),
+                                   style: StrokeStyle(lineWidth: width + 2.6, lineCap: .round, lineJoin: .round))
+                }
+                context.stroke(path, with: .color(stroke),
+                               style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+            }
+        }
+
+        for node in scene.nodes {
+            guard let item = layout.nodesByID[node.id] else { continue }
+            let selected = node.id == selectedID
+            let checkout = node.id == checkoutID
+            let hovering = node.id == hovered
+            let mergeBase = mergeBases.contains(node.id)
+            let color = highlight(node.id) ?? Self.palette[item.color % Self.palette.count]
+            let radius: CGFloat = selected || checkout || hovering ? 7 : camera.scale < 0.36 ? 2.8 : 5
+            let rect = CGRect(x: node.point.x - radius, y: node.point.y - radius, width: radius * 2, height: radius * 2)
+            if hovering || selected {
+                context.fill(Path(ellipseIn: rect.insetBy(dx: -5, dy: -5)),
+                             with: .color((selected ? Theme.accent : Theme.text).opacity(0.16)))
+            }
+            context.fill(Path(ellipseIn: rect), with: .color(selected ? Theme.accent : Theme.panelRaised))
+            context.stroke(Path(ellipseIn: rect), with: .color(mergeBase ? Theme.amber : selected ? Theme.text : color),
+                           lineWidth: selected ? 2 : 1.8)
+            if checkout {
+                context.stroke(Path(ellipseIn: rect.insetBy(dx: -3, dy: -3)), with: .color(Theme.accent), lineWidth: 1.5)
+            } else if item.commit.parents.count > 1, camera.scale >= 0.36 {
+                context.fill(Path(ellipseIn: rect.insetBy(dx: 2.5, dy: 2.5)), with: .color(color))
+            }
+        }
+        for label in scene.labels {
+            let selected = label.id == selectedID
+            let hovering = label.id == hovered
+            let color = selected || label.id == checkoutID ? Theme.accent : topic?.commit == label.id ? Self.topicColor
+                : base?.commit == label.id ? Theme.violet : mergeBases.contains(label.id) ? Theme.amber : Theme.text
+            let outline = Path(roundedRect: label.rect, cornerRadius: 6)
+            context.fill(outline, with: .color(hovering ? Theme.soft : Theme.panelRaised))
+            if selected || label.id == checkoutID {
+                context.fill(outline, with: .color(Theme.accent.opacity(selected ? 0.14 : 0.08)))
+            }
+            context.stroke(outline, with: .color(color.opacity(selected || hovering ? 0.78 : 0.36)), lineWidth: 1)
+            let inset = label.rect.insetBy(dx: 8, dy: 3)
+            var labelContext = context
+            labelContext.clip(to: Path(inset))
+            let subject = fittedLine(label.text, width: inset.width, size: 11, weight: .semibold)
+            let title = labelContext.resolve(Text(verbatim: subject)
+                .font(.system(size: 11, weight: .semibold)).foregroundColor(Theme.text))
+            if let metadata = label.context {
+                labelContext.draw(title, at: CGPoint(x: inset.minX, y: inset.minY + 2), anchor: .topLeading)
+                let line = fittedLine(metadata, width: inset.width, size: 10, weight: .medium)
+                let detail = labelContext.resolve(Text(verbatim: line)
+                    .font(.system(size: 10, weight: .medium)).foregroundColor(color))
+                labelContext.draw(detail, at: CGPoint(x: inset.minX, y: inset.minY + 17), anchor: .topLeading)
+            } else {
+                labelContext.draw(title, at: CGPoint(x: inset.minX, y: inset.midY), anchor: .leading)
+            }
+        }
+    }
+
+    private func fittedLine(_ text: String, width: CGFloat, size: CGFloat, weight: NSFont.Weight) -> String {
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: weight)]
+        guard (text as NSString).size(withAttributes: attributes).width > width else { return text }
+        let characters = Array(text)
+        var lower = 0
+        var upper = characters.count
+        while lower < upper {
+            let count = (lower + upper + 1) / 2
+            let candidate = String(characters.prefix(count)) + "…"
+            if (candidate as NSString).size(withAttributes: attributes).width <= width {
+                lower = count
+            } else {
+                upper = count - 1
+            }
+        }
+        return String(characters.prefix(lower)) + "…"
+    }
+
+    private func drawGrid(_ context: GraphicsContext, camera: BranchGraphCamera, viewport: CGSize) {
+        let origin = camera.screenPoint(.zero, in: viewport)
+        let spacing = max(23, camera.scale * 22)
+        func offset(_ position: CGFloat) -> CGFloat {
+            let remainder = position.truncatingRemainder(dividingBy: spacing)
+            return remainder >= 0 ? remainder : remainder + spacing
+        }
+        var dots = Path()
+        for x in stride(from: offset(origin.x), to: viewport.width, by: spacing) {
+            for y in stride(from: offset(origin.y), to: viewport.height, by: spacing) {
+                dots.addEllipse(in: CGRect(x: x - 0.75, y: y - 0.75, width: 1.5, height: 1.5))
+            }
+        }
+        context.fill(dots, with: .color(Theme.secondary.opacity(reduceTransparency ? 0.27 : 0.22)))
+    }
+
+    private func edgePath(_ edge: BranchGraphLayout.Edge, camera: BranchGraphCamera, viewport: CGSize,
+                          start: CGPoint, end: CGPoint) -> Path {
+        let curve = edge.transition
+        var path = Path()
+        path.move(to: start)
+        path.addLine(to: camera.screenPoint(curve.start, in: viewport))
+        path.addCurve(to: camera.screenPoint(curve.end, in: viewport),
+                      control1: camera.screenPoint(curve.control1, in: viewport),
+                      control2: camera.screenPoint(curve.control2, in: viewport))
+        path.addLine(to: end)
+        return path
+    }
+
+    private func captions(scale: CGFloat) -> [BranchGraphCanvasGeometry.Caption] {
+        let subjectFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        let contextFont = NSFont.systemFont(ofSize: 10, weight: .medium)
+        return layout.nodes.compactMap { node in
+            let id = node.id
+            let topicAtNode = topic?.commit == id
+            let baseAtNode = base?.commit == id
+            let refs = labels[id, default: []].filter { $0.id != topic?.id && $0.id != base?.id }
+            var parts: [String] = []
+            if let topic, topicAtNode { parts.append("Topic · \(topic.name)") }
+            if let base, baseAtNode { parts.append("Base · \(base.name)") }
+            if checkoutID == id {
+                let named = (topicAtNode && topic?.name == checkoutName) || (baseAtNode && base?.name == checkoutName)
+                parts.append(named ? "Checked out" : "Checked out · \(checkoutName)")
+            }
+            if scale >= 0.32 { parts += refs.filter { checkoutID != id || $0.name != checkoutName }.map(\.name) }
+            if mergeBases.contains(id) { parts.append("Merge base") }
+            if node.commit.parents.count > 1 { parts.append("Merge") }
+            guard !parts.isEmpty || scale >= 0.64 || id == selectedID else { return nil }
+            let subject = node.commit.subject.isEmpty ? String(id.prefix(7)) : node.commit.subject
+            let metadata = parts.isEmpty ? nil : parts.joined(separator: " · ")
+            let subjectWidth = (subject as NSString).size(withAttributes: [.font: subjectFont]).width
+            let contextWidth = ((metadata ?? "") as NSString).size(withAttributes: [.font: contextFont]).width
+            return BranchGraphCanvasGeometry.Caption(id: id, text: subject, width: max(subjectWidth, contextWidth),
+                                                     priority: labelPriority(id), context: metadata)
+        }
+    }
+
+    private func labelPriority(_ id: String) -> Int {
+        if id == checkoutID || id == selectedID { return 3 }
+        if topic?.commit == id || base?.commit == id { return 2 }
+        if labels[id] != nil || mergeBases.contains(id) || (layout.nodesByID[id]?.commit.parents.count ?? 0) > 1 { return 1 }
+        return 0
+    }
+}

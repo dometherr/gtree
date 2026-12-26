@@ -22,7 +22,7 @@ extension GitService {
         guard !tips.isEmpty else { return BranchGraphSnapshot(nodes: [], hasMore: false) }
         let limit = 240
         guard tips.count <= 384 else {
-            throw GitFailure(message: "There are too many branch tips to display together. Choose a topic or base to narrow the graph.")
+            throw GitFailure(message: "There are too many branch tips to display together. Choose a topic and base and focus the graph.")
         }
         for id in tips { try validateCommit(id) }
         let raw = try git(directory, ["--no-replace-objects", "--no-lazy-fetch", "log", "-z", "--topo-order", "--no-notes", "--no-show-signature",

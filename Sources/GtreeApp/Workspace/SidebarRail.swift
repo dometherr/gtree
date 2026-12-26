@@ -12,7 +12,7 @@ struct SidebarRail: View {
             VStack(spacing: 5) {
                 railButton("folder.badge.plus", label: "Open repository", action: model.chooseRepository)
                 separator
-                ForEach(WorkspaceTab.allCases, id: \.self) { tab in
+                ForEach(WorkspaceTab.sidebarTabs, id: \.self) { tab in
                     railButton(tab.icon, label: tab == .changes ? "Changes, \(repo.changes.count)" : tab.rawValue,
                                active: model.navigationSelected(tab)) {
                         model.navigate(tab)

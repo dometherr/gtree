@@ -2,8 +2,10 @@ import SwiftUI
 import GtreeCore
 import AppKit
 
-enum WorkspaceTab: String, CaseIterable {
+enum WorkspaceTab: String {
     case history = "History", changes = "Changes", files = "Files", compare = "Compare", branchGraph = "Branch Graph", reviews = "Reviews", activity = "Activity"
+    static let sidebarTabs: [Self] = [.history, .changes, .files, .compare, .reviews, .activity]
+
     var icon: String {
         switch self { case .history: "point.3.connected.trianglepath.dotted"; case .changes: "square.stack"; case .files: "folder"; case .compare: "arrow.left.arrow.right"; case .branchGraph: "point.topleft.down.curvedto.point.bottomright.up"; case .reviews: "arrow.triangle.branch"; case .activity: "terminal" }
     }
@@ -558,7 +560,16 @@ final class WorkspaceModel: ObservableObject {
         commit = nil; commitDetail = nil; selectedFile = nil; commitFile = nil; inspectorVisible = true
     }
 
+    func openBranchGraph() {
+        guard tab == .history else { return }
+        tab = .branchGraph
+    }
+
     func navigate(_ destination: WorkspaceTab) {
+        if tab == .branchGraph, destination == .history {
+            tab = .history
+            return
+        }
         if destination == tab {
             switch destination {
             case .history where ref == nil && query.isEmpty: return
@@ -573,7 +584,7 @@ final class WorkspaceModel: ObservableObject {
             invalidatePreview()
         }
         if destination == .changes { selectWorktree(); restoreWorkingFile() }
-        if destination == .files || destination == .activity || destination == .reviews || destination == .compare || destination == .branchGraph { clearChangePreview() }
+        if destination == .files || destination == .activity || destination == .reviews || destination == .compare { clearChangePreview() }
     }
 
     func comparisonSelection(for repository: Repository, branches: [Ref]) -> BranchComparisonSelection {

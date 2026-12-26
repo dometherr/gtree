@@ -111,14 +111,15 @@ public actor GitService {
                           operation: try? operationState(directory))
     }
 
-    public func detail(_ directory: URL, _ id: String, outputLimit: Int? = nil) throws -> CommitDetail {
+    public func detail(_ directory: URL, _ id: String, outputLimit: Int? = nil, localOnly: Bool = false) throws -> CommitDetail {
         try validateCommit(id)
-        let message = try git(directory, ["show", "-s", "--format=%B", id], outputLimit: outputLimit)
+        let options = localOnly ? ["--no-replace-objects", "--no-lazy-fetch"] : []
+        let message = try git(directory, options + ["show", "-s", "--format=%B", id], outputLimit: outputLimit)
             .trimmingCharacters(in: .newlines)
-        let data = try runner.runData(directory, ["show", "--format=", "--name-status", "-z", "--diff-merges=first-parent", "--find-renames", "--no-ext-diff", "--no-textconv", id],
+        let data = try runner.runData(directory, options + ["show", "--format=", "--name-status", "-z", "--diff-merges=first-parent", "--find-renames", "--no-ext-diff", "--no-textconv", id],
                                       outputLimit: outputLimit)
         let files = try Self.parseCommitFiles(data)
-        let stats = try git(directory, ["show", "--format=", "--shortstat", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", id],
+        let stats = try git(directory, options + ["show", "--format=", "--shortstat", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", id],
                             outputLimit: outputLimit).trimmingCharacters(in: .whitespacesAndNewlines)
         return CommitDetail(message: message, files: files, stats: stats)
     }
@@ -221,9 +222,10 @@ public actor GitService {
         return text
     }
 
-    public func commitFileDiff(_ directory: URL, _ id: String, _ path: String, original: String? = nil) throws -> String {
+    public func commitFileDiff(_ directory: URL, _ id: String, _ path: String, original: String? = nil, localOnly: Bool = false) throws -> String {
         try validateCommit(id)
-        return try git(directory, ["show", "--format=", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", id, "--", path] + (original.map { [$0] } ?? []), literalPaths: true, outputLimit: diffPreviewLimit)
+        let options = localOnly ? ["--no-replace-objects", "--no-lazy-fetch"] : []
+        return try git(directory, options + ["show", "--format=", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", id, "--", path] + (original.map { [$0] } ?? []), literalPaths: true, outputLimit: diffPreviewLimit)
     }
 
     public func fileDiff(_ directory: URL, _ change: Change, staged: Bool) throws -> String {

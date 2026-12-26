@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Inspect named branches, the current checkout, divergence and merges in the dedicated Branch Graph. Choose a topic and base to compare their commit counts and find merge bases.
+- Open the interactive Branch Graph at 150 percent from commit History. Scroll or drag to pan across horizontal branch lanes, pinch or Command-scroll to zoom, and fit the loaded graph. Select commit dots or labels to inspect messages and diffs in a resizable pane. Highlight a topic and base, focus on their history, or include local remote-tracking branches.
 
 ## 0.8.0
 

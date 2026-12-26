@@ -4,6 +4,7 @@ import SwiftUI
 struct BranchGraphView: View {
     let git: GitService
     let repository: Repository
+    let returnToHistory: () -> Void
     @State private var includeRemote = false
     @State private var focusGraph = false
     @State private var topicID: String?
@@ -13,102 +14,61 @@ struct BranchGraphView: View {
     @State private var topologyError: String?
     @State private var relationshipError: String?
 
+    @State private var selectedID: String?
+    @State private var inspectedFile: String?
+    @State private var wrapDiff = true
+    @State private var inspectorWidth: Double = 0
+    @State private var inspectorHeight: Double = 0
+
     private struct Topology {
         let snapshot: BranchGraphSnapshot
-        let rows: [GraphRow]
-        let laneWidth: CGFloat
-
-        init(_ snapshot: BranchGraphSnapshot) {
-            self.snapshot = snapshot
-            rows = graphRows(snapshot.nodes.map { (id: $0.id, parents: $0.parents) })
-            let lanes = rows.reduce(1) { max($0, $1.before.count, $1.lane + 1, ($1.links.map(\.target).max() ?? 0) + 1) }
-            laneWidth = CGFloat(lanes) * 16 + 14
-        }
+        let layout: BranchGraphLayout
     }
 
-    private struct Pair: Hashable {
-        let topic: Ref
-        let base: Ref
-    }
-
-    private var branches: [Ref] {
-        repository.refs.filter { ref in
-            ref.kind == "local" ||
-                (includeRemote && ref.kind == "remote" && !ref.name.split(separator: "/").dropFirst().elementsEqual(["HEAD"]))
-        }
-    }
-
-    private var current: Ref? {
-        branches.first { $0.kind == "local" && $0.name == repository.branch }
+    private struct GraphRequest: Equatable {
+        let tips: [String]
+        let preferredTips: [String]
     }
 
     var body: some View {
-        let refs = branches
-        let base = refs.first { $0.id == baseID } ?? refs.first { $0.kind == "local" && $0.name == "main" }
-        let topic = refs.first { $0.id == topicID } ?? current.flatMap { $0.id == base?.id ? nil : $0 }
-        let pair = topic.flatMap { topic in base.flatMap { $0.id == topic.id ? nil : Pair(topic: topic, base: $0) } }
-        let focus = focusGraph ? [topic, base].compactMap { $0 } : []
-        let graphRefs = focus.isEmpty ? refs : focus
-        let tips = Set(graphRefs.map(\.commit) + [repository.headCommit].compactMap { $0 }).sorted()
-        let labels = Dictionary(grouping: refs, by: \.commit)
+        let scope = BranchGraphScope(repository: repository, topicID: topicID, baseID: baseID,
+                                     includeRemote: includeRemote, focus: focusGraph)
+        let tips = scope.tips
+        let pair = scope.pair
+        let request = GraphRequest(tips: tips, preferredTips: [repository.headCommit, scope.focusedPair?.base.commit].compactMap { $0 })
+        let labels = Dictionary(grouping: scope.branches, by: \.commit)
 
         Panel {
             VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Branch Graph").font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.text)
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        Toggle("Remote branches", isOn: $includeRemote).toggleStyle(.checkbox)
-                            .font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                    }
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) {
-                            picker("Topic", refs: refs, selected: topic, set: { topicID = $0 }).fixedSize()
-                            picker("Base", refs: refs, selected: base, set: { baseID = $0 }).fixedSize()
-                        }
-                        VStack(alignment: .leading, spacing: 6) {
-                            picker("Topic", refs: refs, selected: topic, set: { topicID = $0 })
-                            picker("Base", refs: refs, selected: base, set: { baseID = $0 })
-                        }
-                    }
-                    Toggle("Focus graph on selected branches", isOn: $focusGraph)
-                        .toggleStyle(.checkbox).font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                        .disabled(topic == nil && base == nil)
-                    if let pair {
-                        if let relationship {
-                            let topic = "\(relationship.topicOnly) only on \(pair.topic.name)"
-                            let base = "\(relationship.baseOnly) only on \(pair.base.name)"
-                            Text(topic + " · " + base + (relationship.mergeBases.isEmpty ? " · No common ancestor" : ""))
-                                .font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        } else {
-                            Text(relationshipError ?? "Checking branch relationship…")
-                                .font(.system(size: 11)).foregroundStyle(Theme.secondary)
-                        }
-                    }
-                }.padding(14)
-                Rectangle().fill(Theme.border).frame(height: 1)
+                controls(scope)
                 if let topology, !topology.snapshot.nodes.isEmpty {
-                    graph(topology, labels: labels)
+                    graph(topology.layout, labels: labels, scope: scope)
                     if topology.snapshot.hasMore {
-                        Text("Showing the latest \(topology.snapshot.nodes.count) commits in topological order.")
-                            .font(.system(size: 10)).foregroundStyle(Theme.muted).padding(10)
+                        DetailLabel("Showing the latest \(topology.snapshot.nodes.count) commits in topological order.")
+                            .padding(10)
                     }
                 } else {
+                    Rectangle().fill(Theme.border).frame(height: 1)
                     Text(topologyError ?? (tips.isEmpty ? "No branch commits yet" : "Loading branch graph…"))
                         .font(.system(size: 12)).foregroundStyle(Theme.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity).padding(16)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(16)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .task(id: tips) {
+        .onChange(of: pair == nil) { _, pairMissing in
+            if pairMissing { focusGraph = false }
+        }
+        .task(id: request) {
             topology = nil
             topologyError = nil
             do {
                 let snapshot = try await git.branchGraph(repository.path, tips: tips)
                 guard !Task.isCancelled else { return }
-                topology = Topology(snapshot)
+                topology = Topology(snapshot: snapshot, layout: BranchGraphLayout(snapshot: snapshot, preferredTips: request.preferredTips))
+                if let selectedID, !snapshot.nodes.contains(where: { $0.id == selectedID }) {
+                    self.selectedID = nil
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 topologyError = error.localizedDescription
@@ -129,53 +89,189 @@ struct BranchGraphView: View {
         }
     }
 
-    private func picker(_ title: String, refs: [Ref], selected: Ref?, set: @escaping (String) -> Void) -> some View {
-        ReviewChooser(label: selected.map { "\(title) · \($0.name)" } ?? "Choose \(title.lowercased())",
-                      symbol: "arrow.branch", options: refs.map(\.id), selection: selected?.id, action: set,
-                      searchText: { id in refs.first { $0.id == id }?.name ?? id },
-                      searchPlaceholder: "Filter branches") { id in
-            Text(refs.first { $0.id == id }?.name ?? id).font(.system(size: 12)).foregroundStyle(Theme.text)
-        }.frame(maxWidth: 240, alignment: .leading).disabled(refs.isEmpty)
-    }
-
-    private func graph(_ topology: Topology, labels: [String: [Ref]]) -> some View {
-        GeometryReader { geometry in
-            ScrollView([.vertical, .horizontal]) {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(topology.snapshot.nodes.enumerated()), id: \.element.id) { index, node in
-                        let checkedOut = node.id == repository.headCommit
-                        let names = labels[node.id, default: []]
-                        let mergeBase = relationship?.mergeBases.contains(node.id) == true
-                        HStack(spacing: 8) {
-                            GraphCell(row: topology.rows[index], selected: checkedOut)
-                                .frame(width: topology.laneWidth, height: 39)
-                            Text(String(node.id.prefix(7))).font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(Theme.muted)
-                            if checkedOut {
-                                Label(current.map { "\($0.name) · Checked out" } ?? "Detached HEAD", systemImage: "checkmark.circle")
-                                    .font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.accent)
-                            }
-                            ForEach(names.filter { !checkedOut || $0.id != current?.id }) { ref in
-                                Text(ref.name).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.secondary)
-                                    .padding(.horizontal, 6).padding(.vertical, 3)
-                                    .background(Theme.soft, in: RoundedRectangle(cornerRadius: 4))
-                            }
-                            if mergeBase {
-                                Text("Merge base").font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.amber)
-                            }
-                            if node.parents.count > 1 {
-                                Label("Merge", systemImage: "arrow.triangle.merge")
-                                    .font(.system(size: 10)).foregroundStyle(Theme.secondary)
-                            }
-                            Text(node.subject).font(.system(size: 12)).foregroundStyle(Theme.text).lineLimit(1)
-                            Spacer(minLength: 10)
+    private func controls(_ scope: BranchGraphScope) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Branch Graph").font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.text)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(action: returnToHistory) {
+                    Label("Back to History", systemImage: "chevron.left")
+                }.buttonStyle(SoftButton(compact: true))
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 14) {
+                    branchChoices(scope).fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    VStack(alignment: .leading, spacing: 6) {
+                        remoteControl(scope)
+                        focusControl(scope)
+                    }.fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    ViewThatFits(in: .horizontal) {
+                        branchChoices(scope).fixedSize(horizontal: true, vertical: false)
+                        VStack(alignment: .leading, spacing: 6) {
+                            branchPicker("Topic to inspect", refs: scope.branches, selected: scope.topic) { topicID = $0 }
+                            branchPicker("Base to compare against", refs: scope.branches, selected: scope.base) { baseID = $0 }
                         }
-                        .padding(.horizontal, 6)
-                        .frame(minWidth: geometry.size.width, alignment: .leading)
-                        .background(checkedOut ? Theme.accent.opacity(0.07) : index.isMultiple(of: 2) ? Theme.canvas.opacity(0.35) : .clear)
+                    }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 14) {
+                            remoteControl(scope).fixedSize(horizontal: true, vertical: false)
+                            focusControl(scope).fixedSize(horizontal: true, vertical: false)
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            remoteControl(scope)
+                            focusControl(scope)
+                        }
                     }
                 }
-            }.compactScrollbars()
+            }
+
+            Text(scopeTitle(scope)).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if scope.pair == nil {
+                DetailLabel("Choose two different branches to compare and focus.")
+            } else {
+                DetailLabel("Focused history includes commits reachable from either branch, including branches already merged into them.")
+                if let pair = scope.pair, let relationship {
+                    let topic = "\(relationship.topicOnly) only on \(pair.topic.name)"
+                    let base = "\(relationship.baseOnly) only on \(pair.base.name)"
+                    DetailLabel(topic + " · " + base + (relationship.mergeBases.isEmpty ? " · No common ancestor" : ""))
+                } else {
+                    DetailLabel(relationshipError ?? "Checking branch relationship…")
+                }
+            }
+            if let head = repository.headCommit, let topology,
+               !topology.snapshot.nodes.contains(where: { $0.id == head }) {
+                DetailLabel(scope.current.map { "Checked out · \($0.name) is outside the displayed history." }
+                            ?? "Detached HEAD is outside the displayed history.")
+            }
+        }.padding(14)
+    }
+
+    private func branchChoices(_ scope: BranchGraphScope) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            branchPicker("Topic to inspect", refs: scope.branches, selected: scope.topic) { topicID = $0 }
+            branchPicker("Base to compare against", refs: scope.branches, selected: scope.base) { baseID = $0 }
         }
+    }
+
+    @ViewBuilder
+    private func remoteControl(_ scope: BranchGraphScope) -> some View {
+        if scope.hasRemoteBranches {
+            Toggle("Include remote-tracking branches", isOn: $includeRemote)
+                .toggleStyle(ScopeCheckboxStyle())
+                .help("Adds locally stored remote-tracking refs to the branch pickers and the all-branches graph.")
+        } else {
+            DetailLabel("No remote-tracking branches.")
+        }
+    }
+
+    private func focusControl(_ scope: BranchGraphScope) -> some View {
+        Toggle("Focus graph on topic and base", isOn: $focusGraph)
+            .toggleStyle(ScopeCheckboxStyle())
+            .disabled(scope.pair == nil)
+    }
+
+    private struct ScopeCheckboxStyle: ToggleStyle {
+        @Environment(\.isEnabled) private var enabled
+
+        func makeBody(configuration: Configuration) -> some View {
+            let mark = RoundedRectangle(cornerRadius: 3)
+            let tint = enabled ? Theme.accent : Theme.muted
+            return Button {
+                configuration.isOn.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    mark.fill(configuration.isOn ? tint : Theme.canvas)
+                        .overlay {
+                            if configuration.isOn {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(Theme.window)
+                            } else {
+                                mark.strokeBorder(enabled ? Theme.muted : Theme.border)
+                            }
+                        }
+                        .frame(width: 14, height: 14)
+                    configuration.label.font(.system(size: 11))
+                        .foregroundStyle(enabled ? Theme.secondary : Theme.muted)
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(InteractiveStyle(radius: 4))
+            .accessibilityRepresentation {
+                Toggle(isOn: configuration.$isOn) { configuration.label }
+                    .toggleStyle(.checkbox)
+            }
+        }
+    }
+
+    private func scopeTitle(_ scope: BranchGraphScope) -> String {
+        if let pair = scope.focusedPair { return "Showing \(pair.topic.name) and \(pair.base.name) history" }
+        return scope.includesRemoteBranches ? "Showing local and remote-tracking branches" : "Showing local branches"
+    }
+
+    private struct DetailLabel: View {
+        let text: String
+
+        init(_ text: String) { self.text = text }
+
+        var body: some View {
+            Text(text).font(.system(size: 11)).foregroundStyle(Theme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func branchPicker(_ title: String, refs: [Ref], selected: Ref?, set: @escaping (String) -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.secondary)
+            ReviewChooser(label: selected?.name ?? "Choose branch",
+                          symbol: "arrow.branch", options: refs.map(\.id), selection: selected?.id, action: set,
+                          searchText: { id in refs.first { $0.id == id }?.name ?? id },
+                          searchPlaceholder: "Filter branches") { id in
+                Text(refs.first { $0.id == id }?.name ?? id).font(.system(size: 12))
+                    .foregroundStyle(id == selected?.id ? Theme.accent : Theme.text)
+            }
+            .accessibilityLabel("\(title), \(selected?.name ?? "Choose branch")")
+            .frame(maxWidth: 220, alignment: .leading)
+            .disabled(refs.isEmpty)
+        }
+    }
+
+    private func graph(_ layout: BranchGraphLayout, labels: [String: [Ref]], scope: BranchGraphScope) -> some View {
+        GeometryReader { geometry in
+            let sizing = BranchGraphInspectorSplit(viewport: geometry.size, preferredWidth: inspectorWidth,
+                                                   preferredHeight: inspectorHeight)
+            let wide = sizing.horizontal
+            let occupied = sizing.size + BranchGraphInspectorSplit.dividerSize
+            let canvasWithInspector = CGSize(width: geometry.size.width - (wide ? occupied : 0),
+                                             height: geometry.size.height - (wide ? 0 : occupied))
+            let split = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            split {
+                BranchGraphCanvas(layout: layout, labels: labels, checkoutID: repository.headCommit,
+                                  checkoutName: scope.current?.name ?? "Detached HEAD",
+                                  topic: scope.topic, base: scope.base, mergeBases: relationship?.mergeBases ?? [],
+                                  inspectorViewport: BranchGraphCanvasMetrics.viewport(in: canvasWithInspector),
+                                  selectedID: $selectedID)
+                if let selectedID, let node = layout.nodesByID[selectedID] {
+                    let height = wide ? geometry.size.height : sizing.size
+                    let preference = Binding(get: { Double(sizing.size) }, set: { value in
+                        if wide { inspectorWidth = value } else { inspectorHeight = value }
+                    })
+                    PaneDivider(width: preference, renderedWidth: sizing.size, direction: wide ? -1 : 1, minimum: sizing.minimum, maximum: sizing.maximum,
+                                defaultWidth: Double(sizing.defaultSize), axis: wide ? .horizontal : .vertical,
+                                accessibilityName: "Resize commit inspector")
+                    ReadOnlyCommitInspector(repository: repository.path, commitID: node.id, subject: node.commit.subject,
+                                            git: git, localOnly: true, messageHeightLimit: max(32, min(102, height * 0.24)),
+                                            rememberedPath: $inspectedFile, wrap: $wrapDiff, close: { self.selectedID = nil })
+                        .id(node.id)
+                        .frame(width: wide ? sizing.size : nil,
+                               height: wide ? nil : height)
+                }
+            }
+        }
+        .onChange(of: selectedID) { _, _ in inspectedFile = nil }
     }
 }

@@ -147,7 +147,9 @@ struct WorkspaceView: View {
         case .history: HistoryView(model: model, repo: repo)
         case .changes: DiffWorkspace(model: model, mode: $previewMode, scrollCache: diffScrollCache)
         case .activity: ActivityView(model: model)
-        case .branchGraph: BranchGraphView(git: model.git, repository: repo).id(repo.path)
+        case .branchGraph:
+            BranchGraphView(git: model.git, repository: repo, returnToHistory: { model.navigate(.history) })
+                .id(repo.path)
         case .files: BranchFilesView(model: model, repo: repo).id(repo.path)
         case .compare: BranchComparisonView(model: model, repository: repo).id(repo.path)
         case .reviews:
