@@ -12,7 +12,7 @@ struct HostedReviewWorkspace: View {
     @State private var decisionSheet = false
     @State private var pendingApproval: HostedReviewRequest?
     @State private var pendingMerge: HostedMergeMethod?
-    @State private var reviewPane = ReviewPane.diff
+    @State private var paneSelection = ReviewPaneSelection()
     @State private var inspectorMode = ReviewInspectorMode()
     @State private var split = false
     @State private var wrap = true
@@ -42,10 +42,11 @@ struct HostedReviewWorkspace: View {
     @State private var collapsedFileFolders: Set<String> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum ReviewPane: String {
-        case diff = "Diff"
-        case description = "Description"
-        case inspector = "Review inspector"
+    private typealias ReviewPane = ReviewPaneSelection.Pane
+
+    private var reviewPane: ReviewPane {
+        get { paneSelection.pane(for: model.request?.id) }
+        nonmutating set { paneSelection.select(newValue, for: model.request?.id) }
     }
 
     private struct PendingLineNavigation {
@@ -132,9 +133,8 @@ struct HostedReviewWorkspace: View {
             inlineReplyDrafts.discardPendingFocus()
             model.cancelRead()
         }
-        .onChange(of: model.request?.id) { _, _ in reviewPane = .diff }
-        .onChange(of: model.remote?.path) { _, _ in reviewPane = .diff }
-        .onChange(of: model.account?.id) { _, _ in reviewPane = .diff }
+        .onChange(of: model.request?.id, initial: true) { _, id in paneSelection.open(id) }
+        .onChange(of: model.draftConnectionKey) { _, _ in paneSelection = ReviewPaneSelection() }
         .onChange(of: model.privateReviewKey) { _, _ in
             pendingLineNavigation = nil; inlineThreadIDs = []; selectedLineReview = nil; reveal = nil
             inlineReplyDrafts.clear()
@@ -976,5 +976,34 @@ private struct ReviewInspectorSwitch<Discussion: View, AI: View>: View {
         .onChange(of: mode.showAI, initial: true) { _, visible in
             if visible { aiMounted = true }
         }
+    }
+}
+
+
+struct ReviewPaneSelection {
+    enum Pane: String {
+        case diff = "Diff"
+        case description = "Description"
+        case inspector = "Review inspector"
+    }
+
+    private var requestID: Int?
+    private var selected: Pane = .description
+
+    func pane(for id: Int?) -> Pane {
+        id != nil && id == requestID ? selected : .description
+    }
+
+    mutating func open(_ id: Int?) {
+        // A refresh can briefly clear the detailed request before replacing it.
+        guard let id, id != requestID else { return }
+        requestID = id
+        selected = .description
+    }
+
+    mutating func select(_ pane: Pane, for id: Int?) {
+        guard let id else { return }
+        requestID = id
+        selected = pane
     }
 }
