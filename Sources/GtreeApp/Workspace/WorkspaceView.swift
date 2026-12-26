@@ -27,7 +27,6 @@ struct WorkspaceView: View {
         .environment(\.translucentWorkspace, translucent)
         .animation(motion, value: model.sidebarVisible)
         .animation(motion, value: model.inspectorVisible)
-        .animation(motion, value: model.overviewVisible)
         .animation(motion, value: model.notice)
         .animation(motion, value: terminals.visible)
         .preferredColorScheme(.dark)
@@ -55,15 +54,15 @@ struct WorkspaceView: View {
 
     private func workspaceContent(size: CGSize) -> some View {
         let dockPlacement = DockPlacement(workspace: size, dock: dockSize)
-        let titleDockCenter = model.overviewVisible ? dockPlacement.titleRowCenter(in: dockFrames) : nil
-        let reserveDockRow = titleDockCenter == nil && dockPlacement.savedCenter(x: dockX, y: dockY) == nil
-        let defaultDockCenter = titleDockCenter ?? dockPlacement.fallbackCenter(in: dockFrames.fallback)
+        let automaticDock = dockPlacement.automatic(in: dockFrames, overviewVisible: model.overviewVisible)
+        let reserveDockRow = automaticDock.reservesRow && dockPlacement.savedCenter(x: dockX, y: dockY) == nil
         return ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
                 workspaceHeader
                 if let repo = model.repo, !model.showingWelcome {
                     GeometryReader { geometry in
                         let width = geometry.size.width
+                        let compactOverview = geometry.size.height < 390
                         let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
                         let railGutter: CGFloat = model.sidebarVisible ? 0 : 9
                         let showGitInspector = model.inspectorVisible && model.tab != .files && model.tab != .reviews && model.tab != .compare && model.tab != .branchGraph
@@ -76,11 +75,18 @@ struct WorkspaceView: View {
                             } else {
                                 SidebarRail(model: model, repo: repo).frame(width: left).transition(.opacity)
                             }
-                            VStack(spacing: 9) {
-                                if model.overviewVisible { RepositoryHeader(repo: repo, compact: geometry.size.height < 390).transition(.opacity.combined(with: .move(edge: .top))) }
+                            VStack(spacing: 0) {
+                                RepositoryHeader(repo: repo, compact: compactOverview)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .measureDockFrame(\.overview, compactOverview: compactOverview)
+                                    .animation(motion) { $0.opacity(model.overviewVisible ? 1 : 0) }
+                                    .frame(height: model.overviewVisible ? nil : 0, alignment: .top)
+                                    .clipped()
+                                    .accessibilityHidden(!model.overviewVisible)
+                                    .allowsHitTesting(model.overviewVisible)
+                                    .padding(.bottom, model.overviewVisible ? DockPlacement.rowSpacing : 0)
                                 if reserveDockRow {
-                                    Color.clear.frame(height: dockSize.height)
-                                        .measureDockFrame(\.fallback)
+                                    Color.clear.frame(height: dockSize.height + DockPlacement.rowSpacing)
                                         .accessibilityHidden(true)
                                         .allowsHitTesting(false)
                                 }
@@ -98,6 +104,7 @@ struct WorkspaceView: View {
                                     .clipped()
                                 }
                             }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .measureDockFrame(\.column)
                                 .padding(.leading, railGutter)
                         }
                         .frame(height: geometry.size.height, alignment: .top)
@@ -123,7 +130,7 @@ struct WorkspaceView: View {
             }
             if model.repo != nil && !model.showingWelcome {
                 FloatingControlDock(positionX: $dockX, positionY: $dockY, dockSize: $dockSize,
-                                    defaultCenter: defaultDockCenter) {
+                                    defaultCenter: automaticDock.center) {
                     viewControls
                     dockDivider
                     gitActions
@@ -142,7 +149,11 @@ struct WorkspaceView: View {
             }
         }
         .coordinateSpace(name: DockFrames.space)
-        .onPreferenceChange(DockFrames.self) { [frames = $dockFrames] in frames.wrappedValue = $0 }
+        .onPreferenceChange(DockFrames.self) { [frames = $dockFrames] sample in
+            let current = frames.wrappedValue
+            let next = current.updating(with: sample)
+            if next != current { frames.wrappedValue = next }
+        }
     }
 
     @ViewBuilder private func center(_ repo: Repository) -> some View {

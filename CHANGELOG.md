@@ -4,6 +4,8 @@
 
 - Branch Graph opens fitted to the loaded history. Switch between Local and Remote in the canvas, zoom at the pointer with the mouse wheel, or enter a percentage beside Fit.
 
+- Keep the floating controls visible when showing or hiding the repository overview.
+
 - Hover a Branch Graph commit circle or its visible callout to preview the subject, author, date and branch context.
 
 - Find discussion badges with visible counts in unified and split review diffs. Reply to or resolve the thread beneath its code row. Reply in Diff places keyboard focus in the composer.

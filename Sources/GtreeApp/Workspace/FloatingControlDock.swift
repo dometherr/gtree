@@ -8,30 +8,51 @@ struct DockFrames: PreferenceKey, Equatable, Sendable {
     var title: CGRect?
     var path: CGRect?
     var cards: CGRect?
-    var fallback: CGRect?
+    var column: CGRect?
+    var overview: CGRect?
+    var compactOverview: Bool?
+
+    /// Keep the last coherent sample while SwiftUI publishes preference updates from either layout.
+    func updating(with next: Self) -> Self {
+        guard let column = next.column, let overview = next.overview, let compact = next.compactOverview,
+              !column.isEmpty, !overview.isEmpty, abs(column.minY - overview.minY) <= 1 else { return self }
+        if !compact {
+            let measuredFields = [next.title, next.path, next.cards]
+            let header = overview.insetBy(dx: -1, dy: -1)
+            guard measuredFields.allSatisfy({ frame in
+                guard let frame else { return false }
+                return !frame.isEmpty && header.contains(frame)
+            }) else { return self }
+        }
+        return next
+    }
 
     static func reduce(value: inout Self, nextValue: () -> Self) {
         let next = nextValue()
         value.title = next.title ?? value.title
         value.path = next.path ?? value.path
         value.cards = next.cards ?? value.cards
-        value.fallback = next.fallback ?? value.fallback
+        value.column = next.column ?? value.column
+        value.overview = next.overview ?? value.overview
+        value.compactOverview = next.compactOverview ?? value.compactOverview
     }
 }
 
 extension DockFrames {
-    init(_ frame: CGRect, for field: WritableKeyPath<Self, CGRect?>) {
+    init(_ frame: CGRect, for field: WritableKeyPath<Self, CGRect?>, compactOverview: Bool?) {
         self.init()
         self[keyPath: field] = frame
+        self.compactOverview = compactOverview
     }
 }
 
 extension View {
-    func measureDockFrame(_ field: WritableKeyPath<DockFrames, CGRect?>) -> some View {
+    func measureDockFrame(_ field: WritableKeyPath<DockFrames, CGRect?>, compactOverview: Bool? = nil) -> some View {
         background {
             GeometryReader { geometry in
                 Color.clear.preference(key: DockFrames.self,
-                                       value: DockFrames(geometry.frame(in: .named(DockFrames.space)), for: field))
+                                       value: DockFrames(geometry.frame(in: .named(DockFrames.space)),
+                                                         for: field, compactOverview: compactOverview))
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -44,6 +65,13 @@ extension View {
 struct DockPlacement {
     private static let legacyDefaultX = 0.4692
     private static let legacyDefaultY = 0.0586
+
+    struct Automatic {
+        let center: CGPoint?
+        let reservesRow: Bool
+    }
+
+    static let rowSpacing: CGFloat = 9
 
     let workspace: CGSize
     let dock: CGSize
@@ -60,7 +88,7 @@ struct DockPlacement {
     }
 
     func titleRowCenter(in frames: DockFrames) -> CGPoint? {
-        guard let title = frames.title, let cards = frames.cards, !title.isEmpty, !cards.isEmpty else { return nil }
+        guard frames.compactOverview != true, let title = frames.title, let cards = frames.cards, !title.isEmpty, !cards.isEmpty else { return nil }
         let band = CGRect(x: 0, y: title.midY - dock.height / 2, width: workspace.width, height: dock.height)
         guard band.minY >= margin, band.maxY <= workspace.height - margin else { return nil }
         let pathRight = frames.path.flatMap { band.intersects($0) ? $0.maxX : nil }
@@ -73,8 +101,21 @@ struct DockPlacement {
         return CGPoint(x: min(max(workspace.width / 2, minimumX), maximumX), y: title.midY)
     }
 
-    func fallbackCenter(in frame: CGRect?) -> CGPoint? {
-        guard let frame, !frame.isEmpty else { return nil }
+    func automatic(in frames: DockFrames, overviewVisible: Bool) -> Automatic {
+        if overviewVisible, let title = titleRowCenter(in: frames) {
+            return Automatic(center: title, reservesRow: false)
+        }
+        // The column and the overview's natural size stay measurable in
+        // both modes, so a new reservation never has to publish its own frame.
+        guard let column = frames.column, !column.isEmpty else {
+            return Automatic(center: nil, reservesRow: true)
+        }
+        let overviewHeight = overviewVisible ? (frames.overview?.height ?? 0) + Self.rowSpacing : 0
+        let row = CGRect(x: column.minX, y: column.minY + overviewHeight, width: column.width, height: dock.height)
+        return Automatic(center: fallbackCenter(in: row), reservesRow: true)
+    }
+
+    private func fallbackCenter(in frame: CGRect) -> CGPoint {
         let minimumX = frame.minX + dock.width / 2
         let maximumX = frame.maxX - dock.width / 2
         let x = minimumX <= maximumX ? min(max(workspace.width / 2, minimumX), maximumX) : frame.midX
@@ -218,11 +259,10 @@ struct DockIconButton: View {
                 .opacity(enabled ? 1 : 0.45)
                 .frame(width: 32, height: 32)
                 .background {
-                    if active && enabled {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(LinearGradient(colors: [Theme.accent.opacity(0.18), Theme.accent.opacity(0.065)],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-                    }
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(LinearGradient(colors: [Theme.accent.opacity(0.18), Theme.accent.opacity(0.065)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .opacity(active && enabled ? 1 : 0)
                 }
                 .contentShape(Rectangle())
         }
