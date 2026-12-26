@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Read the full pull request description in Markdown, see when GitHub is still checking mergeability, and open the selected pull request on GitHub from its header.
+
 ## 0.8.0
 
 - Show Source on the left and Target on the right in Compare. Default Target to main and remember branch selections when switching views.

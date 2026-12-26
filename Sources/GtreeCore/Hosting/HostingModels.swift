@@ -45,6 +45,12 @@ public struct HostedRepository: Hashable, Sendable {
         self.path = project
     }
 
+    public func githubPullRequestURL(_ request: HostedReviewRequest) -> URL? {
+        guard provider == .github, request.id > 0,
+              path.caseInsensitiveCompare(request.targetProject) == .orderedSame else { return nil }
+        return URL(string: "https://github.com/\(path)/pull/\(request.id)")
+    }
+
     private static func validComponent(_ component: Substring) -> Bool {
         guard !component.isEmpty, component != ".", component != ".." else { return false }
         return component.utf8.allSatisfy { byte in

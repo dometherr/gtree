@@ -51,6 +51,20 @@ struct GitHubReviewTests {
         #expect(!hostile.hasCompleteHunks)
     }
 
+    @Test(arguments: HostedRequestState.allCases)
+    func pullRequestURLUsesTheValidatedGitHubTarget(_ state: HostedRequestState) throws {
+        let request = HostedReviewRequest(id: 42, title: "Review fixture", description: "Fixture",
+            author: "reviewer", authorID: "8", sourceBranch: "topic", targetBranch: "main",
+            sourceProject: "fork/example", targetProject: "acme/canopy", state: state, draft: false,
+            revision: nil, mergeable: false, mergeStatus: "unknown")
+        let target = try #require(HostedRepository(remote: "origin", address: "git@github.com:acme/canopy.git"))
+        let fork = try #require(HostedRepository(remote: "fork", address: "git@github.com:fork/example.git"))
+        let gitlab = try #require(HostedRepository(remote: "other", address: "git@gitlab.com:acme/canopy.git"))
+        #expect(target.githubPullRequestURL(request)?.absoluteString == "https://github.com/acme/canopy/pull/42")
+        #expect(fork.githubPullRequestURL(request) == nil)
+        #expect(gitlab.githubPullRequestURL(request) == nil)
+    }
+
     private func makeProvider() throws -> GitHubReviewProvider {
         let account = HostingAccount(provider: .github, userID: "8", username: "reviewer")
         let vault = FixtureCredentialStore()
