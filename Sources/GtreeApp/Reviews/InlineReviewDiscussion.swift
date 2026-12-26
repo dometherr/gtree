@@ -132,29 +132,44 @@ enum InlineReviewItem: Identifiable, Equatable {
 
 @MainActor
 final class InlineReviewReplyDrafts: ObservableObject {
+    struct FocusRequest: Equatable {
+        let threadID: String
+        private let generation = UUID()
+    }
+
     @Published private(set) var bodies: [String: String] = [:]
-    private var pendingFocus: String?
+    private var pendingFocus: FocusRequest?
 
     func begin(_ id: String) {
         guard bodies[id] == nil else { return }
-        pendingFocus = id
+        pendingFocus = FocusRequest(threadID: id)
         bodies[id] = ""
     }
 
     func cancel(_ id: String) {
-        if pendingFocus == id { pendingFocus = nil }
+        if pendingFocus?.threadID == id { discardPendingFocus() }
         bodies.removeValue(forKey: id)
     }
 
     func clear() {
-        pendingFocus = nil
+        discardPendingFocus()
         bodies.removeAll()
     }
 
-    func takeFocus(for id: String) -> Bool {
-        guard pendingFocus == id else { return false }
-        pendingFocus = nil
+    func focusRequest(for id: String) -> FocusRequest? {
+        pendingFocus?.threadID == id ? pendingFocus : nil
+    }
+
+    func consumeFocus(_ request: FocusRequest) -> Bool {
+        guard pendingFocus == request else { return false }
+        discardPendingFocus()
         return true
+    }
+
+    func discardPendingFocus() { pendingFocus = nil }
+
+    func discardFocus(forClosing ids: Set<InlineReviewItem.ID>) {
+        if let pendingFocus, ids.contains(.discussion(pendingFocus.threadID)) { discardPendingFocus() }
     }
 
     func binding(for id: String) -> Binding<String> {
@@ -309,21 +324,13 @@ private struct InlineDiscussionControls: View {
     let thread: HostedDiscussion
     let actions: InlineReviewActions
     @ObservedObject var drafts: InlineReviewReplyDrafts
-    @FocusState private var editing: Bool
 
     var body: some View {
         if actions.presentation.canReply(to: thread), let body = drafts.bodies[thread.id] {
             VStack(alignment: .leading, spacing: 5) {
-                TextEditor(text: drafts.binding(for: thread.id))
-                    .font(.system(size: 12)).foregroundStyle(Theme.text).scrollContentBackground(.hidden)
+                InlineReplyEditor(threadID: thread.id, drafts: drafts, editable: actions.presentation.enabled)
                     .padding(4).frame(height: 60)
                     .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 6))
-                    .accessibilityLabel("Inline review reply")
-                    .focused($editing)
-                    .onAppear {
-                        if drafts.takeFocus(for: thread.id) { editing = true }
-                    }
-                    .disabled(!actions.presentation.enabled)
                 HStack(spacing: 8) {
                     Button("Cancel") { drafts.cancel(thread.id) }.buttonStyle(SoftButton(compact: true))
                     Button(actions.presentation.sample ? "Add Reply" : "Publish Reply") {

@@ -123,7 +123,10 @@ struct HostedReviewWorkspace: View {
         }
         .tint(Theme.accent)
         .onAppear(perform: model.start)
-        .onDisappear(perform: model.cancelRead)
+        .onDisappear {
+            inlineReplyDrafts.discardPendingFocus()
+            model.cancelRead()
+        }
         .onChange(of: model.privateReviewKey) { _, _ in
             pendingLineNavigation = nil; inlineThreadIDs = []; selectedLineReview = nil; reveal = nil
             inlineReplyDrafts.clear()
@@ -144,6 +147,7 @@ struct HostedReviewWorkspace: View {
             updateLineItems(discussions: discussions)
         }
         .task(id: model.selectedFile) {
+            inlineReplyDrafts.discardPendingFocus()
             let file = model.selectedFile
             lines = []; parsedFile = nil; selectedLines = []; reveal = nil
             selectedSide = nil; inlineThreadIDs = []; selectedLineReview = nil; focusedDiscussionID = nil
@@ -553,7 +557,7 @@ struct HostedReviewWorkspace: View {
         selectedSide = side
         let ids = Set((side == .new ? [] : markers.old[id] ?? []) + (side == .old ? [] : markers.new[id] ?? []))
         if ids.isSubset(of: inlineThreadIDs) {
-            inlineThreadIDs.subtract(ids)
+            collapseInlineDiscussions(ids)
         } else {
             inlineThreadIDs.formUnion(ids)
             if let privateItem = items.first(where: { $0.isPrivate && ids.contains($0.id) }) {
@@ -568,6 +572,11 @@ struct HostedReviewWorkspace: View {
         }
     }
 
+    private func collapseInlineDiscussions(_ ids: Set<InlineReviewItem.ID>) {
+        inlineReplyDrafts.discardFocus(forClosing: ids)
+        inlineThreadIDs.subtract(ids)
+    }
+
     private var inlineDiscussionActions: InlineReviewActions {
         let scope = model.privateReviewKey
         let request = model.request
@@ -577,7 +586,7 @@ struct HostedReviewWorkspace: View {
             enabled: model.reviewReady && !model.loading && !model.writing,
             sample: model.sample, composing: Set(inlineReplyDrafts.bodies.keys))
         return InlineReviewActions(presentation: presentation, drafts: inlineReplyDrafts,
-            collapse: { inlineThreadIDs.subtract($0) },
+            collapse: { collapseInlineDiscussions(Set($0)) },
             submit: { thread in
                 guard scope == model.privateReviewKey, let request,
                       let body = inlineReplyDrafts.bodies[thread.id] else { return }
