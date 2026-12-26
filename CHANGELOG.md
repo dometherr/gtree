@@ -6,7 +6,7 @@
 
 - Open Branch Graph from commit History to see the loaded history fitted to a horizontal canvas. Switch between local branches and locally stored remote-tracking branches. Drag to pan, zoom around the pointer with the mouse wheel or pinch, or enter a scale beside Fit.
 
-- Keep the floating controls over the workspace when the repository overview is hidden, so History and other panels can use the full available height.
+- Keep the floating controls in place when showing or hiding the repository overview. With Overview hidden, History and other panels use the full available height underneath the dock.
 
 - Hover over a Branch Graph commit circle or its callout to preview the subject, author, date and branch context. Select it to inspect the commit and its diffs in a resizable pane. Choose a topic and base to highlight their relationship or focus the graph on their history.
 

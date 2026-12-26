@@ -50,10 +50,10 @@ struct DockPlacementTests {
         let hidden = placement.automatic(in: frames, overviewVisible: false)
         #expect(shown.reservedHeight == 55 && hidden.reservedHeight == 0)
         #expect(shown.center == CGPoint(x: 465, y: 162))
-        #expect(hidden.center == CGPoint(x: 465, y: 192))
+        #expect(hidden.center == shown.center)
     }
 
-    @Test func partialMeasurementsCannotMoveTheDockDuringOverviewReversals() {
+    @Test func titleAndFallbackPositionsSurviveOverviewReversalsAndPartialMeasurements() {
         let placement = DockPlacement(workspace: CGSize(width: 1_856, height: 1_050), dock: CGSize(width: 454, height: 46))
         let complete = DockFrames(title: CGRect(x: 250, y: 117, width: 360, height: 30),
                                   path: CGRect(x: 250, y: 151, width: 160, height: 13),
@@ -78,28 +78,28 @@ struct DockPlacementTests {
             frames = frames.updating(with: sample)
             let automatic = placement.automatic(in: frames, overviewVisible: visible)
             #expect(automatic.reservedHeight == 0)
-            #expect(automatic.center == CGPoint(x: 928, y: visible ? 132 : 192))
+            #expect(automatic.center == CGPoint(x: 928, y: 132))
         }
 
         var compact = complete
         compact.compactOverview = true
         compact.overview?.size.height = 40
         frames = frames.updating(with: compact)
-        let compactShown = placement.automatic(in: frames, overviewVisible: true)
-        let compactHidden = placement.automatic(in: frames, overviewVisible: false)
-        #expect(compactShown.reservedHeight == 55 && compactHidden.reservedHeight == 0)
-        #expect(compactShown.center == CGPoint(x: 928, y: 121))
-        #expect(compactHidden.center == CGPoint(x: 928, y: 192))
+        for (visible, sample) in [(true, compact), (false, DockFrames()), (true, movingColumn),
+                                  (false, collapsedMeasurement), (true, compact)] {
+            frames = frames.updating(with: sample)
+            let automatic = placement.automatic(in: frames, overviewVisible: visible)
+            #expect(automatic.center == CGPoint(x: 928, y: 121))
+            #expect(automatic.reservedHeight == (visible ? 55 : 0))
+        }
     }
 
-    @Test func hiddenOverviewKeepsTheDockInShortContentWithoutReservingHeight() throws {
+    @Test func hiddenStartupUsesTheClampedFallbackWithoutReservingHeight() throws {
         let placement = DockPlacement(workspace: CGSize(width: 850, height: 560), dock: CGSize(width: 454, height: 46))
         let column = CGRect(x: 238, y: 49, width: 602, height: 105)
         let hidden = placement.automatic(in: DockFrames(column: column), overviewVisible: false)
-        let center = try #require(hidden.center)
         #expect(hidden.reservedHeight == 0)
-        #expect(center.y - 23 >= column.minY)
-        #expect(center.y + 23 + DockPlacement.rowSpacing == column.maxY)
+        #expect(try #require(hidden.center) == CGPoint(x: 465, y: 81))
         #expect(placement.automatic(in: DockFrames(), overviewVisible: false).reservedHeight == 0)
     }
 
