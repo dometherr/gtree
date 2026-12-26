@@ -10,6 +10,10 @@ struct WorkspaceView: View {
     @State private var sidebarWidth = UserDefaults.standard.object(forKey: "sidebarWidth") as? Double ?? 224.0
     @State private var inspectorWidth = UserDefaults.standard.object(forKey: "inspectorWidth") as? Double ?? 354.0
     @State private var terminalHeight = UserDefaults.standard.object(forKey: "terminalHeight") as? Double ?? TerminalPanelSizing.defaultHeight
+    @State private var dockFrames = DockFrames()
+    @State private var dockSize = CGSize(width: 454, height: 46)
+    @AppStorage("controlDockX") private var dockX: Double?
+    @AppStorage("controlDockY") private var dockY: Double?
     @AppStorage("translucentWindow") private var translucentWindow = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -17,7 +21,7 @@ struct WorkspaceView: View {
     private var motion: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.20) }
     var body: some View {
         GeometryReader { geometry in
-            workspaceContent(availableHeight: geometry.size.height)
+            workspaceContent(size: geometry.size)
         }
         .background { WorkspaceBackdrop(translucent: translucent) }
         .environment(\.translucentWorkspace, translucent)
@@ -49,8 +53,12 @@ struct WorkspaceView: View {
         }
     }
 
-    private func workspaceContent(availableHeight: CGFloat) -> some View {
-        ZStack(alignment: .bottomTrailing) {
+    private func workspaceContent(size: CGSize) -> some View {
+        let dockPlacement = DockPlacement(workspace: size, dock: dockSize)
+        let titleDockCenter = model.overviewVisible ? dockPlacement.titleRowCenter(in: dockFrames) : nil
+        let reserveDockRow = titleDockCenter == nil && dockPlacement.savedCenter(x: dockX, y: dockY) == nil
+        let defaultDockCenter = titleDockCenter ?? dockPlacement.fallbackCenter(in: dockFrames.fallback)
+        return ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
                 workspaceHeader
                 if let repo = model.repo, !model.showingWelcome {
@@ -70,6 +78,12 @@ struct WorkspaceView: View {
                             }
                             VStack(spacing: 9) {
                                 if model.overviewVisible { RepositoryHeader(repo: repo, compact: geometry.size.height < 390).transition(.opacity.combined(with: .move(edge: .top))) }
+                                if reserveDockRow {
+                                    Color.clear.frame(height: dockSize.height)
+                                        .measureDockFrame(\.fallback)
+                                        .accessibilityHidden(true)
+                                        .allowsHitTesting(false)
+                                }
                                 GeometryReader { content in
                                     HStack(alignment: .top, spacing: 0) {
                                         center(repo).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
@@ -94,9 +108,9 @@ struct WorkspaceView: View {
                     WorkspaceWelcome(model: model)
                 }
                 if terminals.visible, let repo = model.repo, !model.showingWelcome {
-                    let height = TerminalPanelSizing.height(terminalHeight, in: availableHeight, overviewVisible: model.overviewVisible)
+                    let height = TerminalPanelSizing.height(terminalHeight, in: size.height, overviewVisible: model.overviewVisible)
                     VStack(spacing: 0) {
-                        TerminalDivider(height: $terminalHeight, renderedHeight: height, availableHeight: availableHeight, overviewVisible: model.overviewVisible, onCommit: { UserDefaults.standard.set($0, forKey: "terminalHeight") })
+                        TerminalDivider(height: $terminalHeight, renderedHeight: height, availableHeight: size.height, overviewVisible: model.overviewVisible, onCommit: { UserDefaults.standard.set($0, forKey: "terminalHeight") })
                         TerminalPanel(sessions: terminals, repository: repo) {
                             terminals.restart(repository: repo, reference: model.ref, git: model.git)
                         }
@@ -108,7 +122,8 @@ struct WorkspaceView: View {
                 workspaceFooter
             }
             if model.repo != nil && !model.showingWelcome {
-                FloatingControlDock {
+                FloatingControlDock(positionX: $dockX, positionY: $dockY, dockSize: $dockSize,
+                                    defaultCenter: defaultDockCenter) {
                     viewControls
                     dockDivider
                     gitActions
@@ -129,6 +144,8 @@ struct WorkspaceView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .coordinateSpace(name: DockFrames.space)
+        .onPreferenceChange(DockFrames.self) { [frames = $dockFrames] in frames.wrappedValue = $0 }
     }
 
     @ViewBuilder private func center(_ repo: Repository) -> some View {
