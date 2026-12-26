@@ -212,7 +212,7 @@ struct Inspector: View {
                 }.buttonStyle(AccentButton()).disabled(!canSubmitCommit)
                 if let operation = repo.operation {
                     Text(operation.canManage
-                         ? "Use the \(operation.kind.rawValue.lowercased()) controls above to continue."
+                         ? "Use the \(operation.kind.rawValue.lowercased()) controls in Changes or History to continue."
                          : "Use Git in the terminal to continue the \(operation.kind.rawValue.lowercased()).")
                         .font(.system(size: 10)).foregroundStyle(Theme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
