@@ -6,7 +6,7 @@ Gtree is a local-first native macOS application. Keep `GtreeCore` independent of
 
 Before implementing a new release, create a versioned brief in `docs/releases/` from the [release brief template](RELEASE_BRIEF_TEMPLATE.md). Agree the user journey, scope, design, acceptance criteria, dependencies, and security implications with the maintainer. Keep the brief current as features land. Record actual validation and scope decisions so the release pull request can identify exactly what is ready for review.
 
-The active [0.8.0 release brief](releases/0.8.0.md) contains the current release plan. Small changes within an agreed feature can update its acceptance notes without requiring a separate document.
+The active [0.9.0 release brief](releases/0.9.0.md) contains the current release plan. Small changes within an agreed feature can update its acceptance notes without requiring a separate document.
 
 ## Work in short-lived branches
 
