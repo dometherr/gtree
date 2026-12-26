@@ -44,6 +44,21 @@ struct RepositoryTab: Identifiable, Equatable {
     var id: String { path.path }
 }
 
+enum RepositoryTabCloseAction: String, CaseIterable {
+    case close = "Close Tab"
+    case right = "Close Tabs to the Right"
+    case others = "Close Other Tabs"
+
+    func targets(in tabs: [RepositoryTab], clicked: RepositoryTab) -> [RepositoryTab] {
+        guard let index = tabs.firstIndex(of: clicked) else { return [] }
+        switch self {
+        case .close: return [clicked]
+        case .right: return Array(tabs.dropFirst(index + 1))
+        case .others: return tabs.filter { $0 != clicked }
+        }
+    }
+}
+
 struct RepositorySession {
     let repository: Repository
     let tab: WorkspaceTab
@@ -239,19 +254,38 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func closeRepository(_ entry: RepositoryTab) {
-        guard !busy, let index = repositoryTabs.firstIndex(of: entry) else { return }
-        repositoryTabs.remove(at: index)
-        if repo?.path == entry.path {
-            if repositoryTabs.isEmpty { repositoryGeneration = UUID(); repo = nil; resetSelection(); activity = [] }
-            else { activate(repositoryTabs[min(index, repositoryTabs.count - 1)]) }
+        closeRepositories(.close, clicked: entry)
+    }
+
+    func closeRepositories(_ action: RepositoryTabCloseAction, clicked entry: RepositoryTab) {
+        guard !busy else { return }
+        let targets = action.targets(in: repositoryTabs, clicked: entry)
+        guard !targets.isEmpty else { return }
+        let closing = Set(targets.map(\.id))
+        let activeIndex = repositoryTabs.firstIndex { $0.path == repo?.path }
+        let tabs = repositoryTabs
+        repositoryTabs.removeAll { closing.contains($0.id) }
+        if let activeIndex, closing.contains(tabs[activeIndex].id) {
+            let replacement = tabs.dropFirst(activeIndex + 1).first { !closing.contains($0.id) }
+                ?? repositoryTabs.last
+            if let replacement {
+                activate(replacement)
+            } else {
+                repositoryGeneration = UUID()
+                repo = nil
+                resetSelection()
+                activity = []
+            }
         }
-        sessions.removeValue(forKey: entry.id)
-        reviewSessions.removeValue(forKey: entry.path)?.cancelRead()
-        historyPresentations.removeValue(forKey: entry.path)
-        branchFileSessions.removeValue(forKey: entry.path)
-        comparisonSelections.removeValue(forKey: entry.path)
-        lastWorkingFiles.removeValue(forKey: entry.id)
-        historyLimits.removeValue(forKey: entry.id)
+        for target in targets {
+            sessions.removeValue(forKey: target.id)
+            reviewSessions.removeValue(forKey: target.path)?.cancelRead()
+            historyPresentations.removeValue(forKey: target.path)
+            branchFileSessions.removeValue(forKey: target.path)
+            comparisonSelections.removeValue(forKey: target.path)
+            lastWorkingFiles.removeValue(forKey: target.id)
+            historyLimits.removeValue(forKey: target.id)
+        }
         persistTabs()
     }
 

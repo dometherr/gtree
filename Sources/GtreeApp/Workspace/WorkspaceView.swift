@@ -257,6 +257,12 @@ struct WorkspaceView: View {
                 .overlay(alignment: .bottom) {
                     if active { Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 9) }
                 }
+                .contextMenu {
+                    ForEach(RepositoryTabCloseAction.allCases, id: \.self) { action in
+                        Button(action.rawValue) { model.closeRepositories(action, clicked: entry) }
+                            .disabled(model.busy || action.targets(in: model.repositoryTabs, clicked: entry).isEmpty)
+                    }
+                }
                 .id(entry.id)
                 .disabled(model.busy)
             }

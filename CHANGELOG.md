@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Right-click a repository tab to close it, the tabs to its right, or all other tabs.
+
 - See paused merges and rebases, remaining conflicts, and a shortcut to recovery from the workspace footer.
 
 - Keep ordinary commit drafts intact while a merge or rebase is paused. Use the operation controls to continue after staging resolutions.
