@@ -2,21 +2,21 @@
 
 ## Unreleased
 
-- Branch Graph opens fitted to the loaded history. Switch between Local and Remote in the canvas, zoom at the pointer with the mouse wheel, or enter a percentage beside Fit.
+## 0.9.0
+
+- Open Branch Graph from commit History to see the loaded history fitted to a horizontal canvas. Switch between local branches and locally stored remote-tracking branches. Drag to pan, zoom around the pointer with the mouse wheel or pinch, or enter a scale beside Fit.
 
 - Keep the floating controls visible when showing or hiding the repository overview.
 
-- Hover a Branch Graph commit circle or its visible callout to preview the subject, author, date and branch context.
+- Hover over a Branch Graph commit circle or its callout to preview the subject, author, date and branch context. Select it to inspect the commit and its diffs in a resizable pane. Choose a topic and base to highlight their relationship or focus the graph on their history.
 
-- Find discussion badges with visible counts in unified and split review diffs. Reply to or resolve the thread beneath its code row. Reply in Diff places keyboard focus in the composer.
+- Open discussion badges with visible counts in unified and split review diffs. Read replies in alternating rows beneath the code line, reply or resolve in place, or use the Discussion panel. Reply in Diff places keyboard focus in the composer.
 
 - Keep the dismiss button close to short workspace and review notices while longer notices wrap.
 
 - Delete an exact local tag from References after confirming the repository and tag object.
 
 - Right-click a repository tab to close it, the tabs to its right, or all other tabs.
-
-- Find larger comment controls and reply to an opened discussion within the diff. Inline conversations separate authors and replies with subtle row shading.
 
 - Open pull requests to the rendered Description tab in the resizable Reviews workspace, see when GitHub is still checking mergeability, and open the selected pull request on GitHub from its header.
 
@@ -31,8 +31,6 @@
 - Keep ordinary commit drafts intact while a merge or rebase is paused. Use the operation controls to continue after staging resolutions.
 
 - Place the floating controls beside the repository title when there is room. Reset the dock to the current title-aligned or separate-row default.
-
-- Open the interactive Branch Graph at 150 percent from commit History. Scroll or drag to pan across horizontal branch lanes, pinch or Command-scroll to zoom, and fit the loaded graph. Select commit dots or labels to inspect messages and diffs in a resizable pane. Highlight a topic and base, focus on their history, or include local remote-tracking branches.
 
 ## 0.8.0
 
