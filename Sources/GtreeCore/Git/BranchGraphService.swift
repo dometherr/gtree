@@ -37,7 +37,7 @@ extension GitService {
             BranchGraphSnapshot.Node(id: fields[index], parents: fields[index + 1].split(separator: " ").map(String.init),
                                      subject: fields[index + 2])
         }
-        return BranchGraphSnapshot(nodes: nodes, hasMore: positions.count > limit)
+        return BranchGraphSnapshot(nodes: nodes, hasMore: fields.count > limit * 3 + 1)
     }
 
     public func branchGraphRelationship(_ directory: URL, topic: String, base: String) throws -> BranchGraphRelationship {
