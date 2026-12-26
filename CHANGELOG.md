@@ -18,7 +18,7 @@
 
 - Find larger comment controls and reply to an opened discussion within the diff. Inline conversations separate authors and replies with subtle row shading.
 
-- Read the rendered pull request description from the Description tab beside Diff in the resizable Reviews workspace, see when GitHub is still checking mergeability, and open the selected pull request on GitHub from its header.
+- Open pull requests to the rendered Description tab in the resizable Reviews workspace, see when GitHub is still checking mergeability, and open the selected pull request on GitHub from its header.
 
 - Filter local and remote branches and navigate collapsible branch folders in either sidebar layout.
 
