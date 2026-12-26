@@ -265,6 +265,12 @@ public actor GitService {
         case .stageAll: args = ["add", "-A"]
         case .commit(let message):
             guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw GitFailure(message: "Enter a commit message.") }
+            if let operation = try operationState(directory) {
+                let recovery = operation.canManage
+                    ? "Use the \(operation.kind.rawValue.lowercased()) controls to continue."
+                    : "Use Git in the terminal to continue."
+                throw GitFailure(message: "A \(operation.kind.rawValue.lowercased()) is in progress. \(recovery)")
+            }
             args = ["commit", "-m", message]
         case .amend(let plan, let includeStaged, let message):
             return try amendCommit(directory, plan: plan, includeStaged: includeStaged, message: message)
