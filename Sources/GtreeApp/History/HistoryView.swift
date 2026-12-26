@@ -25,6 +25,10 @@ struct HistoryView: View {
                     if let ref = model.ref {
                         Button { model.ref = nil } label: { HStack(spacing: 6) { Text("Filter: \(ref.name)").lineLimit(1).truncationMode(.middle); Image(systemName: "xmark") }.frame(maxWidth: 220) }.buttonStyle(SoftButton(compact: true)).help("Clear filter: \(ref.name)").accessibilityLabel("Clear filter: \(ref.name)")
                     }
+                    Button(action: model.openBranchGraph) {
+                        Label("Branch Graph", systemImage: WorkspaceTab.branchGraph.icon)
+                    }.buttonStyle(SoftButton(compact: true))
+                        .disabled(squashPlan != nil || model.busy)
                     GlyphButton(symbol: "arrow.clockwise", label: "Refresh history", action: model.refresh)
                 }.padding(16)
                 HStack(spacing: 8) {

@@ -6,13 +6,16 @@ import GtreeCore
 struct SidebarRail: View {
     @ObservedObject var model: WorkspaceModel
     let repo: Repository
+    @State private var branchPopover: String?
+    @State private var branchQuery = ""
+    @State private var collapsedBranchFolders: Set<String> = []
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(spacing: 5) {
                 railButton("folder.badge.plus", label: "Open repository", action: model.chooseRepository)
                 separator
-                ForEach(WorkspaceTab.allCases, id: \.self) { tab in
+                ForEach(WorkspaceTab.sidebarTabs, id: \.self) { tab in
                     railButton(tab.icon, label: tab == .changes ? "Changes, \(repo.changes.count)" : tab.rawValue,
                                active: model.navigationSelected(tab)) {
                         model.navigate(tab)
@@ -25,8 +28,8 @@ struct SidebarRail: View {
                     }
                 }
                 separator
-                referencesMenu("Branches", symbol: "point.topleft.down.curvedto.point.bottomright.up", kind: "local")
-                referencesMenu("Remotes", symbol: "network", kind: "remote")
+                branchesPopover("Branches", symbol: "point.topleft.down.curvedto.point.bottomright.up", kind: "local")
+                branchesPopover("Remotes", symbol: "network", kind: "remote")
                 referencesMenu("Tags", symbol: "tag", kind: "tag")
                 stashMenu
                 worktreeMenu
@@ -70,33 +73,52 @@ struct SidebarRail: View {
             .contentShape(Rectangle())
     }
 
+    private func branchesPopover(_ title: String, symbol: String, kind: String) -> some View {
+        let shown = Binding(get: { branchPopover == kind }, set: { branchPopover = $0 ? kind : nil })
+        return railButton(symbol, label: "Show \(title.lowercased())") {
+            branchQuery = ""
+            branchPopover = kind
+        }
+        .popover(isPresented: shown, arrowEdge: .trailing) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    SectionTitle(text: title)
+                    Spacer()
+                    if kind == "local" {
+                        GlyphButton(symbol: "plus", label: "Create branch") {
+                            branchPopover = nil
+                            model.newBranch()
+                        }
+                    }
+                }
+                BranchSearchField(query: $branchQuery)
+                ScrollView {
+                    BranchReferenceList(references: repo.refs.filter { $0.kind == kind }, query: branchQuery,
+                                        collapsed: $collapsedBranchFolders) { ref, label in
+                        ReferenceRow(model: model, repository: repo, reference: ref, title: label, select: {
+                            branchPopover = nil
+                            model.navigate(.history)
+                            model.filter(ref)
+                        }, filtersHistory: true)
+                    }
+                }.compactScrollbars()
+            }.padding(12).frame(width: 285, height: 360).background(Theme.panel)
+        }
+    }
+
     private func referencesMenu(_ title: String, symbol: String, kind: String) -> some View {
         let refs = repo.refs.filter { $0.kind == kind }
         return Menu {
-            if kind == "local" {
-                Button("Create branch…", action: model.newBranch)
-                Divider()
-            }
             if refs.isEmpty { Text("None") }
             ForEach(refs) { reference in
-                let current = reference.kind == "local" && reference.name == repo.branch
-                Menu {
+                Menu(reference.name) {
                     Button("Filter history") { model.navigate(.history); model.filter(reference) }
                     Button("Browse files") { model.browseFiles(at: reference) }
-                    if reference.kind == "local" && !current {
-                        Button("Switch branch…") {
-                            model.confirm("Switch branch", "Switch your working tree to \(reference.name).", action: .switchBranch(reference.name))
-                        }
-                    }
-                    if reference.kind == "local" || reference.kind == "remote" {
+                    if kind == "tag" {
                         Divider()
-                        Button(reference.kind == "local" ? "Delete local branch…" : "Delete remote branch…", role: .destructive) {
-                            model.prepareBranchDeletion(reference)
-                        }.disabled(current || model.busy)
+                        Button("Delete local tag…", role: .destructive) { model.confirmLocalTagDeletion(reference) }
+                            .disabled(model.busy)
                     }
-                } label: {
-                    if current { Label(reference.name, systemImage: "checkmark") }
-                    else { Text(reference.name) }
                 }
             }
         } label: { menuIcon(symbol) }

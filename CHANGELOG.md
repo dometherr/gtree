@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+## 0.9.0
+
+- Open Branch Graph from commit History to see the loaded history fitted to a horizontal canvas. Switch between local branches and locally stored remote-tracking branches. Drag to pan, zoom around the pointer with the mouse wheel or pinch, or enter a scale beside Fit.
+
+- Keep the floating controls in place when showing or hiding the repository overview. With Overview hidden, History and other panels use the full available height underneath the dock.
+
+- Hover over a Branch Graph commit circle or its callout to preview the subject, author, date and branch context. Select it to inspect the commit and its diffs in a resizable pane. Choose a topic and base to highlight their relationship or focus the graph on their history.
+
+- Open discussion badges with visible counts in unified and split review diffs. Read replies in alternating rows beneath the code line, reply or resolve in place, or use the Discussion panel. Reply in Diff places keyboard focus in the composer.
+
+- Keep the dismiss button close to short workspace and review notices while longer notices wrap.
+
+- Delete an exact local tag from References after confirming the repository and tag object.
+
+- Right-click a repository tab to close it, the tabs to its right, or all other tabs.
+
+- Open pull requests to the rendered Description tab in the resizable Reviews workspace, see when GitHub is still checking mergeability, and open the selected pull request on GitHub from its header.
+
+- Filter local and remote branches and navigate collapsible branch folders in either sidebar layout.
+
+- Show a clean working tree and a shortcut to History in Changes while keeping message-only amend available.
+
+- See the branch upstream and sync counts in both headers. The headers identify missing and gone upstreams.
+
+- See paused merges and rebases, remaining conflicts, and a shortcut to recovery from the workspace footer.
+
+- Keep ordinary commit drafts intact while a merge or rebase is paused. Use the operation controls to continue after staging resolutions.
+
+- Place the floating controls beside the repository title when there is room. Reset the dock to the automatic position for the current workspace layout.
+
 ## 0.8.0
 
 - Show Source on the left and Target on the right in Compare. Default Target to main and remember branch selections when switching views.

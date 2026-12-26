@@ -38,6 +38,7 @@ struct MarkdownDocumentView: View {
     var anchor: String? = nil
     var onRepositoryLink: ((String) -> Void)? = nil
     var repositoryImage: ((String) async -> String?)? = nil
+    var failureRecovery: String? = "Switch to Source to read the document."
     @State private var failure: String?
 
     var body: some View {
@@ -49,7 +50,9 @@ struct MarkdownDocumentView: View {
                     Image(systemName: "doc.badge.ellipsis").font(.system(size: 25, weight: .light))
                     Text("Markdown preview unavailable").font(.system(size: 14, weight: .semibold))
                     Text(failure).font(.system(size: 11)).foregroundStyle(Theme.muted)
-                    Text("Switch to Source to read the document.").font(.system(size: 11))
+                    if let failureRecovery {
+                        Text(failureRecovery).font(.system(size: 11))
+                    }
                 }
                 .foregroundStyle(Theme.secondary)
                 .multilineTextAlignment(.center)

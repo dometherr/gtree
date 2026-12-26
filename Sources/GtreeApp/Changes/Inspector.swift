@@ -58,15 +58,19 @@ struct Inspector: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.horizontal, 16).padding(.bottom, 12)
             }
-            ChangedFileFilter(query: $fileQuery, groupByFolder: $groupByFolder)
-                .padding(.horizontal, 13).padding(.bottom, 12)
+            if repo.changes.isEmpty {
+                Spacer(minLength: 0)
+            } else {
+                ChangedFileFilter(query: $fileQuery, groupByFolder: $groupByFolder)
+                    .padding(.horizontal, 13).padding(.bottom, 12)
 
-            VStack(spacing: 0) {
-                fileGroup("Unstaged", changes: repo.unstaged, staged: false, expanded: $unstagedExpanded)
-                Rectangle().fill(Theme.border).frame(height: 1)
-                fileGroup("Staged", changes: repo.staged, staged: true, expanded: $stagedExpanded)
-                if !unstagedExpanded && !stagedExpanded { Spacer() }
-            }.frame(maxHeight: .infinity, alignment: .top)
+                VStack(spacing: 0) {
+                    fileGroup("Unstaged", changes: repo.unstaged, staged: false, expanded: $unstagedExpanded)
+                    Rectangle().fill(Theme.border).frame(height: 1)
+                    fileGroup("Staged", changes: repo.staged, staged: true, expanded: $stagedExpanded)
+                    if !unstagedExpanded && !stagedExpanded { Spacer() }
+                }.frame(maxHeight: .infinity, alignment: .top)
+            }
             commitForm
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -210,10 +214,18 @@ struct Inspector: View {
                         Text(isAmending ? "Amend Commit" : "Commit to \(repo.branch)").lineLimit(1)
                     }.frame(maxWidth: .infinity)
                 }.buttonStyle(AccentButton()).disabled(!canSubmitCommit)
-                HStack(spacing: 5) {
-                    Image(systemName: "lock").font(.system(size: 9))
-                    Text("Commits stay local until pushed.")
-                }.font(.system(size: 10)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
+                if let operation = repo.operation {
+                    Text(operation.canManage
+                         ? "Use the \(operation.kind.rawValue.lowercased()) controls in Changes or History to continue."
+                         : "Use Git in the terminal to continue the \(operation.kind.rawValue.lowercased()).")
+                        .font(.system(size: 10)).foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    HStack(spacing: 5) {
+                        Image(systemName: "lock").font(.system(size: 9))
+                        Text("Commits stay local until pushed.")
+                    }.font(.system(size: 10)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity)
+                }
             }
         }.padding(14)
             .background(Theme.panelRaised.opacity(0.55))
@@ -229,7 +241,7 @@ struct Inspector: View {
     }
 
     private var canSubmitCommit: Bool {
-        guard !model.busy else { return false }
+        guard !model.busy, repo.operation == nil else { return false }
         if isAmending {
             guard let draft = amendDraft else { return false }
             return isCurrent(draft.plan) && draft.canSubmit

@@ -2,10 +2,12 @@ import SwiftUI
 import GtreeCore
 import AppKit
 
-enum WorkspaceTab: String, CaseIterable {
-    case history = "History", changes = "Changes", files = "Files", compare = "Compare", reviews = "Reviews", activity = "Activity"
+enum WorkspaceTab: String {
+    case history = "History", changes = "Changes", files = "Files", compare = "Compare", branchGraph = "Branch Graph", reviews = "Reviews", activity = "Activity"
+    static let sidebarTabs: [Self] = [.history, .changes, .files, .compare, .reviews, .activity]
+
     var icon: String {
-        switch self { case .history: "point.3.connected.trianglepath.dotted"; case .changes: "square.stack"; case .files: "folder"; case .compare: "arrow.left.arrow.right"; case .reviews: "arrow.triangle.branch"; case .activity: "terminal" }
+        switch self { case .history: "point.3.connected.trianglepath.dotted"; case .changes: "square.stack"; case .files: "folder"; case .compare: "arrow.left.arrow.right"; case .branchGraph: "point.topleft.down.curvedto.point.bottomright.up"; case .reviews: "arrow.triangle.branch"; case .activity: "terminal" }
     }
 }
 
@@ -26,6 +28,7 @@ struct Prompt: Identifiable {
     var options: [String] = []
     var confirms = false
     var requiredValue: String? = nil
+    var destructive = false
     let execute: (String) -> Void
 }
 
@@ -40,6 +43,21 @@ struct RepositoryTab: Identifiable, Equatable {
     let path: URL
     let name: String
     var id: String { path.path }
+}
+
+enum RepositoryTabCloseAction: String, CaseIterable {
+    case close = "Close Tab"
+    case right = "Close Tabs to the Right"
+    case others = "Close Other Tabs"
+
+    func targets(in tabs: [RepositoryTab], clicked: RepositoryTab) -> [RepositoryTab] {
+        guard let index = tabs.firstIndex(of: clicked) else { return [] }
+        switch self {
+        case .close: return [clicked]
+        case .right: return Array(tabs.dropFirst(index + 1))
+        case .others: return tabs.filter { $0 != clicked }
+        }
+    }
 }
 
 struct RepositorySession {
@@ -237,19 +255,38 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func closeRepository(_ entry: RepositoryTab) {
-        guard !busy, let index = repositoryTabs.firstIndex(of: entry) else { return }
-        repositoryTabs.remove(at: index)
-        if repo?.path == entry.path {
-            if repositoryTabs.isEmpty { repositoryGeneration = UUID(); repo = nil; resetSelection(); activity = [] }
-            else { activate(repositoryTabs[min(index, repositoryTabs.count - 1)]) }
+        closeRepositories(.close, clicked: entry)
+    }
+
+    func closeRepositories(_ action: RepositoryTabCloseAction, clicked entry: RepositoryTab) {
+        guard !busy else { return }
+        let targets = action.targets(in: repositoryTabs, clicked: entry)
+        guard !targets.isEmpty else { return }
+        let closing = Set(targets.map(\.id))
+        let activeIndex = repositoryTabs.firstIndex { $0.path == repo?.path }
+        let tabs = repositoryTabs
+        repositoryTabs.removeAll { closing.contains($0.id) }
+        if let activeIndex, closing.contains(tabs[activeIndex].id) {
+            let replacement = tabs.dropFirst(activeIndex + 1).first { !closing.contains($0.id) }
+                ?? repositoryTabs.last
+            if let replacement {
+                activate(replacement)
+            } else {
+                repositoryGeneration = UUID()
+                repo = nil
+                resetSelection()
+                activity = []
+            }
         }
-        sessions.removeValue(forKey: entry.id)
-        reviewSessions.removeValue(forKey: entry.path)?.cancelRead()
-        historyPresentations.removeValue(forKey: entry.path)
-        branchFileSessions.removeValue(forKey: entry.path)
-        comparisonSelections.removeValue(forKey: entry.path)
-        lastWorkingFiles.removeValue(forKey: entry.id)
-        historyLimits.removeValue(forKey: entry.id)
+        for target in targets {
+            sessions.removeValue(forKey: target.id)
+            reviewSessions.removeValue(forKey: target.path)?.cancelRead()
+            historyPresentations.removeValue(forKey: target.path)
+            branchFileSessions.removeValue(forKey: target.path)
+            comparisonSelections.removeValue(forKey: target.path)
+            lastWorkingFiles.removeValue(forKey: target.id)
+            historyLimits.removeValue(forKey: target.id)
+        }
         persistTabs()
     }
 
@@ -558,12 +595,21 @@ final class WorkspaceModel: ObservableObject {
         commit = nil; commitDetail = nil; selectedFile = nil; commitFile = nil; inspectorVisible = true
     }
 
+    func openBranchGraph() {
+        guard tab == .history else { return }
+        tab = .branchGraph
+    }
+
     func navigate(_ destination: WorkspaceTab) {
+        if tab == .branchGraph, destination == .history {
+            tab = .history
+            return
+        }
         if destination == tab {
             switch destination {
             case .history where ref == nil && query.isEmpty: return
             case .changes where selectedFile != nil: return
-            case .files, .reviews, .compare, .activity: return
+            case .files, .reviews, .compare, .branchGraph, .activity: return
             default: break
             }
         }
@@ -767,6 +813,7 @@ final class WorkspaceModel: ObservableObject {
                 repo = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
                 if case .commit(let committedMessage) = action, message == committedMessage { message = "" }
                 if case .deleteBranch(let plan) = action, ref?.id == plan.reference.id { ref = nil }
+                if case .deleteTag(let reference) = action, ref?.id == reference.id { ref = nil }
                 if let selectedFile { updateSelectedFile(selectedFile) }
                 show("Git operation completed")
             } catch {
@@ -818,6 +865,20 @@ final class WorkspaceModel: ObservableObject {
     func newTag() {
         guard let commit, let path = repo?.path else { return }
         prompt = Prompt(title: "Create tag", description: "Create a lightweight tag at \(commit.short).", placeholder: "v1.0.0", button: "Create tag") { [weak self] name in self?.run(.tag(name, commit.id), in: path) }
+    }
+
+    func confirmLocalTagDeletion(_ reference: Ref) {
+        guard let repo, !busy, reference.kind == "tag",
+              repo.refs.contains(reference) else {
+            show("The tag changed or no longer exists. Refresh and review it again.", error: true)
+            return
+        }
+        let path = repo.path
+        prompt = Prompt(title: "Delete local tag?",
+            description: "Delete \(reference.name) at \(reference.objectID.prefix(12)) from \(path.path). Remote tags are unaffected.",
+            placeholder: "", button: "Delete Local Tag", confirms: true, destructive: true) { [weak self] _ in
+            self?.run(.deleteTag(reference), in: path)
+        }
     }
 
     func mergeBranch() {

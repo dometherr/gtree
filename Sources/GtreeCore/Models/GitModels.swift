@@ -38,11 +38,30 @@ public struct Ref: Identifiable, Hashable, Sendable {
     public let kind: String
     public let upstream: String
     public let tracking: String
+    public let objectID: String
+
+    init(id: String, commit: String, name: String, kind: String, upstream: String, tracking: String,
+         objectID: String? = nil) {
+        self.id = id
+        self.commit = commit
+        self.name = name
+        self.kind = kind
+        self.upstream = upstream
+        self.tracking = tracking
+        self.objectID = objectID ?? commit
+    }
 }
 
 public struct Stash: Identifiable, Hashable, Sendable {
     public let id: String
     public let message: String
+}
+
+public enum RepositorySync: Equatable, Sendable {
+    case localOnly
+    case noUpstream
+    case upstreamGone(String)
+    case tracking(upstream: String, ahead: Int, behind: Int)
 }
 
 public struct Repository: Equatable, Sendable {
@@ -57,8 +76,7 @@ public struct Repository: Equatable, Sendable {
     public let stashes: [Stash]
     public let remotes: [String]
     public let worktrees: [URL]
-    public let ahead: Int
-    public let behind: Int
+    public let sync: RepositorySync
     public let version: String
     public internal(set) var operation: GitOperationState? = nil
     public var staged: [Change] { changes.filter(\.isStaged) }
@@ -104,6 +122,6 @@ public enum GitAction: Sendable {
     case branch(String, String?), switchBranch(String), merge(String)
     case deleteBranch(BranchDeletionPlan)
     case fetch, fetchRemote(String), pull, push, stash(String), stashApply(String)
-    case tag(String, String), revert(String), cherryPick(String)
+    case tag(String, String), deleteTag(Ref), revert(String), cherryPick(String)
 }
 

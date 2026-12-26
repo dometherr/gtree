@@ -10,6 +10,10 @@ struct WorkspaceView: View {
     @State private var sidebarWidth = UserDefaults.standard.object(forKey: "sidebarWidth") as? Double ?? 224.0
     @State private var inspectorWidth = UserDefaults.standard.object(forKey: "inspectorWidth") as? Double ?? 354.0
     @State private var terminalHeight = UserDefaults.standard.object(forKey: "terminalHeight") as? Double ?? TerminalPanelSizing.defaultHeight
+    @State private var dockFrames = DockFrames()
+    @State private var dockSize = CGSize(width: 454, height: 46)
+    @AppStorage("controlDockX") private var dockX: Double?
+    @AppStorage("controlDockY") private var dockY: Double?
     @AppStorage("translucentWindow") private var translucentWindow = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -17,13 +21,12 @@ struct WorkspaceView: View {
     private var motion: Animation? { reduceMotion ? nil : .easeInOut(duration: 0.20) }
     var body: some View {
         GeometryReader { geometry in
-            workspaceContent(availableHeight: geometry.size.height)
+            workspaceContent(size: geometry.size)
         }
         .background { WorkspaceBackdrop(translucent: translucent) }
         .environment(\.translucentWorkspace, translucent)
         .animation(motion, value: model.sidebarVisible)
         .animation(motion, value: model.inspectorVisible)
-        .animation(motion, value: model.overviewVisible)
         .animation(motion, value: model.notice)
         .animation(motion, value: terminals.visible)
         .preferredColorScheme(.dark)
@@ -49,16 +52,20 @@ struct WorkspaceView: View {
         }
     }
 
-    private func workspaceContent(availableHeight: CGFloat) -> some View {
-        ZStack(alignment: .bottomTrailing) {
+    private func workspaceContent(size: CGSize) -> some View {
+        let dockPlacement = DockPlacement(workspace: size, dock: dockSize)
+        let automaticDock = dockPlacement.automatic(in: dockFrames, overviewVisible: model.overviewVisible)
+        let reservedDockHeight = dockPlacement.savedCenter(x: dockX, y: dockY) == nil ? automaticDock.reservedHeight : 0
+        return ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
                 workspaceHeader
                 if let repo = model.repo, !model.showingWelcome {
                     GeometryReader { geometry in
                         let width = geometry.size.width
+                        let compactOverview = geometry.size.height < 390
                         let left = model.sidebarVisible ? min(max(180, sidebarWidth), max(180, width * 0.26)) : 52
                         let railGutter: CGFloat = model.sidebarVisible ? 0 : 9
-                        let showGitInspector = model.inspectorVisible && model.tab != .files && model.tab != .reviews && model.tab != .compare
+                        let showGitInspector = model.inspectorVisible && model.tab != .files && model.tab != .reviews && model.tab != .compare && model.tab != .branchGraph
                         let inspectorLimit = max(250, width - left - railGutter - 340)
                         let right = showGitInspector ? min(max(250, inspectorWidth), inspectorLimit) : 0
                         HStack(alignment: .top, spacing: 0) {
@@ -68,8 +75,21 @@ struct WorkspaceView: View {
                             } else {
                                 SidebarRail(model: model, repo: repo).frame(width: left).transition(.opacity)
                             }
-                            VStack(spacing: 9) {
-                                if model.overviewVisible { RepositoryHeader(repo: repo, compact: geometry.size.height < 390).transition(.opacity.combined(with: .move(edge: .top))) }
+                            VStack(spacing: 0) {
+                                RepositoryHeader(repo: repo, compact: compactOverview)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .measureDockFrame(\.overview, compactOverview: compactOverview)
+                                    .animation(motion) { $0.opacity(model.overviewVisible ? 1 : 0) }
+                                    .frame(height: model.overviewVisible ? nil : 0, alignment: .top)
+                                    .clipped()
+                                    .accessibilityHidden(!model.overviewVisible)
+                                    .allowsHitTesting(model.overviewVisible)
+                                    .padding(.bottom, model.overviewVisible ? DockPlacement.rowSpacing : 0)
+                                if reservedDockHeight > 0 {
+                                    Color.clear.frame(height: reservedDockHeight)
+                                        .accessibilityHidden(true)
+                                        .allowsHitTesting(false)
+                                }
                                 GeometryReader { content in
                                     HStack(alignment: .top, spacing: 0) {
                                         center(repo).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
@@ -84,6 +104,7 @@ struct WorkspaceView: View {
                                     .clipped()
                                 }
                             }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .measureDockFrame(\.column)
                                 .padding(.leading, railGutter)
                         }
                         .frame(height: geometry.size.height, alignment: .top)
@@ -94,9 +115,9 @@ struct WorkspaceView: View {
                     WorkspaceWelcome(model: model)
                 }
                 if terminals.visible, let repo = model.repo, !model.showingWelcome {
-                    let height = TerminalPanelSizing.height(terminalHeight, in: availableHeight, overviewVisible: model.overviewVisible)
+                    let height = TerminalPanelSizing.height(terminalHeight, in: size.height, overviewVisible: model.overviewVisible)
                     VStack(spacing: 0) {
-                        TerminalDivider(height: $terminalHeight, renderedHeight: height, availableHeight: availableHeight, overviewVisible: model.overviewVisible, onCommit: { UserDefaults.standard.set($0, forKey: "terminalHeight") })
+                        TerminalDivider(height: $terminalHeight, renderedHeight: height, availableHeight: size.height, overviewVisible: model.overviewVisible, onCommit: { UserDefaults.standard.set($0, forKey: "terminalHeight") })
                         TerminalPanel(sessions: terminals, repository: repo) {
                             terminals.restart(repository: repo, reference: model.ref, git: model.git)
                         }
@@ -108,26 +129,30 @@ struct WorkspaceView: View {
                 workspaceFooter
             }
             if model.repo != nil && !model.showingWelcome {
-                FloatingControlDock {
+                FloatingControlDock(positionX: $dockX, positionY: $dockY, dockSize: $dockSize,
+                                    defaultCenter: automaticDock.center) {
                     viewControls
                     dockDivider
                     gitActions
                 }
             }
             if let notice = model.notice {
-                HStack(spacing: 10) {
-                    Image(systemName: model.noticeError ? "exclamationmark.circle" : "checkmark.circle.fill")
-                        .foregroundStyle(model.noticeError ? Theme.red : Theme.accent)
-                    Text(notice).font(.system(size: 12)).foregroundStyle(Theme.text).lineLimit(4)
-                    GlyphButton(symbol: "xmark", label: "Dismiss") { model.notice = nil }
+                WorkspaceNoticeContent(message: notice, failed: model.noticeError, dismissLabel: "Dismiss") {
+                    model.notice = nil
                 }
-                .padding(11).frame(maxWidth: 440, alignment: .leading)
                 .background(Theme.panelRaised, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border))
+                .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.border).allowsHitTesting(false))
                 .shadow(color: .black.opacity(0.35), radius: 20, y: 8)
+                .frame(maxWidth: 440, alignment: .trailing)
                 .padding(.trailing, 24).padding(.bottom, 55)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+        }
+        .coordinateSpace(name: DockFrames.space)
+        .onPreferenceChange(DockFrames.self) { [frames = $dockFrames] sample in
+            let current = frames.wrappedValue
+            let next = current.updating(with: sample)
+            if next != current { frames.wrappedValue = next }
         }
     }
 
@@ -147,6 +172,9 @@ struct WorkspaceView: View {
         case .history: HistoryView(model: model, repo: repo)
         case .changes: DiffWorkspace(model: model, mode: $previewMode, scrollCache: diffScrollCache)
         case .activity: ActivityView(model: model)
+        case .branchGraph:
+            BranchGraphView(git: model.git, repository: repo, returnToHistory: { model.navigate(.history) })
+                .id(repo.path)
         case .files: BranchFilesView(model: model, repo: repo).id(repo.path)
         case .compare: BranchComparisonView(model: model, repository: repo).id(repo.path)
         case .reviews:
@@ -175,9 +203,11 @@ struct WorkspaceView: View {
                 .keyboardShortcut("k", modifiers: .command)
             DockIconButton(symbol: "rectangle.topthird.inset.filled", label: model.overviewVisible ? "Hide overview" : "Show overview",
                            active: model.overviewVisible) { model.overviewVisible.toggle() }
-            DockIconButton(symbol: "sidebar.right", label: model.inspectorVisible ? "Hide inspector" : "Show inspector", active: model.inspectorVisible && model.tab != .files) {
+            let inspectorAvailable = model.tab != .files && model.tab != .branchGraph
+            DockIconButton(symbol: "sidebar.right", label: model.inspectorVisible ? "Hide inspector" : "Show inspector",
+                           active: model.inspectorVisible && inspectorAvailable) {
                 model.inspectorVisible.toggle()
-            }.disabled(model.tab == .files)
+            }.disabled(!inspectorAvailable)
             DockIconButton(symbol: "terminal", label: terminals.visible ? "Hide terminal" : "Show terminal", active: terminals.visible) {
                 if let repo = model.repo { terminals.toggle(repository: repo, reference: model.ref, git: model.git) }
             }.disabled(model.repo == nil).keyboardShortcut("j", modifiers: .command)
@@ -235,6 +265,12 @@ struct WorkspaceView: View {
                 .overlay(alignment: .bottom) {
                     if active { Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 9) }
                 }
+                .contextMenu {
+                    ForEach(RepositoryTabCloseAction.allCases, id: \.self) { action in
+                        Button(action.rawValue) { model.closeRepositories(action, clicked: entry) }
+                            .disabled(model.busy || action.targets(in: model.repositoryTabs, clicked: entry).isEmpty)
+                    }
+                }
                 .id(entry.id)
                 .disabled(model.busy)
             }
@@ -282,10 +318,27 @@ struct WorkspaceView: View {
     private var workspaceFooter: some View {
         HStack(spacing: 12) {
             HStack(spacing: 7) {
-                if model.busy { ProgressView().controlSize(.mini) } else { EmeraldDot() }
-                Text(model.busy ? "Git operation in progress" : "Ready")
-                    .foregroundStyle(model.busy ? Theme.secondary : Theme.accent)
-                    .lineLimit(1)
+                if model.busy {
+                    ProgressView().controlSize(.mini)
+                    Text("Git operation in progress").lineLimit(1)
+                } else if let repo = model.repo, let operation = repo.operation, !model.showingWelcome {
+                    Button {
+                        model.reviewOperation(in: repo.path)
+                    } label: {
+                        let count = operation.paths.count
+                        let conflicts = count == 1 ? "1 conflict" : "\(count) conflicts"
+                        Label("\(operation.kind.rawValue) paused · \(conflicts)", systemImage: "pause.circle")
+                            .foregroundStyle(Theme.amber)
+                            .lineLimit(1)
+                    }
+                    .buttonStyle(InteractiveStyle())
+                    .accessibilityHint("Open \(operation.kind.rawValue.lowercased()) controls in History")
+                    .help("Open \(operation.kind.rawValue.lowercased()) controls")
+                    .fixedSize()
+                } else {
+                    EmeraldDot()
+                    Text("Ready").foregroundStyle(Theme.accent).lineLimit(1)
+                }
                 if let repo = model.repo {
                     Text("·").foregroundStyle(Theme.muted)
                     Text(repo.branch).fontDesign(.monospaced).lineLimit(1).truncationMode(.middle)

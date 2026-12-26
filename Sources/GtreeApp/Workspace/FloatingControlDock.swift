@@ -1,11 +1,77 @@
 import SwiftUI
 import AppKit
 
+/// Measured in the same workspace coordinates as the floating dock.
+struct DockFrames: PreferenceKey, Equatable, Sendable {
+    static let space = "controlDockWorkspace"
+    static let defaultValue = Self()
+    var title: CGRect?
+    var path: CGRect?
+    var cards: CGRect?
+    var column: CGRect?
+    var overview: CGRect?
+    var compactOverview: Bool?
+
+    /// Keep the last coherent sample while SwiftUI publishes preference updates from either layout.
+    func updating(with next: Self) -> Self {
+        guard let column = next.column, let overview = next.overview, let compact = next.compactOverview,
+              !column.isEmpty, !overview.isEmpty, abs(column.minY - overview.minY) <= 1 else { return self }
+        if !compact {
+            let measuredFields = [next.title, next.path, next.cards]
+            let header = overview.insetBy(dx: -1, dy: -1)
+            guard measuredFields.allSatisfy({ frame in
+                guard let frame else { return false }
+                return !frame.isEmpty && header.contains(frame)
+            }) else { return self }
+        }
+        return next
+    }
+
+    static func reduce(value: inout Self, nextValue: () -> Self) {
+        let next = nextValue()
+        value.title = next.title ?? value.title
+        value.path = next.path ?? value.path
+        value.cards = next.cards ?? value.cards
+        value.column = next.column ?? value.column
+        value.overview = next.overview ?? value.overview
+        value.compactOverview = next.compactOverview ?? value.compactOverview
+    }
+}
+
+extension DockFrames {
+    init(_ frame: CGRect, for field: WritableKeyPath<Self, CGRect?>, compactOverview: Bool?) {
+        self.init()
+        self[keyPath: field] = frame
+        self.compactOverview = compactOverview
+    }
+}
+
+extension View {
+    func measureDockFrame(_ field: WritableKeyPath<DockFrames, CGRect?>, compactOverview: Bool? = nil) -> some View {
+        background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: DockFrames.self,
+                                       value: DockFrames(geometry.frame(in: .named(DockFrames.space)),
+                                                         for: field, compactOverview: compactOverview))
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 /// Store the dock's center as a fraction of the available travel, so it
 /// remains inside the workspace when the window is resized or reopened.
 struct DockPlacement {
-    static let defaultX = 0.4692
-    static let defaultY = 0.0586
+    private static let legacyDefaultX = 0.4692
+    private static let legacyDefaultY = 0.0586
+
+    struct Automatic {
+        let center: CGPoint?
+        let reservedHeight: CGFloat
+    }
+
+    static let rowSpacing: CGFloat = 9
 
     let workspace: CGSize
     let dock: CGSize
@@ -13,6 +79,50 @@ struct DockPlacement {
 
     private var horizontalTravel: CGFloat { max(0, workspace.width - dock.width - 2 * margin) }
     private var verticalTravel: CGFloat { max(0, workspace.height - dock.height - 2 * margin) }
+
+    func savedCenter(x: Double?, y: Double?) -> CGPoint? {
+        guard let x, let y, x.isFinite, y.isFinite else { return nil }
+        // Old versions wrote these fractions when resetting the dock.
+        if x == Self.legacyDefaultX && y == Self.legacyDefaultY { return nil }
+        return center(x: x, y: y)
+    }
+
+    func titleRowCenter(in frames: DockFrames) -> CGPoint? {
+        guard frames.compactOverview != true, let title = frames.title, let cards = frames.cards, !title.isEmpty, !cards.isEmpty else { return nil }
+        let band = CGRect(x: 0, y: title.midY - dock.height / 2, width: workspace.width, height: dock.height)
+        guard band.minY >= margin, band.maxY <= workspace.height - margin else { return nil }
+        let pathRight = frames.path.flatMap { band.intersects($0) ? $0.maxX : nil }
+        let clearance: CGFloat = 12
+        let left = max(title.maxX, pathRight ?? title.maxX) + clearance
+        let right = min(cards.minX - clearance, workspace.width - margin)
+        let minimumX = max(left, margin) + dock.width / 2
+        let maximumX = right - dock.width / 2
+        guard minimumX <= maximumX else { return nil }
+        return CGPoint(x: min(max(workspace.width / 2, minimumX), maximumX), y: title.midY)
+    }
+
+    func automatic(in frames: DockFrames, overviewVisible: Bool) -> Automatic {
+        // The natural header and column frames stay measurable even while
+        // Overview is collapsed. Only the content reservation changes.
+        if let title = titleRowCenter(in: frames) {
+            return Automatic(center: title, reservedHeight: 0)
+        }
+
+        let reservedHeight = overviewVisible ? dock.height + Self.rowSpacing : 0
+        guard let column = frames.column, !column.isEmpty else {
+            return Automatic(center: nil, reservedHeight: reservedHeight)
+        }
+        let offset = (frames.overview?.height ?? 0) + Self.rowSpacing
+        let row = CGRect(x: column.minX, y: column.minY + offset, width: column.width, height: dock.height)
+        return Automatic(center: fallbackCenter(in: row), reservedHeight: reservedHeight)
+    }
+
+    private func fallbackCenter(in frame: CGRect) -> CGPoint {
+        let minimumX = frame.minX + dock.width / 2
+        let maximumX = frame.maxX - dock.width / 2
+        let x = minimumX <= maximumX ? min(max(workspace.width / 2, minimumX), maximumX) : frame.midX
+        return clamped(CGPoint(x: x, y: frame.midY))
+    }
 
     func center(x: Double, y: Double) -> CGPoint {
         CGPoint(x: workspace.width / 2 + (CGFloat(x.clampedUnit) - 0.5) * horizontalTravel,
@@ -44,9 +154,10 @@ private extension Double {
 struct FloatingControlDock<Content: View>: View {
     @Environment(\.translucentWorkspace) private var translucent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("controlDockX") private var positionX = DockPlacement.defaultX
-    @AppStorage("controlDockY") private var positionY = DockPlacement.defaultY
-    @State private var dockSize = CGSize(width: 454, height: 46)
+    @Binding var positionX: Double?
+    @Binding var positionY: Double?
+    @Binding var dockSize: CGSize
+    let defaultCenter: CGPoint?
     @State private var hoveringGrip = false
     @GestureState private var dragOffset = CGSize.zero
     @ViewBuilder let content: Content
@@ -54,7 +165,8 @@ struct FloatingControlDock<Content: View>: View {
     var body: some View {
         GeometryReader { geometry in
             let placement = DockPlacement(workspace: geometry.size, dock: dockSize)
-            let origin = placement.center(x: positionX, y: positionY)
+            let dockOrigin = placement.savedCenter(x: positionX, y: positionY) ?? defaultCenter
+            let origin = dockOrigin ?? placement.center(x: 0.5, y: 0)
             let center = placement.clamped(CGPoint(x: origin.x + dragOffset.width, y: origin.y + dragOffset.height))
             let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
             HStack(spacing: 3) {
@@ -71,8 +183,10 @@ struct FloatingControlDock<Content: View>: View {
             .fixedSize()
             .onGeometryChange(for: CGSize.self) { $0.size } action: { dockSize = $0 }
             .position(center)
+            .opacity(dockOrigin == nil ? 0 : 1)
+            .allowsHitTesting(dockOrigin != nil)
+            .accessibilityHidden(dockOrigin == nil)
         }
-        .coordinateSpace(name: "controlDockWorkspace")
     }
 
     private func grip(placement: DockPlacement, origin: CGPoint) -> some View {
@@ -92,7 +206,7 @@ struct FloatingControlDock<Content: View>: View {
             (inside ? NSCursor.openHand : NSCursor.arrow).set()
         }
         .onDisappear { if hoveringGrip { NSCursor.arrow.set() } }
-        .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .named("controlDockWorkspace"))
+        .gesture(DragGesture(minimumDistance: 3, coordinateSpace: .named(DockFrames.space))
             .updating($dragOffset) { value, state, transaction in
                 transaction.animation = nil
                 state = value.translation
@@ -110,23 +224,24 @@ struct FloatingControlDock<Content: View>: View {
         .accessibilityElement(children: .ignore)
         .iconAction("Move control dock · Double-click to reset", accessibilityLabel: "Move control dock", managesCursor: false)
         .accessibilityHint("Double-click to reset the dock position")
-        .accessibilityAction(named: Text("Move left")) { nudge(x: -0.1, y: 0) }
-        .accessibilityAction(named: Text("Move right")) { nudge(x: 0.1, y: 0) }
-        .accessibilityAction(named: Text("Move up")) { nudge(x: 0, y: -0.1) }
-        .accessibilityAction(named: Text("Move down")) { nudge(x: 0, y: 0.1) }
+        .accessibilityAction(named: Text("Move left")) { nudge(x: -0.1, y: 0, placement: placement, origin: origin) }
+        .accessibilityAction(named: Text("Move right")) { nudge(x: 0.1, y: 0, placement: placement, origin: origin) }
+        .accessibilityAction(named: Text("Move up")) { nudge(x: 0, y: -0.1, placement: placement, origin: origin) }
+        .accessibilityAction(named: Text("Move down")) { nudge(x: 0, y: 0.1, placement: placement, origin: origin) }
         .accessibilityAction(named: Text("Reset position"), resetPosition)
     }
 
     private func resetPosition() {
         withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.78)) {
-            positionX = DockPlacement.defaultX
-            positionY = DockPlacement.defaultY
+            positionX = nil
+            positionY = nil
         }
     }
 
-    private func nudge(x: Double, y: Double) {
-        positionX = (positionX + x).clampedUnit
-        positionY = (positionY + y).clampedUnit
+    private func nudge(x: Double, y: Double, placement: DockPlacement, origin: CGPoint) {
+        let position = placement.fractions(at: origin)
+        positionX = (Double(position.x) + x).clampedUnit
+        positionY = (Double(position.y) + y).clampedUnit
     }
 }
 
@@ -146,11 +261,10 @@ struct DockIconButton: View {
                 .opacity(enabled ? 1 : 0.45)
                 .frame(width: 32, height: 32)
                 .background {
-                    if active && enabled {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(LinearGradient(colors: [Theme.accent.opacity(0.18), Theme.accent.opacity(0.065)],
-                                                 startPoint: .topLeading, endPoint: .bottomTrailing))
-                    }
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(LinearGradient(colors: [Theme.accent.opacity(0.18), Theme.accent.opacity(0.065)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .opacity(active && enabled ? 1 : 0)
                 }
                 .contentShape(Rectangle())
         }

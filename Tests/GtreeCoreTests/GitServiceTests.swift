@@ -77,4 +77,69 @@ struct GitServiceTests {
         #expect(rename.count == 2 && rename[0].original == "old name" && rename[1].path == "line\nbreak")
         print("Native Git service passed repository, staging, history, file preview, merge and stash checks.")
     }
+
+    @Test func branchGraphShowsDivergedAndMergedTopics() async throws {
+        let git = GitService()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = try await git.git(directory, ["init", "-b", "main"])
+        _ = try await git.git(directory, ["config", "user.name", "Gtree Tests"])
+        _ = try await git.git(directory, ["config", "user.email", "test@example.test"])
+        _ = try await git.git(directory, ["config", "commit.gpgsign", "false"])
+        _ = try await git.git(directory, ["commit", "--allow-empty", "-m", "Fork point"])
+        let fork = try await git.headSummary(directory).id
+        _ = try await git.git(directory, ["switch", "-c", "merged"])
+        _ = try await git.git(directory, ["commit", "--allow-empty", "-m", "Merged topic"])
+        let merged = try await git.headSummary(directory).id
+        _ = try await git.git(directory, ["switch", "-c", "topic", fork])
+        _ = try await git.git(directory, ["commit", "--allow-empty", "-m", "Unmerged topic"])
+        let topic = try await git.headSummary(directory).id
+        _ = try await git.git(directory, ["switch", "main"])
+        _ = try await git.git(directory, ["commit", "--allow-empty", "-m", "Base work"])
+        let baseWork = try await git.headSummary(directory).id
+        _ = try await git.git(directory, ["merge", "--no-ff", "--no-edit", "merged"])
+        let base = try await git.headSummary(directory).id
+
+        let graph = try await git.branchGraph(directory, tips: [topic, base, merged])
+        #expect(graph.nodes.count == 5)
+        let topicNode = try #require(graph.nodes.first(where: { $0.id == topic }))
+        #expect(topicNode.author == "Gtree Tests")
+        let timestamp = try await git.git(directory, ["show", "-s", "--format=%at", topic])
+        let authorTime = try #require(TimeInterval(timestamp.trimmingCharacters(in: .newlines)))
+        #expect(topicNode.date?.timeIntervalSince1970 == authorTime)
+        #expect(graph.nodes.first(where: { $0.id == base })?.parents == [baseWork, merged])
+        #expect(graph.nodes.first(where: { $0.id == topic })?.parents == [fork])
+        let diverged = try await git.branchGraphRelationship(directory, topic: topic, base: base)
+        #expect(diverged.topicOnly == 1 && diverged.baseOnly == 3 && diverged.mergeBases == [fork])
+        let integrated = try await git.branchGraphRelationship(directory, topic: merged, base: base)
+        #expect(integrated.topicOnly == 0 && integrated.baseOnly == 2 && integrated.mergeBases == [merged])
+        #expect(try await git.headSummary(directory).id == base)
+        #expect(try await git.git(directory, ["status", "--porcelain"]).isEmpty)
+    }
+
+    @Test func syncStatusDistinguishesTrackingStates() async throws {
+        let git = GitService()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        _ = try await git.git(directory, ["init", "-b", "main"])
+        _ = try await git.git(directory, ["config", "user.name", "Gtree Tests"])
+        _ = try await git.git(directory, ["config", "user.email", "test@example.test"])
+        _ = try await git.git(directory, ["config", "commit.gpgsign", "false"])
+        _ = try await git.git(directory, ["commit", "--allow-empty", "-m", "Base"])
+        #expect(try await git.overview(directory).sync == .localOnly)
+        _ = try await git.git(directory, ["remote", "add", "origin", "./fixture-remote"])
+        #expect(try await git.overview(directory).sync == .noUpstream)
+        _ = try await git.git(directory, ["update-ref", "refs/remotes/origin/main", "HEAD"])
+        _ = try await git.git(directory, ["branch", "--set-upstream-to=origin/main"])
+        #expect(try await git.overview(directory).sync == .tracking(upstream: "origin/main", ahead: 0, behind: 0))
+        _ = try await git.git(directory, ["commit", "--allow-empty", "-m", "Local"])
+        #expect(try await git.overview(directory).sync == .tracking(upstream: "origin/main", ahead: 1, behind: 0))
+        let remoteTip = try await git.git(directory, ["commit-tree", "HEAD^{tree}", "-p", "HEAD^", "-m", "Remote"])
+        _ = try await git.git(directory, ["update-ref", "refs/remotes/origin/main", remoteTip.trimmingCharacters(in: .newlines)])
+        #expect(try await git.overview(directory).sync == .tracking(upstream: "origin/main", ahead: 1, behind: 1))
+        _ = try await git.git(directory, ["update-ref", "-d", "refs/remotes/origin/main"])
+        #expect(try await git.overview(directory).sync == .upstreamGone("origin/main"))
+    }
 }

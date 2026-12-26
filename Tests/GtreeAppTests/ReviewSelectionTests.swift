@@ -147,6 +147,63 @@ struct ReviewSelectionTests {
         #expect(model.filesReady && model.discussionsReady && model.reviewReady && model.canRunAIReview)
     }
 
+    @Test func inlineReplyTargetsTheSelectedSampleThreadAndPreservesTheSideDraft() async throws {
+        let model = HostedReviewModel(directory: FileManager.default.temporaryDirectory, git: GitService(), service: HostingAccountService())
+        model.startSample()
+        try await waitForRead(model)
+        let request = try #require(model.request)
+        let thread = try #require(model.discussions.first { $0.anchor != nil })
+        model.comment = "Side panel draft"
+        var sent = false
+        model.publishInlineReply("Inline fixture reply", to: thread, in: request) { sent = true }
+        for _ in 0..<200 where model.writing { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(sent && !model.failed)
+        #expect(model.comment == "Side panel draft")
+        #expect(model.discussions.first { $0.id == thread.id }?.comments.last?.body == "Inline fixture reply")
+
+        model.chooseState(.merged)
+        try await waitForRead(model)
+        sent = false
+        model.publishInlineReply("Stale fixture reply", to: thread, in: request) { sent = true }
+        #expect(!model.writing && !sent)
+    }
+
+    @Test func resolutionUsesTheCurrentSampleThreadAndRejectsStaleActions() async throws {
+        let model = HostedReviewModel(directory: FileManager.default.temporaryDirectory, git: GitService(),
+                                      service: HostingAccountService())
+        model.startSample()
+        try await waitForRead(model)
+        let request = try #require(model.request)
+        let thread = try #require(model.discussions.first { $0.resolved == false })
+        let anchor = try #require(thread.anchor)
+        let stale = HostedDiscussion(id: thread.id,
+            anchor: HostedLineAnchor(path: anchor.path, side: anchor.side, line: anchor.line + 1),
+            outdated: false, resolved: false, canReply: thread.canReply, comments: thread.comments)
+        model.comment = "Unsubmitted side-panel draft"
+        model.resolve(stale, resolved: true, in: request)
+        #expect(!model.writing)
+
+        model.resolve(thread, resolved: true, in: request)
+        #expect(model.writing)
+        for _ in 0..<200 where model.writing { try await Task.sleep(for: .milliseconds(10)) }
+        let resolved = try #require(model.discussions.first { $0.id == thread.id })
+        #expect(resolved.resolved == true)
+        #expect(resolved.comments == thread.comments)
+        #expect(model.comment == "Unsubmitted side-panel draft")
+
+        model.resolve(thread, resolved: true, in: request)
+        #expect(!model.writing)
+        model.resolve(resolved, resolved: false, in: request)
+        for _ in 0..<200 where model.writing { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(model.discussions.first { $0.id == thread.id }?.resolved == false)
+        #expect(!model.failed)
+
+        model.chooseState(.merged)
+        try await waitForRead(model)
+        model.resolve(thread, resolved: true, in: request)
+        #expect(!model.writing)
+    }
+
     private func waitForRead(_ model: HostedReviewModel) async throws {
         for _ in 0..<200 where model.loading { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!model.loading)

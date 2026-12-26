@@ -63,6 +63,6 @@ struct BranchComparisonSelectionTests {
     private func repository(at path: String, branch: String) -> Repository {
         Repository(path: URL(fileURLWithPath: path), name: "Fixture", branch: branch, headCommit: nil,
                    changes: [], commits: [], hasMoreCommits: false, refs: [feature, main, other, topic],
-                   stashes: [], remotes: [], worktrees: [], ahead: 0, behind: 0, version: "")
+                   stashes: [], remotes: [], worktrees: [], sync: .localOnly, version: "")
     }
 }

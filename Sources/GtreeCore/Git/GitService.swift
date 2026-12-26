@@ -91,12 +91,7 @@ public actor GitService {
             let full = values[0]
             let kind = full.hasPrefix("refs/heads/") ? "local" : full.hasPrefix("refs/remotes/") ? "remote" : "tag"
             let name = full.split(separator: "/", maxSplits: 2).last.map(String.init) ?? full
-            return Ref(id: full, commit: values[4].isEmpty ? values[1] : values[4], name: name, kind: kind, upstream: values[2], tracking: values[3])
-        }
-        let tracking = refs.first { $0.kind == "local" && $0.name == branch }?.tracking ?? ""
-        func trackingCount(_ term: String) -> Int {
-            guard let range = tracking.range(of: term + " ") else { return 0 }
-            return Int(tracking[range.upperBound...].prefix(while: \.isNumber)) ?? 0
+            return Ref(id: full, commit: values[4].isEmpty ? values[1] : values[4], name: name, kind: kind, upstream: values[2], tracking: values[3], objectID: values[1])
         }
         let stashes = try git(directory, ["stash", "list", "--format=%gd%x09%gs"]).split(separator: "\n").compactMap { row -> Stash? in
             let values = row.split(separator: "\t", maxSplits: 1).map(String.init)
@@ -107,18 +102,33 @@ public actor GitService {
         let worktrees = try git(directory, ["worktree", "list", "--porcelain"]).split(separator: "\n").filter { $0.hasPrefix("worktree ") }.map { URL(fileURLWithPath: String($0.dropFirst(9)), isDirectory: true) }
         let version = try git(directory, ["--version"]).trimmingCharacters(in: .newlines)
         let name = directory.lastPathComponent == "demo" && directory.path.contains("/.gtree/") ? "Canopy" : directory.lastPathComponent
-        return Repository(path: directory, name: name, branch: branch.isEmpty ? "Detached HEAD" : branch, headCommit: headCommit, changes: changes, commits: Array(commits.prefix(limit)), hasMoreCommits: commits.count > limit, refs: refs, stashes: stashes, remotes: remotes, worktrees: worktrees, ahead: trackingCount("ahead"), behind: trackingCount("behind"), version: version,
+        return Repository(path: directory, name: name, branch: branch.isEmpty ? "Detached HEAD" : branch, headCommit: headCommit, changes: changes, commits: Array(commits.prefix(limit)), hasMoreCommits: commits.count > limit, refs: refs, stashes: stashes, remotes: remotes, worktrees: worktrees, sync: syncStatus(branch: branch, refs: refs, remotes: remotes), version: version,
                           operation: try? operationState(directory))
     }
 
-    public func detail(_ directory: URL, _ id: String, outputLimit: Int? = nil) throws -> CommitDetail {
+    private func syncStatus(branch: String, refs: [Ref], remotes: [String]) -> RepositorySync {
+        guard let current = refs.first(where: { $0.kind == "local" && $0.name == branch }),
+              !current.upstream.isEmpty else {
+            return remotes.isEmpty ? .localOnly : .noUpstream
+        }
+        if current.tracking == "[gone]" { return .upstreamGone(current.upstream) }
+
+        func count(_ term: String) -> Int {
+            guard let range = current.tracking.range(of: term + " ") else { return 0 }
+            return Int(current.tracking[range.upperBound...].prefix(while: \.isNumber)) ?? 0
+        }
+        return .tracking(upstream: current.upstream, ahead: count("ahead"), behind: count("behind"))
+    }
+
+    public func detail(_ directory: URL, _ id: String, outputLimit: Int? = nil, localOnly: Bool = false) throws -> CommitDetail {
         try validateCommit(id)
-        let message = try git(directory, ["show", "-s", "--format=%B", id], outputLimit: outputLimit)
+        let options = localOnly ? ["--no-replace-objects", "--no-lazy-fetch"] : []
+        let message = try git(directory, options + ["show", "-s", "--format=%B", id], outputLimit: outputLimit)
             .trimmingCharacters(in: .newlines)
-        let data = try runner.runData(directory, ["show", "--format=", "--name-status", "-z", "--diff-merges=first-parent", "--find-renames", "--no-ext-diff", "--no-textconv", id],
+        let data = try runner.runData(directory, options + ["show", "--format=", "--name-status", "-z", "--diff-merges=first-parent", "--find-renames", "--no-ext-diff", "--no-textconv", id],
                                       outputLimit: outputLimit)
         let files = try Self.parseCommitFiles(data)
-        let stats = try git(directory, ["show", "--format=", "--shortstat", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", id],
+        let stats = try git(directory, options + ["show", "--format=", "--shortstat", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", id],
                             outputLimit: outputLimit).trimmingCharacters(in: .whitespacesAndNewlines)
         return CommitDetail(message: message, files: files, stats: stats)
     }
@@ -221,9 +231,10 @@ public actor GitService {
         return text
     }
 
-    public func commitFileDiff(_ directory: URL, _ id: String, _ path: String, original: String? = nil) throws -> String {
+    public func commitFileDiff(_ directory: URL, _ id: String, _ path: String, original: String? = nil, localOnly: Bool = false) throws -> String {
         try validateCommit(id)
-        return try git(directory, ["show", "--format=", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", id, "--", path] + (original.map { [$0] } ?? []), literalPaths: true, outputLimit: diffPreviewLimit)
+        let options = localOnly ? ["--no-replace-objects", "--no-lazy-fetch"] : []
+        return try git(directory, options + ["show", "--format=", "--no-ext-diff", "--no-textconv", "--diff-merges=first-parent", "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", id, "--", path] + (original.map { [$0] } ?? []), literalPaths: true, outputLimit: diffPreviewLimit)
     }
 
     public func fileDiff(_ directory: URL, _ change: Change, staged: Bool) throws -> String {
@@ -235,7 +246,7 @@ public actor GitService {
         return try git(directory, ["diff", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"] + (staged ? ["--cached"] : []) + ["--", current.path] + (current.original.map { [$0] } ?? []), literalPaths: true, outputLimit: diffPreviewLimit)
     }
 
-    private func validateCommit(_ id: String) throws {
+    func validateCommit(_ id: String) throws {
         guard (id.count == 40 || id.count == 64) && id.allSatisfy(\.isHexDigit) else { throw GitFailure(message: "Invalid commit.") }
     }
     private func validateBranch(_ directory: URL, _ name: String) throws {
@@ -263,6 +274,12 @@ public actor GitService {
         case .stageAll: args = ["add", "-A"]
         case .commit(let message):
             guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw GitFailure(message: "Enter a commit message.") }
+            if let operation = try operationState(directory) {
+                let recovery = operation.canManage
+                    ? "Use the \(operation.kind.rawValue.lowercased()) controls to continue."
+                    : "Use Git in the terminal to continue."
+                throw GitFailure(message: "A \(operation.kind.rawValue.lowercased()) is in progress. \(recovery)")
+            }
             args = ["commit", "-m", message]
         case .amend(let plan, let includeStaged, let message):
             return try amendCommit(directory, plan: plan, includeStaged: includeStaged, message: message)
@@ -291,6 +308,7 @@ public actor GitService {
             guard id.range(of: #"^stash@\{\d+\}$"#, options: .regularExpression) != nil else { throw GitFailure(message: "Invalid stash.") }
             args = ["stash", "apply", id]
         case .tag(let name, let id): try validateCommit(id); args = ["tag", "--", name, id]
+        case .deleteTag(let reference): return try deleteLocalTag(directory, reference: reference)
         case .revert(let id): try validateCommit(id); args = ["revert", "--no-edit", id]
         case .cherryPick(let id): try validateCommit(id); args = ["cherry-pick", id]
         }

@@ -12,13 +12,14 @@ struct HostedReviewWorkspace: View {
     @State private var decisionSheet = false
     @State private var pendingApproval: HostedReviewRequest?
     @State private var pendingMerge: HostedMergeMethod?
-    @State private var compactDiscussion = false
+    @State private var paneSelection = ReviewPaneSelection()
     @State private var inspectorMode = ReviewInspectorMode()
     @State private var split = false
     @State private var wrap = true
     @State private var selectedLines: Set<Int> = []
     @State private var selectedSide: HostedLineAnchor.Side?
     @State private var inlineThreadIDs: Set<InlineReviewItem.ID> = []
+    @StateObject private var inlineReplyDrafts = InlineReviewReplyDrafts()
     @State private var selectedLineReview: UUID?
     @State private var lines: [DiffLine] = []
     @State private var parsedFile: HostedReviewFile?
@@ -40,6 +41,13 @@ struct HostedReviewWorkspace: View {
     @State private var groupFilesByFolder = true
     @State private var collapsedFileFolders: Set<String> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private typealias ReviewPane = ReviewPaneSelection.Pane
+
+    private var reviewPane: ReviewPane {
+        get { paneSelection.pane(for: model.request?.id) }
+        nonmutating set { paneSelection.select(newValue, for: model.request?.id) }
+    }
 
     private struct PendingLineNavigation {
         let anchor: HostedLineAnchor
@@ -76,9 +84,9 @@ struct HostedReviewWorkspace: View {
                                 if !showNavigation { compactRequests }
                                 if let request = model.request {
                                     requestHeader(request)
-                                    if !wide && inspectorVisible { compactViewToggle }
-                                    if !wide && compactDiscussion && inspectorVisible { reviewInspector }
-                                    else { filePanel(inlineFileChooser: !showNavigation || !filesExpanded, compactActions: centerWidth < 500) }
+                                    requestContent(request, compactInspector: !wide && inspectorVisible,
+                                                   inlineFileChooser: !showNavigation || !filesExpanded,
+                                                   compactActions: centerWidth < 500)
                                 } else if model.loading {
                                     ReviewLoadingSkeleton(kind: .preview).padding(14)
                                 } else if model.failed && !model.sample && model.remote?.provider == .github {
@@ -102,18 +110,13 @@ struct HostedReviewWorkspace: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if let notice = model.notice {
-                HStack(alignment: .center, spacing: 8) {
-                    Image(systemName: model.failed ? "exclamationmark.circle" : "checkmark.circle.fill")
-                        .foregroundStyle(model.failed ? Theme.red : Theme.accent)
-                    Text(notice).font(.system(size: 12)).foregroundStyle(Theme.text)
-                        .lineLimit(4).fixedSize(horizontal: false, vertical: true)
-                    GlyphButton(symbol: "xmark", label: "Dismiss review notification") { model.notice = nil }
+                WorkspaceNoticeContent(message: notice, failed: model.failed, dismissLabel: "Dismiss review notification") {
+                    model.notice = nil
                 }
-                .padding(.leading, 12).padding(.trailing, 4).padding(.vertical, 3)
-                .frame(maxWidth: 420, alignment: .leading)
                 .background(Theme.canvas.opacity(0.96), in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.border, lineWidth: 1).allowsHitTesting(false))
                 .shadow(color: .black.opacity(0.25), radius: 12, y: 3)
+                .frame(maxWidth: 420, alignment: .trailing)
                 .padding(12)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
@@ -126,9 +129,15 @@ struct HostedReviewWorkspace: View {
         }
         .tint(Theme.accent)
         .onAppear(perform: model.start)
-        .onDisappear(perform: model.cancelRead)
+        .onDisappear {
+            inlineReplyDrafts.discardPendingFocus()
+            model.cancelRead()
+        }
+        .onChange(of: model.request?.id, initial: true) { _, id in paneSelection.open(id) }
+        .onChange(of: model.draftConnectionKey) { _, _ in paneSelection = ReviewPaneSelection() }
         .onChange(of: model.privateReviewKey) { _, _ in
             pendingLineNavigation = nil; inlineThreadIDs = []; selectedLineReview = nil; reveal = nil
+            inlineReplyDrafts.clear()
             selectedLines = []; selectedSide = nil; focusedDiscussionID = nil
             updateLineItems(forceMarkers: true)
         }
@@ -146,6 +155,7 @@ struct HostedReviewWorkspace: View {
             updateLineItems(discussions: discussions)
         }
         .task(id: model.selectedFile) {
+            inlineReplyDrafts.discardPendingFocus()
             let file = model.selectedFile
             lines = []; parsedFile = nil; selectedLines = []; reveal = nil
             selectedSide = nil; inlineThreadIDs = []; selectedLineReview = nil; focusedDiscussionID = nil
@@ -261,7 +271,10 @@ struct HostedReviewWorkspace: View {
                                     status: { ChangedFileNavigation.hostedStatus($0.status) },
                                     selectedID: model.selectedFile?.id, groupByFolder: groupFilesByFolder,
                                     query: fileSearch, collapsedFolders: $collapsedFileFolders,
-                                    hasDiscussion: { discussedPaths.contains($0.path) }) { model.selectedFile = $0 }
+                                    hasDiscussion: { discussedPaths.contains($0.path) }) { file in
+                            reviewPane = .diff
+                            model.selectedFile = file
+                        }
                             .padding(.horizontal, 9)
                     }
                 }.compactScrollbars()
@@ -325,23 +338,43 @@ struct HostedReviewWorkspace: View {
         let title = VStack(alignment: .leading, spacing: 4) {
             Text(request.title).font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2)
             Text("\(request.sourceBranch)  →  \(request.targetBranch)").font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.secondary).lineLimit(1)
-            Text("\(request.state.title) · @\(request.author) · \(request.mergeStatus.replacingOccurrences(of: "_", with: " "))")
-                .font(.system(size: 11)).foregroundStyle(request.state == .open ? Theme.accent : Theme.muted)
+            HStack(spacing: 5) {
+                Text("\(request.state.title) · @\(request.author)")
+                    .foregroundStyle(request.state == .open ? Theme.accent : Theme.muted)
+                if request.state == .open {
+                    if model.remote?.provider == .github, ["unknown", "pending"].contains(request.mergeStatus) {
+                        Text("· Mergeability pending").foregroundStyle(Theme.secondary)
+                            .help("GitHub is still determining whether this pull request can merge. Refresh to check again.")
+                    } else if !request.mergeStatus.isEmpty {
+                        Text("· " + request.mergeStatus.replacingOccurrences(of: "_", with: " "))
+                            .foregroundStyle(Theme.secondary)
+                    }
+                }
+            }.font(.system(size: 11))
         }
-        return VStack(alignment: .leading, spacing: 8) {
-            if request.state == .open {
+        let githubURL = model.sample ? nil : model.remote?.githubPullRequestURL(request)
+        return Group {
+            if request.state == .open || githubURL != nil {
                 ReviewRequestHeaderLayout {
                     title
-                    requestActions(request)
+                    ReviewActionLayout {
+                        if request.state == .open { requestActions(request) }
+                        if let githubURL {
+                            Link(destination: githubURL) {
+                                Label("Open on GitHub", systemImage: "arrow.up.right")
+                            }.buttonStyle(AccentButton())
+                        }
+                    }
                 }
-            } else { title }
-            if !request.description.isEmpty { Text(request.description).font(.system(size: 12)).foregroundStyle(Theme.secondary).lineLimit(3).textSelection(.enabled) }
+            } else {
+                title
+            }
         }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func requestActions(_ request: HostedReviewRequest) -> some View {
         let ai = ReviewInspectorAIButton(mode: inspectorMode) {
-            inspectorVisible = true; compactDiscussion = true
+            inspectorVisible = true; reviewPane = .inspector
         }.disabled(!model.canRunAIReview)
         let approve = Button { pendingApproval = request } label: {
             Label("Approve", systemImage: "checkmark.circle")
@@ -353,14 +386,56 @@ struct HostedReviewWorkspace: View {
         let merge = ReviewChooser(label: "Merge", symbol: "arrow.triangle.merge", options: HostedMergeMethod.allCases.filter { model.capabilities?.mergeMethods.contains($0) == true }, selection: nil, action: { pendingMerge = $0 }, compact: false) { method in
             Text(method == .merge ? "Merge commit" : method == .squash ? "Squash and merge" : "Rebase and merge").font(.system(size: 12)).foregroundStyle(Theme.text)
         }.disabled(!model.reviewReady || model.loading || model.writing || !request.mergeable || request.draft || request.revision == nil)
-        return ReviewActionLayout {
-            ai; approve; review; merge
+        return Group {
+            ai
+            approve
+            review
+            merge
         }
     }
 
-    private var compactViewToggle: some View {
-        ReviewTabs(options: [false, true], selection: $compactDiscussion) { $0 ? "Review inspector" : "Changed files" }
-            .padding(.horizontal, 12).padding(.bottom, 9)
+    private func requestContent(_ request: HostedReviewRequest, compactInspector: Bool,
+                                inlineFileChooser: Bool, compactActions: Bool) -> some View {
+        let pane = reviewPane == .inspector && !compactInspector ? .diff : reviewPane
+        let options: [ReviewPane] = compactInspector ? [.description, .diff, .inspector] : [.description, .diff]
+        return VStack(spacing: 0) {
+            ReviewTabs(options: options, selection: Binding(get: { pane }, set: { reviewPane = $0 })) { $0.rawValue }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Review content")
+                .frame(maxWidth: 420)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 5)
+
+            ZStack {
+                // Keep both diff layouts mounted across a reader visit so native scroll and inline editors retain state.
+                filePanel(inlineFileChooser: inlineFileChooser, compactActions: compactActions)
+                    .opacity(pane == .diff ? 1 : 0)
+                    .disabled(pane != .diff)
+                    .allowsHitTesting(pane == .diff)
+                    .accessibilityHidden(pane != .diff)
+                if pane == .description {
+                    descriptionPanel(request).id(request.id)
+                } else if pane == .inspector {
+                    reviewInspector
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func descriptionPanel(_ request: HostedReviewRequest) -> some View {
+        Group {
+            if request.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                empty("No description", "This request has no description.", "doc.text")
+            } else {
+                MarkdownDocumentView(text: request.description, failureRecovery: nil)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .documentSurface()
+        .padding(7)
+        .onExitCommand { reviewPane = .diff }
     }
 
     private var reviewInspector: some View {
@@ -417,7 +492,7 @@ struct HostedReviewWorkspace: View {
                         }.iconAction("Show line discussions", accessibilityLabel: description)
                     }
                     Button {
-                        selectedLineReview = UUID(); inspectorMode.showAI = true; inspectorVisible = true; compactDiscussion = true
+                        selectedLineReview = UUID(); inspectorMode.showAI = true; inspectorVisible = true; reviewPane = .inspector
                     } label: {
                         if compactActions { Image(systemName: "sparkles") }
                         else { Label("Review selection", systemImage: "sparkles").lineLimit(1) }
@@ -425,22 +500,24 @@ struct HostedReviewWorkspace: View {
                     .buttonStyle(SoftButton(compact: true)).iconAction("Review selection")
                     .disabled(!hasReviewableSelection || !model.canRunAIReview)
                     Button {
-                        if let anchor = selectionAnchor(file) { model.anchor = anchor; model.replyingTo = nil; inspectorVisible = true; compactDiscussion = true; inspectorMode.showAI = false }
+                        if let anchor = selectionAnchor(file) { model.anchor = anchor; model.replyingTo = nil; inspectorVisible = true; reviewPane = .inspector; inspectorMode.showAI = false }
                     } label: {
-                        if compactActions { Image(systemName: "bubble.left") }
-                        else { Text("Comment on line").lineLimit(1) }
+                        if compactActions { Image(systemName: "bubble.left.and.text.bubble.right").frame(minWidth: 18) }
+                        else { Label("Comment on line", systemImage: "bubble.left").lineLimit(1) }
                     }
-                    .buttonStyle(SoftButton(compact: true)).iconAction("Comment on line")
+                    .buttonStyle(SoftButton(active: selectionAnchor(file) != nil, compact: compactActions, minimumHeight: 30))
+                    .iconAction("Comment on line")
                     .disabled(selectionAnchor(file) == nil || model.request?.state != .open || model.writing)
                 }.padding(.horizontal, 10).padding(.vertical, 5)
                 let markers = cachedLineMarkers
                 let oldThreads = openedThreads(markers.old, items: items)
                 let newThreads = openedThreads(markers.new, items: items)
+                let discussionActions = inlineDiscussionActions
                 if split {
                     SplitDiffView(lines: lines, wrap: wrap, selection: $selectedLines,
                                   oldReviewMarkers: markers.old.mapValues(\.count), newReviewMarkers: markers.new.mapValues(\.count),
                                   oldMarkerStyles: oldMarkerStyles, newMarkerStyles: newMarkerStyles,
-                                  oldReviewThreads: oldThreads, newReviewThreads: newThreads,
+                                  oldReviewThreads: oldThreads, newReviewThreads: newThreads, discussionActions: discussionActions,
                                   onReviewMarker: { id, old in showLineDiscussion(id, side: old ? .old : .new, markers: markers, items: items) },
                                   onSelectSide: { selectedSide = $0 ? .old : .new })
                 } else {
@@ -448,7 +525,7 @@ struct HostedReviewWorkspace: View {
                                      scrollCache: scrollCache, reveal: reveal,
                                      reviewMarkers: markers.old.merging(markers.new, uniquingKeysWith: +).mapValues(\.count),
                                      markerStyles: unifiedMarkerStyles,
-                                     reviewThreads: oldThreads.merging(newThreads, uniquingKeysWith: +),
+                                     reviewThreads: oldThreads.merging(newThreads, uniquingKeysWith: +), discussionActions: discussionActions,
                                      onReviewMarker: { id in showLineDiscussion(id, side: nil, markers: markers, items: items) }, selection: $selectedLines)
                 }
             } else if (model.loading && !model.filesReady) || (model.selectedFile?.patch != nil && parsedFile != model.selectedFile) {
@@ -520,19 +597,47 @@ struct HostedReviewWorkspace: View {
         selectedSide = side
         let ids = Set((side == .new ? [] : markers.old[id] ?? []) + (side == .old ? [] : markers.new[id] ?? []))
         if ids.isSubset(of: inlineThreadIDs) {
-            inlineThreadIDs.subtract(ids)
+            collapseInlineDiscussions(ids)
         } else {
             inlineThreadIDs.formUnion(ids)
             if let privateItem = items.first(where: { $0.isPrivate && ids.contains($0.id) }) {
                 selectedSide = side ?? privateItem.anchor?.side
                 inspectorMode.showAI = true
                 selectedLineReview = UUID()
+                inspectorVisible = true
             } else {
                 focusedDiscussionID = ids.compactMap { if case .discussion(let id) = $0 { return id }; return nil }.sorted().first
                 inspectorMode.showAI = false
             }
-            inspectorVisible = true
         }
+    }
+
+    private func collapseInlineDiscussions(_ ids: Set<InlineReviewItem.ID>) {
+        inlineReplyDrafts.discardFocus(forClosing: ids)
+        inlineThreadIDs.subtract(ids)
+    }
+
+    private var inlineDiscussionActions: InlineReviewActions {
+        let scope = model.privateReviewKey
+        let request = model.request
+        let open = !scope.isEmpty && request?.state == .open
+        let presentation = InlineReviewActions.Presentation(
+            scope: scope, acceptsReplies: open, supportsResolution: open && model.capabilities?.canResolveDiscussions == true,
+            enabled: model.reviewReady && !model.loading && !model.writing,
+            sample: model.sample, composing: Set(inlineReplyDrafts.bodies.keys))
+        return InlineReviewActions(presentation: presentation, drafts: inlineReplyDrafts,
+            collapse: { collapseInlineDiscussions(Set($0)) },
+            submit: { thread in
+                guard scope == model.privateReviewKey, let request,
+                      let body = inlineReplyDrafts.bodies[thread.id] else { return }
+                model.publishInlineReply(body, to: thread, in: request) {
+                    if scope == model.privateReviewKey { inlineReplyDrafts.cancel(thread.id) }
+                }
+            },
+            resolve: { thread in
+                guard scope == model.privateReviewKey, let request else { return }
+                model.resolve(thread, resolved: true, in: request)
+            })
     }
 
     private func openedThreads(_ markers: [Int: [InlineReviewItem.ID]], items: [InlineReviewItem]) -> [Int: [InlineReviewItem]] {
@@ -545,6 +650,8 @@ struct HostedReviewWorkspace: View {
 
     private var discussionPanel: some View {
         let visibleDiscussions = model.discussions.filter { !$0.isEmptyCommentActivity }
+        let request = model.request
+        let scope = model.privateReviewKey
         return VStack(alignment: .leading, spacing: 10) {
             HStack { SectionTitle(text: "Discussion"); Spacer(); CountBadge(value: visibleDiscussions.count) }
             ScrollViewReader { reader in
@@ -554,9 +661,13 @@ struct HostedReviewWorkspace: View {
                             ReviewDiscussionCard(thread: thread, focused: focusedDiscussionID == thread.id,
                                                  navigationEnabled: model.filesReady,
                                                  actionsEnabled: model.reviewReady && model.request?.state == .open && !model.writing && !model.loading,
+                                                 resolutionAvailable: model.capabilities?.canResolveDiscussions == true,
                                                  navigate: { navigateToAnchor($0, discussionID: thread.id) },
                                                  reply: { model.replyingTo = thread; model.anchor = nil },
-                                                 resolve: { model.resolve(thread, resolved: $0) })
+                                                 resolve: { resolved in
+                                                     guard let request, scope == model.privateReviewKey else { return }
+                                                     model.resolve(thread, resolved: resolved, in: request)
+                                                 })
                                 .id(thread.id)
                         }
                         if visibleDiscussions.isEmpty {
@@ -608,7 +719,7 @@ struct HostedReviewWorkspace: View {
 
     private func navigateToLine(_ anchor: HostedLineAnchor, id: InlineReviewItem.ID) {
         guard let file = model.files.first(where: { $0.path == anchor.path }) else { return }
-        split = false; compactDiscussion = false
+        split = false; reviewPane = .diff
         if model.selectedFile?.id == file.id {
             openLineItem(id, anchor: anchor)
         } else {
@@ -865,5 +976,34 @@ private struct ReviewInspectorSwitch<Discussion: View, AI: View>: View {
         .onChange(of: mode.showAI, initial: true) { _, visible in
             if visible { aiMounted = true }
         }
+    }
+}
+
+
+struct ReviewPaneSelection {
+    enum Pane: String {
+        case diff = "Diff"
+        case description = "Description"
+        case inspector = "Review inspector"
+    }
+
+    private var requestID: Int?
+    private var selected: Pane = .description
+
+    func pane(for id: Int?) -> Pane {
+        id != nil && id == requestID ? selected : .description
+    }
+
+    mutating func open(_ id: Int?) {
+        // A refresh can briefly clear the detailed request before replacing it.
+        guard let id, id != requestID else { return }
+        requestID = id
+        selected = .description
+    }
+
+    mutating func select(_ pane: Pane, for id: Int?) {
+        guard let id else { return }
+        requestID = id
+        selected = pane
     }
 }
