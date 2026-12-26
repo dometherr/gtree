@@ -1,3 +1,4 @@
+import Foundation
 import CoreGraphics
 import Testing
 @testable import Gtree
@@ -117,24 +118,29 @@ struct BranchGraphLayoutTests {
         #expect(visible.contains(newestCamera.screenPoint(newest.position, in: viewport)))
     }
 
-    @Test func scrollPansAndCommandScrollKeepsThePointerAnchored() {
+    @Test func unmodifiedMouseWheelZoomsAroundPointerWhileTrackpadPans() {
         let viewport = CGSize(width: 600, height: 360)
         let initial = BranchGraphCamera(center: CGPoint(x: 150, y: 60), scale: 1)
         let node = CGPoint(x: 180, y: 98)
         let pointer = initial.screenPoint(node, in: viewport)
-        let scroll = BranchGraphScroll(delta: CGSize(width: 0, height: 2), precise: false, zoom: true, horizontal: false)
+        let scroll = BranchGraphScroll(delta: CGSize(width: 0, height: 2), precise: false, gesture: false, command: false)
         let zoomed = scroll.applying(to: initial, at: pointer, in: viewport)
         #expect(zoomed.scale > initial.scale)
         let afterZoom = zoomed.screenPoint(node, in: viewport)
         #expect(abs(afterZoom.x - pointer.x) < 0.001)
         #expect(abs(afterZoom.y - pointer.y) < 0.001)
-        let trackpad = BranchGraphScroll(delta: CGSize(width: 14, height: -9), precise: true, zoom: false, horizontal: false)
+        let trackpad = BranchGraphScroll(delta: CGSize(width: 14, height: -9), precise: true, gesture: true, command: false)
         let panned = trackpad.applying(to: initial, at: pointer, in: viewport)
         #expect(panned.scale == initial.scale)
         #expect(panned.screenPoint(node, in: viewport) == CGPoint(x: pointer.x + 14, y: pointer.y - 9))
-        let shiftWheel = BranchGraphScroll(delta: CGSize(width: 0, height: -2), precise: false, zoom: false, horizontal: true)
-        #expect(shiftWheel.applying(to: initial, at: pointer, in: viewport).screenPoint(node, in: viewport)
-            == CGPoint(x: pointer.x - 30, y: pointer.y))
+        let horizontalWheel = BranchGraphScroll(delta: CGSize(width: -2, height: 0), precise: false, gesture: false, command: false)
+        let zoomedOut = horizontalWheel.applying(to: initial, at: pointer, in: viewport)
+        #expect(zoomedOut.scale < initial.scale)
+        #expect(abs(zoomedOut.screenPoint(node, in: viewport).y - pointer.y) < 0.001)
+        let highResolutionWheel = BranchGraphScroll(delta: trackpad.delta, precise: true, gesture: false, command: false)
+        #expect(highResolutionWheel.applying(to: initial, at: pointer, in: viewport).scale < initial.scale)
+        let commandTrackpad = BranchGraphScroll(delta: trackpad.delta, precise: true, gesture: true, command: true)
+        #expect(commandTrackpad.applying(to: initial, at: pointer, in: viewport).scale < initial.scale)
     }
 
     @Test func onlyDrawnLabelRectsSelectAfterPanningAndZooming() throws {
@@ -188,11 +194,11 @@ struct BranchGraphLayoutTests {
                                                in: CGRect(x: 0, y: 0, width: 299, height: 70)) == nil)
     }
 
-    @Test func canvasViewportReservesToolbarGapAndInsetsAtBothWidths() {
+    @Test func canvasViewportUsesFullHeightExceptForPanelInsets() {
         let wide = BranchGraphCanvasMetrics.viewport(in: CGSize(width: 896, height: 440))
         let narrow = BranchGraphCanvasMetrics.viewport(in: CGSize(width: 315, height: 216))
-        #expect(wide == CGSize(width: 880, height: 374))
-        #expect(narrow == CGSize(width: 299, height: 150))
+        #expect(wide == CGSize(width: 880, height: 432))
+        #expect(narrow == CGSize(width: 299, height: 208))
 
         let graph = example()
         for viewport in [wide, narrow] {
@@ -204,6 +210,47 @@ struct BranchGraphLayoutTests {
             #expect(!outline.contains(CGPoint(x: 1, y: 1)))
             #expect(outline.contains(CGPoint(x: viewport.width / 2, y: 1)))
         }
+    }
+
+    @Test func typedZoomUsesPercentagesAndClampsToCameraBounds() {
+        let english = Locale(identifier: "en_US")
+        let french = Locale(identifier: "fr_FR")
+        #expect(BranchGraphZoomPercentage.scale(from: " 125.5 % ", locale: english) == 1.255)
+        #expect(BranchGraphZoomPercentage.scale(from: "125,5 %", locale: french) == 1.255)
+        #expect(BranchGraphZoomPercentage.scale(from: "150", locale: english) == 1.5)
+        #expect(BranchGraphZoomPercentage.scale(from: "0", locale: english) == BranchGraphCamera.minimumScale)
+        #expect(BranchGraphZoomPercentage.scale(from: "275%", locale: english) == BranchGraphCamera.maximumScale)
+        for invalid in ["", "%%", "NaN", "150% text", "1e3", "150%%"] {
+            #expect(BranchGraphZoomPercentage.scale(from: invalid, locale: english) == nil)
+        }
+        for scale in [BranchGraphCamera.minimumScale, 1.5, BranchGraphCamera.maximumScale] {
+            let displayed = BranchGraphZoomPercentage.display(scale, locale: french)
+            #expect(BranchGraphZoomPercentage.scale(from: displayed, locale: french) == scale)
+        }
+    }
+
+    @MainActor @Test func zoomControlsAvoidCommitTargetsAndHoverPreviewOnCompactCanvas() throws {
+        let graph = example()
+        let viewport = CGSize(width: 299, height: 175)
+        let frame = BranchGraphCanvasMetrics.controlsFrame(size: CGSize(width: 184, height: 42), in: viewport)
+        let node = try #require(graph.nodesByID["topic"])
+        let pointer = CGPoint(x: frame.midX, y: frame.midY)
+        let centered = BranchGraphCamera(center: node.position, scale: 1)
+        let camera = centered.panned(by: CGSize(width: pointer.x - viewport.width / 2, height: pointer.y - viewport.height / 2))
+        let captions: [BranchGraphCanvasGeometry.Caption] = [.init(id: node.id, text: "Topic", width: 80, priority: 1)]
+        let scene = BranchGraphCanvasGeometry(layout: graph, camera: camera, viewport: viewport, captions: captions,
+                                              controlsFrame: frame)
+        #expect(scene.commit(at: pointer) == nil)
+        #expect(scene.labels.allSatisfy { !$0.rect.intersects(frame) })
+        let revealed = camera.revealing(node.position, above: frame, in: viewport)
+        #expect(revealed.scale == camera.scale)
+        #expect(revealed.screenPoint(node.position, in: viewport).y < frame.minY)
+        let fit = BranchGraphCamera.fit(graph.bounds, in: viewport, bottomInset: viewport.height - frame.minY)
+        #expect(graph.nodes.allSatisfy { fit.screenPoint($0.position, in: viewport).y < frame.minY })
+
+        let anchor = CGRect(x: frame.midX, y: frame.minY - 21, width: 16, height: 16)
+        let preview = try #require(BranchGraphCommitPreview.frame(height: 76, near: anchor, in: scene.bounds, avoiding: frame))
+        #expect(scene.bounds.contains(preview) && !preview.intersects(frame) && !preview.intersects(anchor))
     }
 
     @Test func subjectAndContextShareOneClickableCallout() throws {

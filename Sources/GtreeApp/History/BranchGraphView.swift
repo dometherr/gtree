@@ -5,7 +5,7 @@ struct BranchGraphView: View {
     let git: GitService
     let repository: Repository
     let returnToHistory: () -> Void
-    @State private var includeRemote = false
+    @State private var source = BranchGraphScope.Source.local
     @State private var focusGraph = false
     @State private var topicID: String?
     @State private var baseID: String?
@@ -21,27 +21,30 @@ struct BranchGraphView: View {
     @State private var inspectorHeight: Double = 0
 
     private struct Topology {
+        let request: GraphRequest
         let snapshot: BranchGraphSnapshot
         let layout: BranchGraphLayout
     }
 
     private struct GraphRequest: Equatable {
+        let source: BranchGraphScope.Source
         let tips: [String]
         let preferredTips: [String]
     }
 
     var body: some View {
         let scope = BranchGraphScope(repository: repository, topicID: topicID, baseID: baseID,
-                                     includeRemote: includeRemote, focus: focusGraph)
+                                     source: source, focus: focusGraph)
         let tips = scope.tips
         let pair = scope.pair
-        let request = GraphRequest(tips: tips, preferredTips: [repository.headCommit, scope.focusedPair?.base.commit].compactMap { $0 })
+        let preferredTips = [repository.headCommit, scope.focusedPair?.base.commit].compactMap { $0 }
+        let request = GraphRequest(source: source, tips: tips, preferredTips: preferredTips)
         let labels = Dictionary(grouping: scope.branches, by: \.commit)
 
         Panel {
             VStack(alignment: .leading, spacing: 0) {
                 controls(scope)
-                if let topology, !topology.snapshot.nodes.isEmpty {
+                if let topology, topology.request == request, !topology.snapshot.nodes.isEmpty {
                     graph(topology.layout, labels: labels, scope: scope)
                     if topology.snapshot.hasMore {
                         DetailLabel("Showing the latest \(topology.snapshot.nodes.count) commits in topological order.")
@@ -49,7 +52,7 @@ struct BranchGraphView: View {
                     }
                 } else {
                     Rectangle().fill(Theme.border).frame(height: 1)
-                    Text(topologyError ?? (tips.isEmpty ? "No branch commits yet" : "Loading branch graph…"))
+                    Text(tips.isEmpty ? emptyMessage : topologyError ?? "Loading branch graph…")
                         .font(.system(size: 12)).foregroundStyle(Theme.secondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).padding(16)
                 }
@@ -62,10 +65,12 @@ struct BranchGraphView: View {
         .task(id: request) {
             topology = nil
             topologyError = nil
+            guard !tips.isEmpty else { return }
             do {
                 let snapshot = try await git.branchGraph(repository.path, tips: tips)
                 guard !Task.isCancelled else { return }
-                topology = Topology(snapshot: snapshot, layout: BranchGraphLayout(snapshot: snapshot, preferredTips: request.preferredTips))
+                let layout = BranchGraphLayout(snapshot: snapshot, preferredTips: request.preferredTips)
+                topology = Topology(request: request, snapshot: snapshot, layout: layout)
                 if let selectedID, !snapshot.nodes.contains(where: { $0.id == selectedID }) {
                     self.selectedID = nil
                 }
@@ -104,7 +109,7 @@ struct BranchGraphView: View {
                     branchChoices(scope).fixedSize(horizontal: true, vertical: false)
                     Spacer(minLength: 0)
                     VStack(alignment: .leading, spacing: 6) {
-                        remoteControl(scope)
+                        sourceControl
                         focusControl(scope)
                     }.fixedSize(horizontal: true, vertical: false)
                 }
@@ -118,11 +123,11 @@ struct BranchGraphView: View {
                     }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 14) {
-                            remoteControl(scope).fixedSize(horizontal: true, vertical: false)
+                            sourceControl.fixedSize(horizontal: true, vertical: false)
                             focusControl(scope).fixedSize(horizontal: true, vertical: false)
                         }
                         VStack(alignment: .leading, spacing: 6) {
-                            remoteControl(scope)
+                            sourceControl
                             focusControl(scope)
                         }
                     }
@@ -131,19 +136,19 @@ struct BranchGraphView: View {
 
             Text(scopeTitle(scope)).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
-            if scope.pair == nil {
-                DetailLabel("Choose two different branches to compare and focus.")
-            } else {
+            if let pair = scope.pair {
                 DetailLabel("Focused history includes commits reachable from either branch, including branches already merged into them.")
-                if let pair = scope.pair, let relationship {
+                if let relationship {
                     let topic = "\(relationship.topicOnly) only on \(pair.topic.name)"
                     let base = "\(relationship.baseOnly) only on \(pair.base.name)"
                     DetailLabel(topic + " · " + base + (relationship.mergeBases.isEmpty ? " · No common ancestor" : ""))
                 } else {
                     DetailLabel(relationshipError ?? "Checking branch relationship…")
                 }
+            } else if !scope.branches.isEmpty {
+                DetailLabel("Choose two different branches to compare and focus.")
             }
-            if let head = repository.headCommit, let topology,
+            if let head = repository.headCommit, let topology, topology.request.source == scope.source,
                !topology.snapshot.nodes.contains(where: { $0.id == head }) {
                 DetailLabel(scope.current.map { "Checked out · \($0.name) is outside the displayed history." }
                             ?? "Detached HEAD is outside the displayed history.")
@@ -158,14 +163,32 @@ struct BranchGraphView: View {
         }
     }
 
-    @ViewBuilder
-    private func remoteControl(_ scope: BranchGraphScope) -> some View {
-        if scope.hasRemoteBranches {
-            Toggle("Include remote-tracking branches", isOn: $includeRemote)
-                .toggleStyle(ScopeCheckboxStyle())
-                .help("Adds locally stored remote-tracking refs to the branch pickers and the all-branches graph.")
-        } else {
-            DetailLabel("No remote-tracking branches.")
+    private var sourceControl: some View {
+        Picker("Branch scope", selection: Binding(get: { source }, set: { next in
+            guard source != next else { return }
+            topicID = nil
+            baseID = nil
+            focusGraph = false
+            selectedID = nil
+            relationship = nil
+            relationshipError = nil
+            topologyError = nil
+            source = next
+        })) {
+            ForEach(BranchGraphScope.Source.allCases, id: \.self) { scope in
+                Text(scope.rawValue).tag(scope)
+            }
+        }
+        .pickerStyle(.segmented)
+        .tint(Theme.accent)
+        .labelsHidden()
+        .help("Local branches or locally stored remote-tracking branches. Remote does not fetch.")
+    }
+
+    private var emptyMessage: String {
+        switch source {
+        case .local: "No local branch commits yet."
+        case .remote: "No remote-tracking branches are stored in this repository."
         }
     }
 
@@ -210,7 +233,7 @@ struct BranchGraphView: View {
 
     private func scopeTitle(_ scope: BranchGraphScope) -> String {
         if let pair = scope.focusedPair { return "Showing \(pair.topic.name) and \(pair.base.name) history" }
-        return scope.includesRemoteBranches ? "Showing local and remote-tracking branches" : "Showing local branches"
+        return scope.source == .remote ? "Showing remote-tracking branches" : "Showing local branches"
     }
 
     private struct DetailLabel: View {

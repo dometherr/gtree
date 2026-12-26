@@ -36,17 +36,25 @@ struct BranchGraphCommitPreview: View {
 
     /// Prefer a full-width card above or below its target. In a short canvas
     /// the card can narrow to fit alongside the target without covering it.
-    static func frame(height: CGFloat, near anchor: CGRect, in bounds: CGRect) -> CGRect? {
+    static func frame(height: CGFloat, near anchor: CGRect, in bounds: CGRect, avoiding controls: CGRect = .null) -> CGRect? {
         let inset = BranchGraphCanvasMetrics.cornerRadius
         let area = bounds.insetBy(dx: inset, dy: inset)
         let width = min(256, area.width)
         let gap: CGFloat = 9
         guard !area.isEmpty, width >= 120, area.height >= height else { return nil }
 
+        let obstruction = controls.insetBy(dx: -5, dy: -5)
+        func fits(_ rect: CGRect) -> Bool { area.contains(rect) && !obstruction.intersects(rect) }
+
         let x = max(area.minX, min(anchor.midX - width / 2, area.maxX - width))
         for y in [anchor.maxY + gap, anchor.minY - height - gap] {
             let candidate = CGRect(x: x, y: y, width: width, height: height)
-            if area.contains(candidate) { return candidate }
+            if fits(candidate) { return candidate }
+            // A card can shift left while staying on the same side of the anchor.
+            if obstruction.intersects(candidate) {
+                let shifted = CGRect(x: obstruction.minX - width, y: y, width: width, height: height)
+                if fits(shifted) { return shifted }
+            }
         }
 
         let y = max(area.minY, min(anchor.midY - height / 2, area.maxY - height))
@@ -54,8 +62,15 @@ struct BranchGraphCommitPreview: View {
         let leftEdge = anchor.minX - gap
         let rightWidth = min(width, area.maxX - rightX)
         let leftWidth = min(width, leftEdge - area.minX)
-        let sides = [CGRect(x: rightX, y: y, width: max(0, rightWidth), height: height),
+        var sides = [CGRect(x: rightX, y: y, width: max(0, rightWidth), height: height),
                      CGRect(x: leftEdge - max(0, leftWidth), y: y, width: max(0, leftWidth), height: height)]
-        return sides.filter { $0.width >= 120 && area.contains($0) }.max { $0.width < $1.width }
+        if obstruction.intersects(CGRect(x: area.minX, y: y, width: area.width, height: height)) {
+            let widthLeftOfControls = min(width, leftEdge - area.minX, obstruction.minX - area.minX)
+            if widthLeftOfControls >= 120 {
+                sides.append(CGRect(x: min(leftEdge, obstruction.minX) - widthLeftOfControls, y: y,
+                                    width: widthLeftOfControls, height: height))
+            }
+        }
+        return sides.filter { $0.width >= 120 && fits($0) }.max { $0.width < $1.width }
     }
 }

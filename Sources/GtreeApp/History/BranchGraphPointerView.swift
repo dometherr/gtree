@@ -13,6 +13,7 @@ struct BranchGraphPointerView: NSViewRepresentable {
     }
 
     let outline: CGPath
+    let controlsFrame: CGRect
     let input: (Input) -> Void
     let isCommit: (CGPoint) -> Bool
 
@@ -20,12 +21,14 @@ struct BranchGraphPointerView: NSViewRepresentable {
 
     func updateNSView(_ view: Surface, context: Context) {
         view.outline = outline
+        view.controlsFrame = controlsFrame
         view.input = input
         view.isCommit = isCommit
     }
 
     final class Surface: NSView {
         var outline: CGPath?
+        var controlsFrame = CGRect.null
         var input: ((Input) -> Void)?
         var isCommit: ((CGPoint) -> Bool)?
         private var tracking: NSTrackingArea?
@@ -41,7 +44,7 @@ struct BranchGraphPointerView: NSViewRepresentable {
         }
 
         private func containsViewport(_ point: CGPoint) -> Bool {
-            outline?.contains(point) == true
+            outline?.contains(point) == true && !controlsFrame.contains(point)
         }
 
         override func updateTrackingAreas() {
@@ -98,13 +101,12 @@ struct BranchGraphPointerView: NSViewRepresentable {
             let location = point(of: event)
             guard containsViewport(location), let input else { super.scrollWheel(with: event); return }
             let momentum = !event.momentumPhase.isEmpty
-            if !momentum { scrollZooming = event.modifierFlags.contains(.command) }
-            if momentum && scrollZooming { return }
-            let delta = CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY)
-            guard delta != .zero else { return }
-            let scroll = BranchGraphScroll(delta: delta,
-                                           precise: event.hasPreciseScrollingDeltas, zoom: scrollZooming,
-                                           horizontal: event.modifierFlags.contains(.shift))
+            let scroll = BranchGraphScroll(delta: CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY),
+                                           precise: event.hasPreciseScrollingDeltas,
+                                           gesture: !event.phase.isEmpty || momentum,
+                                           command: event.modifierFlags.contains(.command))
+            if !momentum { scrollZooming = scroll.zooms }
+            guard !(momentum && (scrollZooming || scroll.zooms)), scroll.delta != .zero else { return }
             input(.scroll(scroll, location))
         }
 
