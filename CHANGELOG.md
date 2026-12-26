@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Find discussion badges with visible counts in unified and split review diffs. Open a thread and reply beneath its code row.
+- Find discussion badges with visible counts in unified and split review diffs. Reply to or resolve the thread beneath its code row.
 
 - Keep the dismiss button close to short workspace and review notices while longer notices wrap.
 

@@ -570,18 +570,24 @@ struct HostedReviewWorkspace: View {
 
     private var inlineDiscussionActions: InlineReviewActions {
         let scope = model.privateReviewKey
+        let request = model.request
+        let open = !scope.isEmpty && request?.state == .open
         let presentation = InlineReviewActions.Presentation(
-            scope: scope, acceptsReplies: !scope.isEmpty && model.request?.state == .open,
+            scope: scope, acceptsReplies: open, supportsResolution: open && model.capabilities?.canResolveDiscussions == true,
             enabled: model.reviewReady && !model.loading && !model.writing,
             sample: model.sample, composing: Set(inlineReplyDrafts.bodies.keys))
         return InlineReviewActions(presentation: presentation, drafts: inlineReplyDrafts,
             collapse: { inlineThreadIDs.subtract($0) },
             submit: { thread in
-                guard scope == model.privateReviewKey, let request = model.request,
+                guard scope == model.privateReviewKey, let request,
                       let body = inlineReplyDrafts.bodies[thread.id] else { return }
                 model.publishInlineReply(body, to: thread, in: request) {
                     if scope == model.privateReviewKey { inlineReplyDrafts.cancel(thread.id) }
                 }
+            },
+            resolve: { thread in
+                guard scope == model.privateReviewKey, let request else { return }
+                model.resolve(thread, resolved: true, in: request)
             })
     }
 
@@ -595,6 +601,8 @@ struct HostedReviewWorkspace: View {
 
     private var discussionPanel: some View {
         let visibleDiscussions = model.discussions.filter { !$0.isEmptyCommentActivity }
+        let request = model.request
+        let scope = model.privateReviewKey
         return VStack(alignment: .leading, spacing: 10) {
             HStack { SectionTitle(text: "Discussion"); Spacer(); CountBadge(value: visibleDiscussions.count) }
             ScrollViewReader { reader in
@@ -604,9 +612,13 @@ struct HostedReviewWorkspace: View {
                             ReviewDiscussionCard(thread: thread, focused: focusedDiscussionID == thread.id,
                                                  navigationEnabled: model.filesReady,
                                                  actionsEnabled: model.reviewReady && model.request?.state == .open && !model.writing && !model.loading,
+                                                 resolutionAvailable: model.capabilities?.canResolveDiscussions == true,
                                                  navigate: { navigateToAnchor($0, discussionID: thread.id) },
                                                  reply: { model.replyingTo = thread; model.anchor = nil },
-                                                 resolve: { model.resolve(thread, resolved: $0) })
+                                                 resolve: { resolved in
+                                                     guard let request, scope == model.privateReviewKey else { return }
+                                                     model.resolve(thread, resolved: resolved, in: request)
+                                                 })
                                 .id(thread.id)
                         }
                         if visibleDiscussions.isEmpty {

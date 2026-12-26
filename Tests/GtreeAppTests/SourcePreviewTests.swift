@@ -166,7 +166,7 @@ struct SourcePreviewTests {
         func actions() -> InlineReviewActions {
             InlineReviewActions(presentation: .init(scope: "fixture", acceptsReplies: true, enabled: true, sample: true,
                                                      composing: Set(drafts.bodies.keys)),
-                                drafts: drafts, collapse: { _ in }, submit: { _ in })
+                                drafts: drafts, collapse: { _ in }, submit: { _ in }, resolve: { _ in })
         }
         editor.discussionActions = actions()
         storage.setAttributedString(rendered.text)
@@ -194,6 +194,14 @@ struct SourcePreviewTests {
         #expect(diff.discussionViewport.accessibilityRole() == .group)
         let codePoint = diff.discussionViewport.convert(NSPoint(x: 5, y: 1), to: diff)
         #expect(diff.discussionViewport.hitTest(codePoint) == nil)
+        var resolvePresentation = actions().presentation
+        #expect(!resolvePresentation.canResolve(thread))
+        resolvePresentation.supportsResolution = true
+        #expect(resolvePresentation.canResolve(thread))
+        let resolved = HostedDiscussion(id: thread.id, anchor: thread.anchor, outdated: false,
+                                        resolved: true, canReply: true, comments: thread.comments)
+        #expect(!resolvePresentation.canResolve(resolved))
+        #expect(InlineReviewDiscussion.height(for: items, width: 340, presentation: resolvePresentation) == narrow.height)
         let readOnlyHeight = InlineReviewDiscussion.height(for: items, width: 340, presentation: nil)
         #expect(narrow.height - readOnlyHeight == 37)
         editor.translucentDiscussions = true

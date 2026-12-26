@@ -346,7 +346,7 @@ final class DiffTextView: NSTextView {
                 collapse: { [weak self] ids in
                     actions.collapse(ids)
                     if let self { self.window?.makeFirstResponder(self) }
-                }, submit: actions.submit)
+                }, submit: actions.submit, resolve: actions.resolve)
             let focus = existing?.focus ?? PassthroughSubject<Void, Never>()
             let section = InlineReviewDiscussion(threads: threads, width: viewportWidth, actions: sectionActions,
                                                  focusRequest: focus, workspaceTranslucent: translucentDiscussions)

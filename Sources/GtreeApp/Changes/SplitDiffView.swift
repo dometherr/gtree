@@ -258,7 +258,7 @@ struct SplitDiffView: View {
         if let actions = discussionActions, !items.isEmpty {
             InlineReviewDiscussion(threads: items, width: width,
                 actions: InlineReviewActions(presentation: actions.presentation, drafts: actions.drafts,
-                    collapse: { ids in actions.collapse(ids); focused = true }, submit: actions.submit))
+                    collapse: { ids in actions.collapse(ids); focused = true }, submit: actions.submit, resolve: actions.resolve))
                 .frame(height: InlineReviewDiscussion.height(for: items, width: width, presentation: actions.presentation),
                        alignment: .top)
                 .clipped()

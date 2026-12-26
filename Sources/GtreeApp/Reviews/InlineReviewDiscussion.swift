@@ -168,15 +168,21 @@ struct InlineReviewActions {
     struct Presentation: Equatable {
         let scope: String
         let acceptsReplies: Bool
+        var supportsResolution = false
         let enabled: Bool
         let sample: Bool
         let composing: Set<String>
+
+        func canReply(to thread: HostedDiscussion) -> Bool { acceptsReplies && thread.canReply }
+        func canResolve(_ thread: HostedDiscussion) -> Bool { supportsResolution && thread.resolved == false }
+        func isComposing(_ thread: HostedDiscussion) -> Bool { canReply(to: thread) && composing.contains(thread.id) }
     }
 
     let presentation: Presentation
     let drafts: InlineReviewReplyDrafts
     let collapse: ([InlineReviewItem.ID]) -> Void
     let submit: (HostedDiscussion) -> Void
+    let resolve: (HostedDiscussion) -> Void
 }
 
 /// The same section sits in the reserved row of either review diff layout.
@@ -212,9 +218,9 @@ struct InlineReviewDiscussion: View {
         return threads.reduce(42 + 2 * sectionSpacing) { total, thread in
             let comments = thread.comments.reduce(CGFloat.zero) { $0 + 27 + bodyHeight($1.body, width: width) }
             var controls: CGFloat = 0
-            if case .discussion(let discussion) = thread, discussion.canReply,
-               let presentation, presentation.acceptsReplies {
-                controls = replySpacing + (presentation.composing.contains(discussion.id) ? 97 : 28)
+            if case .discussion(let discussion) = thread, let presentation,
+               presentation.canReply(to: discussion) || presentation.canResolve(discussion) {
+                controls = replySpacing + (presentation.isComposing(discussion) ? 97 : 28)
             }
             return total + (showsThreadTitle(thread, count: threads.count) ? 22 : 0) + comments + controls
         }
@@ -287,8 +293,9 @@ struct InlineReviewDiscussion: View {
                                 in: RoundedRectangle(cornerRadius: 4))
                     .clipped()
                 }
-                if case .discussion(let discussion) = thread, discussion.canReply, actions.presentation.acceptsReplies {
-                    InlineDiscussionReply(thread: discussion, actions: actions, drafts: actions.drafts)
+                if case .discussion(let discussion) = thread,
+                   actions.presentation.canReply(to: discussion) || actions.presentation.canResolve(discussion) {
+                    InlineDiscussionControls(thread: discussion, actions: actions, drafts: actions.drafts)
                         .padding(.top, Self.replySpacing)
                 }
             }
@@ -298,14 +305,14 @@ struct InlineReviewDiscussion: View {
     }
 }
 
-private struct InlineDiscussionReply: View {
+private struct InlineDiscussionControls: View {
     let thread: HostedDiscussion
     let actions: InlineReviewActions
     @ObservedObject var drafts: InlineReviewReplyDrafts
     @FocusState private var editing: Bool
 
     var body: some View {
-        if let body = drafts.bodies[thread.id] {
+        if actions.presentation.canReply(to: thread), let body = drafts.bodies[thread.id] {
             VStack(alignment: .leading, spacing: 5) {
                 TextEditor(text: drafts.binding(for: thread.id))
                     .font(.system(size: 12)).foregroundStyle(Theme.text).scrollContentBackground(.hidden)
@@ -326,10 +333,14 @@ private struct InlineDiscussionReply: View {
                 }.frame(height: 26)
             }.padding(.vertical, 3)
         } else {
-            Button("Reply in Diff") {
-                drafts.begin(thread.id)
-            }.buttonStyle(SoftButton(compact: true))
-                .disabled(!actions.presentation.enabled)
+            HStack(spacing: 8) {
+                if actions.presentation.canReply(to: thread) {
+                    Button("Reply in Diff") { drafts.begin(thread.id) }.buttonStyle(SoftButton(compact: true))
+                }
+                if actions.presentation.canResolve(thread) {
+                    Button("Resolve") { actions.resolve(thread) }.buttonStyle(AccentButton(compact: true))
+                }
+            }.disabled(!actions.presentation.enabled)
                 .frame(height: 28)
         }
     }

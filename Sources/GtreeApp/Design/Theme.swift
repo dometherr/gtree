@@ -53,12 +53,13 @@ struct SoftButton: ButtonStyle {
 struct AccentButton: ButtonStyle {
     @Environment(\.isEnabled) var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var compact = false
     var minimumHeight: CGFloat? = nil
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
+            .font(.system(size: compact ? 11 : 13, weight: .semibold))
             .foregroundStyle(enabled ? Color(hex: 0x09241A) : Theme.muted)
-            .padding(.vertical, 10)
+            .padding(.vertical, compact ? 6 : 10)
             .padding(.horizontal, 13)
             .frame(minHeight: minimumHeight)
             .background(enabled ? Theme.accent.opacity(configuration.isPressed ? 0.76 : 1) : Theme.soft, in: RoundedRectangle(cornerRadius: 8))
