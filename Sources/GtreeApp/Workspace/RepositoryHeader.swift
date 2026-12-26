@@ -19,8 +19,9 @@ struct RepositoryHeader: View {
                 .foregroundStyle(Theme.accent).lineLimit(1).help("Branch: \(repo.branch)")
             Label("\(repo.changes.count)", systemImage: "square.stack")
                 .foregroundStyle(Theme.secondary).help("\(repo.staged.count) staged · \(repo.unstaged.count) unstaged")
-            Label(repo.remotes.isEmpty ? "Local" : "↑ \(repo.ahead)  ↓ \(repo.behind)", systemImage: "arrow.triangle.swap")
-                .foregroundStyle(Theme.secondary).lineLimit(1).help("Sync status")
+            Label([syncTitle, syncCounts, syncUpstream].compactMap { $0 }.joined(separator: " · "), systemImage: "arrow.triangle.swap")
+                .foregroundStyle(Theme.secondary).lineLimit(1)
+                .help(["Sync", syncTitle, syncUpstream, syncCounts].compactMap { $0 }.joined(separator: " · "))
         }
         .font(.system(size: 11, weight: .medium))
         .padding(.horizontal, 12).frame(height: 40)
@@ -49,20 +50,47 @@ struct RepositoryHeader: View {
             HStack(spacing: 8) {
                 metric("Branch", repo.branch, "\(repo.refs.filter { $0.kind == "local" }.count) local", "point.topleft.down.curvedto.point.bottomright.up", accent: true)
                 metric("Changes", "\(repo.changes.count)", "\(repo.staged.count) staged · \(repo.unstaged.count) unstaged", "square.stack")
-                metric("Sync", repo.remotes.isEmpty ? "Local only" : repo.ahead + repo.behind == 0 ? "Up to date" : "Changes", "↑ \(repo.ahead)   ↓ \(repo.behind)", "arrow.triangle.swap")
+                metric("Sync", syncTitle, syncUpstream, "arrow.triangle.swap", counts: syncCounts)
             }
             .layoutPriority(1)
         }
         .padding(.vertical, 8).padding(.horizontal, 6)
     }
 
-    private func metric(_ label: String, _ title: String, _ detail: String, _ icon: String, accent: Bool = false) -> some View {
+    private var syncTitle: String {
+        switch repo.sync {
+        case .localOnly: "Local only"
+        case .noUpstream: "No upstream"
+        case .upstreamGone: "Upstream gone"
+        case .tracking(_, let ahead, let behind): ahead == 0 && behind == 0 ? "Up to date" : "Changes"
+        }
+    }
+
+    private var syncUpstream: String? {
+        switch repo.sync {
+        case .localOnly, .noUpstream: nil
+        case .upstreamGone(let upstream), .tracking(let upstream, _, _): upstream
+        }
+    }
+
+    private var syncCounts: String? {
+        guard case .tracking(_, let ahead, let behind) = repo.sync else { return nil }
+        return "↑ \(ahead) ↓ \(behind)"
+    }
+
+    private func metric(_ label: String, _ title: String, _ detail: String?, _ icon: String,
+                        accent: Bool = false, counts: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Label(label, systemImage: icon).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.muted)
+            HStack(spacing: 5) {
+                Label(label, systemImage: icon).foregroundStyle(Theme.muted)
+                if let counts { Text(counts).foregroundStyle(Theme.secondary).fixedSize() }
+            }.font(.system(size: 10, weight: .medium))
             Text(title).font(.system(size: 17, weight: .semibold)).tracking(-0.4).foregroundStyle(accent ? Theme.accent : Theme.text).lineLimit(1)
-            Text(detail).font(.system(size: 10)).foregroundStyle(Theme.secondary).lineLimit(1)
+            if let detail {
+                Text(detail).font(.system(size: 10)).foregroundStyle(Theme.secondary).lineLimit(1).truncationMode(.middle)
+            }
         }.padding(10).frame(minWidth: 85, idealWidth: 125, maxWidth: 142, alignment: .leading)
-            .help("\(label): \(title) · \(detail)")
+            .help([label, title, detail, counts].compactMap { $0 }.joined(separator: " · "))
             .background(Theme.panel.opacity(0.67), in: RoundedRectangle(cornerRadius: 11))
             .overlay(RoundedRectangle(cornerRadius: 11).stroke(Theme.border))
     }

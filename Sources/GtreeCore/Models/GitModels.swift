@@ -45,6 +45,13 @@ public struct Stash: Identifiable, Hashable, Sendable {
     public let message: String
 }
 
+public enum RepositorySync: Equatable, Sendable {
+    case localOnly
+    case noUpstream
+    case upstreamGone(String)
+    case tracking(upstream: String, ahead: Int, behind: Int)
+}
+
 public struct Repository: Equatable, Sendable {
     public let path: URL
     public let name: String
@@ -57,8 +64,7 @@ public struct Repository: Equatable, Sendable {
     public let stashes: [Stash]
     public let remotes: [String]
     public let worktrees: [URL]
-    public let ahead: Int
-    public let behind: Int
+    public let sync: RepositorySync
     public let version: String
     public internal(set) var operation: GitOperationState? = nil
     public var staged: [Change] { changes.filter(\.isStaged) }
