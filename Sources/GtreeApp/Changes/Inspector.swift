@@ -58,15 +58,19 @@ struct Inspector: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.horizontal, 16).padding(.bottom, 12)
             }
-            ChangedFileFilter(query: $fileQuery, groupByFolder: $groupByFolder)
-                .padding(.horizontal, 13).padding(.bottom, 12)
+            if repo.changes.isEmpty {
+                Spacer(minLength: 0)
+            } else {
+                ChangedFileFilter(query: $fileQuery, groupByFolder: $groupByFolder)
+                    .padding(.horizontal, 13).padding(.bottom, 12)
 
-            VStack(spacing: 0) {
-                fileGroup("Unstaged", changes: repo.unstaged, staged: false, expanded: $unstagedExpanded)
-                Rectangle().fill(Theme.border).frame(height: 1)
-                fileGroup("Staged", changes: repo.staged, staged: true, expanded: $stagedExpanded)
-                if !unstagedExpanded && !stagedExpanded { Spacer() }
-            }.frame(maxHeight: .infinity, alignment: .top)
+                VStack(spacing: 0) {
+                    fileGroup("Unstaged", changes: repo.unstaged, staged: false, expanded: $unstagedExpanded)
+                    Rectangle().fill(Theme.border).frame(height: 1)
+                    fileGroup("Staged", changes: repo.staged, staged: true, expanded: $stagedExpanded)
+                    if !unstagedExpanded && !stagedExpanded { Spacer() }
+                }.frame(maxHeight: .infinity, alignment: .top)
+            }
             commitForm
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }

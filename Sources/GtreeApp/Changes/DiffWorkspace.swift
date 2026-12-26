@@ -57,6 +57,15 @@ struct DiffWorkspace: View {
                     header(path)
                     if mode != .file { selectionBar }
                     preview
+                } else if model.repo?.changes.isEmpty == true, model.commit == nil {
+                    VStack(spacing: 13) {
+                        Image(systemName: "checkmark.circle")
+                            .font(.system(size: 29, weight: .light)).foregroundStyle(Theme.accent)
+                        Text("Working tree clean")
+                            .font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
+                        Button("View History") { model.navigate(.history) }
+                            .buttonStyle(SoftButton(active: true))
+                    }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     HStack(spacing: 8) {
                         historyButton

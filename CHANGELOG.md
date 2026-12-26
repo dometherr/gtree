@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show a clean working tree and a shortcut to History in Changes while keeping message-only amend available.
+
 - See the branch upstream and sync counts in both headers. The headers identify missing and gone upstreams.
 
 - See paused merges and rebases, remaining conflicts, and a shortcut to recovery from the workspace footer.
