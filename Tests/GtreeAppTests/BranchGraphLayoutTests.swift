@@ -152,15 +152,40 @@ struct BranchGraphLayoutTests {
         let label = try #require(initial.labels.first)
         let oldCenter = CGPoint(x: label.rect.midX, y: label.rect.midY)
         #expect(initial.commit(at: oldCenter) == "topic")
+        #expect(initial.commitTarget(at: oldCenter)?.anchor == label.rect)
+        let topic = try #require(initial.nodes.first(where: { $0.id == "topic" }))
+        #expect(initial.commitTarget(at: topic.point)?.id == "topic")
         let moved = fit.zoomed(by: 1.18, around: .zero, in: viewport).panned(by: CGSize(width: 92, height: 70))
         let updated = BranchGraphCanvasGeometry(layout: graph, camera: moved, viewport: viewport, captions: captions)
         let newLabel = try #require(updated.labels.first)
         #expect(updated.commit(at: CGPoint(x: newLabel.rect.midX, y: newLabel.rect.midY)) == "topic")
+        #expect(updated.commitTarget(at: CGPoint(x: newLabel.rect.midX, y: newLabel.rect.midY))?.anchor == newLabel.rect)
         #expect(updated.commit(at: oldCenter) != "topic")
         let away = moved.panned(by: CGSize(width: -1_000, height: -1_000))
         let empty = BranchGraphCanvasGeometry(layout: graph, camera: away, viewport: viewport, captions: captions)
         #expect(empty.labels.isEmpty)
         #expect(empty.commit(at: oldCenter) == nil)
+    }
+
+    @Test @MainActor func hoverPreviewFitsInsideTheCanvasWithoutCoveringItsAnchor() throws {
+        let wide = CGRect(x: 0, y: 0, width: 620, height: 360)
+        let compact = CGRect(x: 0, y: 0, width: 299, height: 150)
+        let anchors = [CGRect(x: 3, y: 17, width: 16, height: 16),
+                       CGRect(x: 279, y: 114, width: 16, height: 16),
+                       CGRect(x: 140, y: 67, width: 16, height: 16)]
+        for bounds in [wide, compact] {
+            let safeArea = bounds.insetBy(dx: BranchGraphCanvasMetrics.cornerRadius,
+                                         dy: BranchGraphCanvasMetrics.cornerRadius)
+            for anchor in anchors {
+                let preview = try #require(BranchGraphCommitPreview.frame(height: 84, near: anchor, in: bounds))
+                #expect(safeArea.contains(preview))
+                #expect(!preview.intersects(anchor))
+            }
+        }
+        let narrow = try #require(BranchGraphCommitPreview.frame(height: 84, near: anchors[2], in: compact))
+        #expect(narrow.width < 256)
+        #expect(BranchGraphCommitPreview.frame(height: 84, near: anchors[2],
+                                               in: CGRect(x: 0, y: 0, width: 299, height: 70)) == nil)
     }
 
     @Test func canvasViewportReservesToolbarGapAndInsetsAtBothWidths() {

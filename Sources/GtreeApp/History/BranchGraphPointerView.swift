@@ -64,6 +64,7 @@ struct BranchGraphPointerView: NSViewRepresentable {
         override func mouseDown(with event: NSEvent) {
             let location = point(of: event)
             window?.makeFirstResponder(self)
+            input?(.hover(nil))
             start = location
             lastDragPoint = nil
         }
@@ -89,7 +90,7 @@ struct BranchGraphPointerView: NSViewRepresentable {
             }
             self.start = nil
             lastDragPoint = nil
-            updatePointer(at: location)
+            setCursor(at: location)
             if !containsViewport(location) { NSCursor.arrow.set() }
         }
 

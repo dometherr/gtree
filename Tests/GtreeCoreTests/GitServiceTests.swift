@@ -103,6 +103,11 @@ struct GitServiceTests {
 
         let graph = try await git.branchGraph(directory, tips: [topic, base, merged])
         #expect(graph.nodes.count == 5)
+        let topicNode = try #require(graph.nodes.first(where: { $0.id == topic }))
+        #expect(topicNode.author == "Gtree Tests")
+        let timestamp = try await git.git(directory, ["show", "-s", "--format=%at", topic])
+        let authorTime = try #require(TimeInterval(timestamp.trimmingCharacters(in: .newlines)))
+        #expect(topicNode.date?.timeIntervalSince1970 == authorTime)
         #expect(graph.nodes.first(where: { $0.id == base })?.parents == [baseWork, merged])
         #expect(graph.nodes.first(where: { $0.id == topic })?.parents == [fork])
         let diverged = try await git.branchGraphRelationship(directory, topic: topic, base: base)
