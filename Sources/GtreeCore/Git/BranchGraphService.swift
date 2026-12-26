@@ -5,6 +5,16 @@ public struct BranchGraphSnapshot: Sendable {
         public let id: String
         public let parents: [String]
         public let subject: String
+        public let author: String
+        public let date: Date?
+
+        init(id: String, parents: [String], subject: String, author: String = "", date: Date? = nil) {
+            self.id = id
+            self.parents = parents
+            self.subject = subject
+            self.author = author
+            self.date = date
+        }
     }
 
     public let nodes: [Node]
@@ -26,18 +36,20 @@ extension GitService {
         }
         for id in tips { try validateCommit(id) }
         let raw = try git(directory, ["--no-replace-objects", "--no-lazy-fetch", "log", "-z", "--topo-order", "--no-notes", "--no-show-signature",
-                                      "--format=%H%x00%P%x00%s", "-n", String(limit + 1)] + tips + ["--"],
+                                      "--format=%H%x00%P%x00%s%x00%an%x00%at", "-n", String(limit + 1)] + tips + ["--"],
                           outputLimit: 2_000_000)
         let fields = raw.components(separatedBy: "\0")
-        guard (fields.count - 1).isMultiple(of: 3), fields.last == "" else {
+        let fieldCount = 5
+        guard (fields.count - 1).isMultiple(of: fieldCount), fields.last == "" else {
             throw GitFailure(message: "Could not read branch graph history.")
         }
-        let positions = stride(from: 0, to: fields.count - 1, by: 3)
+        let positions = stride(from: 0, to: fields.count - 1, by: fieldCount)
         let nodes = positions.prefix(limit).map { index in
             BranchGraphSnapshot.Node(id: fields[index], parents: fields[index + 1].split(separator: " ").map(String.init),
-                                     subject: fields[index + 2])
+                                     subject: fields[index + 2], author: fields[index + 3],
+                                     date: TimeInterval(fields[index + 4]).map(Date.init(timeIntervalSince1970:)))
         }
-        return BranchGraphSnapshot(nodes: nodes, hasMore: fields.count > limit * 3 + 1)
+        return BranchGraphSnapshot(nodes: nodes, hasMore: fields.count > limit * fieldCount + 1)
     }
 
     public func branchGraphRelationship(_ directory: URL, topic: String, base: String) throws -> BranchGraphRelationship {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Hover a Branch Graph commit circle or its visible callout to preview the subject, author, date and branch context.
+
 - Find discussion badges with visible counts in unified and split review diffs. Reply to or resolve the thread beneath its code row. Reply in Diff places keyboard focus in the composer.
 
 - Keep the dismiss button close to short workspace and review notices while longer notices wrap.

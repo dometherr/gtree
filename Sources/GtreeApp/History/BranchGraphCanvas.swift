@@ -14,6 +14,7 @@ struct BranchGraphCanvas: View {
     @Binding var selectedID: String?
     @State private var savedCamera: BranchGraphCamera?
     @State private var pointer: CGPoint?
+    @State private var previewTarget: BranchGraphCanvasGeometry.CommitTarget?
     @Environment(\.translucentWorkspace) private var translucent
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -33,14 +34,14 @@ struct BranchGraphCanvas: View {
             let camera = savedCamera ?? initial
             let scene = BranchGraphCanvasGeometry(layout: layout, camera: camera, viewport: viewport,
                                                   captions: captions(scale: camera.scale))
-            let hovered = pointer.flatMap { scene.commit(at: $0) }
+            let hovered = pointer.flatMap { scene.commitTarget(at: $0) }
             VStack(spacing: 0) {
                 toolbar(camera, viewport: viewport)
                     .frame(height: BranchGraphCanvasMetrics.toolbarHeight)
                     .padding(.bottom, BranchGraphCanvasMetrics.toolbarGap)
                 Panel(translucentOpacity: 0) {
                     Canvas { context, _ in
-                        drawGraph(context, scene: scene, camera: camera, hovered: hovered)
+                        drawGraph(context, scene: scene, camera: camera, hovered: hovered?.id)
                     }
                     .frame(width: viewport.width, height: viewport.height)
                     .background {
@@ -56,14 +57,59 @@ struct BranchGraphCanvas: View {
                         .help("Scroll or drag to pan · ⌘ scroll or pinch to zoom")
                         .accessibilityHidden(true)
                     }
+                    .overlay(alignment: .topLeading) {
+                        if let hovered, previewTarget == hovered {
+                            commitPreview(for: hovered, scene: scene)
+                        }
+                    }
                 }
                 .padding(.horizontal, BranchGraphCanvasMetrics.surfaceInset)
                 .padding(.bottom, BranchGraphCanvasMetrics.surfaceInset)
                 .accessibilityLabel("Branch Graph canvas")
                 .accessibilityHint("Use the commit chooser to read and select commits.")
                 .accessibilityValue(selectedID.map(commitDescription) ?? "No commit selected")
+                .task(id: hovered) {
+                    previewTarget = nil
+                    guard let hovered else { return }
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard !Task.isCancelled else { return }
+                    previewTarget = hovered
+                }
+                .onChange(of: viewport) { _, _ in clearHover() }
+                .onChange(of: labels) { _, _ in clearHover() }
+                .onChange(of: [topic, base]) { _, _ in clearHover() }
+                .onChange(of: selectedID) { _, _ in clearHover() }
+                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+                    clearHover()
+                }
             }
         }
+    }
+
+    @ViewBuilder
+    private func commitPreview(for target: BranchGraphCanvasGeometry.CommitTarget, scene: BranchGraphCanvasGeometry) -> some View {
+        if let node = layout.nodesByID[target.id] {
+            let context = commitContext(for: node, showRefs: true)
+            let preview = BranchGraphCommitPreview(commit: node.commit,
+                context: context.isEmpty ? nil : context.joined(separator: " · "),
+                translucent: translucent && !reduceTransparency)
+            // On a compact canvas, try the pointer itself when the full label
+            // leaves no room for a card beside it.
+            let pointerAnchor = pointer.map { CGRect(x: $0.x - 2, y: $0.y - 2, width: 4, height: 4) }
+            let frame = BranchGraphCommitPreview.frame(height: preview.height, near: target.anchor, in: scene.bounds)
+                ?? pointerAnchor.flatMap { BranchGraphCommitPreview.frame(height: preview.height, near: $0, in: scene.bounds) }
+            if let frame {
+                preview.frame(width: frame.width, height: frame.height)
+                    .offset(x: frame.minX, y: frame.minY)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private func clearHover() {
+        pointer = nil
+        previewTarget = nil
     }
 
     private func toolbar(_ camera: BranchGraphCamera, viewport: CGSize) -> some View {
@@ -94,6 +140,7 @@ struct BranchGraphCanvas: View {
                 }.disabled(camera.scale >= BranchGraphCamera.maximumScale)
                     .keyboardShortcut("=", modifiers: .command)
                 Button {
+                    clearHover()
                     savedCamera = .fit(layout.bounds, in: viewport)
                 } label: {
                     Label("Fit", systemImage: "arrow.up.left.and.arrow.down.right")
@@ -119,15 +166,17 @@ struct BranchGraphCanvas: View {
         let camera = savedCamera ?? initial
         switch value {
         case .pan(let delta):
+            clearHover()
             savedCamera = camera.panned(by: delta)
         case .scroll(let scroll, let point):
-            pointer = point
+            clearHover()
             savedCamera = scroll.applying(to: camera, at: point, in: viewport)
         case .magnify(let factor, let point):
-            pointer = point
+            clearHover()
             savedCamera = camera.zoomed(by: factor, around: point, in: viewport)
         case .hover(let point):
             pointer = point
+            if point.flatMap({ scene.commitTarget(at: $0) }) != previewTarget { previewTarget = nil }
         case .select(let point):
             if let id = scene.commit(at: point) { select(id, camera: camera, viewport: viewport, reveal: false) }
         case .step(let direction):
@@ -136,11 +185,13 @@ struct BranchGraphCanvas: View {
     }
 
     private func zoom(_ camera: BranchGraphCamera, factor: CGFloat, viewport: CGSize) {
+        clearHover()
         savedCamera = camera.zoomed(by: factor, around: CGPoint(x: viewport.width * 0.5, y: viewport.height * 0.5), in: viewport)
     }
 
     private func select(_ id: String, camera: BranchGraphCamera, viewport: CGSize, reveal: Bool) {
         guard let node = layout.nodesByID[id] else { return }
+        clearHover()
         if selectedID == nil {
             savedCamera = camera.centeredKeepingVisible(node.position, graphBounds: layout.bounds, in: inspectorViewport)
         } else if reveal {
@@ -320,19 +371,7 @@ struct BranchGraphCanvas: View {
         let contextFont = NSFont.systemFont(ofSize: 10, weight: .medium)
         return layout.nodes.compactMap { node in
             let id = node.id
-            let topicAtNode = topic?.commit == id
-            let baseAtNode = base?.commit == id
-            let refs = labels[id, default: []].filter { $0.id != topic?.id && $0.id != base?.id }
-            var parts: [String] = []
-            if let topic, topicAtNode { parts.append("Topic · \(topic.name)") }
-            if let base, baseAtNode { parts.append("Base · \(base.name)") }
-            if checkoutID == id {
-                let named = (topicAtNode && topic?.name == checkoutName) || (baseAtNode && base?.name == checkoutName)
-                parts.append(named ? "Checked out" : "Checked out · \(checkoutName)")
-            }
-            if scale >= 0.32 { parts += refs.filter { checkoutID != id || $0.name != checkoutName }.map(\.name) }
-            if mergeBases.contains(id) { parts.append("Merge base") }
-            if node.commit.parents.count > 1 { parts.append("Merge") }
+            let parts = commitContext(for: node, showRefs: scale >= 0.32)
             guard !parts.isEmpty || scale >= 0.64 || id == selectedID else { return nil }
             let subject = node.commit.subject.isEmpty ? String(id.prefix(7)) : node.commit.subject
             let metadata = parts.isEmpty ? nil : parts.joined(separator: " · ")
@@ -341,6 +380,24 @@ struct BranchGraphCanvas: View {
             return BranchGraphCanvasGeometry.Caption(id: id, text: subject, width: max(subjectWidth, contextWidth),
                                                      priority: labelPriority(id), context: metadata)
         }
+    }
+
+    private func commitContext(for node: BranchGraphLayout.Node, showRefs: Bool) -> [String] {
+        let id = node.id
+        let topicAtNode = topic?.commit == id
+        let baseAtNode = base?.commit == id
+        let refs = labels[id, default: []].filter { $0.id != topic?.id && $0.id != base?.id }
+        var parts: [String] = []
+        if let topic, topicAtNode { parts.append("Topic · \(topic.name)") }
+        if let base, baseAtNode { parts.append("Base · \(base.name)") }
+        if checkoutID == id {
+            let named = (topicAtNode && topic?.name == checkoutName) || (baseAtNode && base?.name == checkoutName)
+            parts.append(named ? "Checked out" : "Checked out · \(checkoutName)")
+        }
+        if showRefs { parts += refs.filter { checkoutID != id || $0.name != checkoutName }.map(\.name) }
+        if mergeBases.contains(id) { parts.append("Merge base") }
+        if node.commit.parents.count > 1 { parts.append("Merge") }
+        return parts
     }
 
     private func labelPriority(_ id: String) -> Int {

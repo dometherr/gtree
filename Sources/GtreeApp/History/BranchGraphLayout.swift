@@ -203,6 +203,11 @@ struct BranchGraphCanvasGeometry {
         let rect: CGRect
     }
 
+    struct CommitTarget: Equatable {
+        let id: String
+        let anchor: CGRect
+    }
+
     let bounds: CGRect
     let outline: CGPath
     let nodes: [(id: String, point: CGPoint)]
@@ -240,12 +245,17 @@ struct BranchGraphCanvasGeometry {
         labels = placed
     }
 
-    func commit(at point: CGPoint) -> String? {
+    func commit(at point: CGPoint) -> String? { commitTarget(at: point)?.id }
+
+    func commitTarget(at point: CGPoint) -> CommitTarget? {
         guard outline.contains(point) else { return nil }
-        if let label = labels.first(where: { $0.rect.contains(point) }) { return label.id }
+        if let label = labels.first(where: { $0.rect.contains(point) }) {
+            return CommitTarget(id: label.id, anchor: label.rect)
+        }
         let nearest = nodes.min { distanceSquared($0.point, point) < distanceSquared($1.point, point) }
         guard let nearest, distanceSquared(nearest.point, point) <= 14 * 14 else { return nil }
-        return nearest.id
+        let anchor = CGRect(x: nearest.point.x - 8, y: nearest.point.y - 8, width: 16, height: 16)
+        return CommitTarget(id: nearest.id, anchor: anchor)
     }
 
     private func distanceSquared(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
