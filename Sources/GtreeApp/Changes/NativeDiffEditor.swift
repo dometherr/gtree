@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 import GtreeCore
 
 @MainActor
@@ -69,6 +70,7 @@ struct NativeDiffEditor: NSViewRepresentable {
         editor.onReviewMarker = onReviewMarker
         editor.reviewThreads = source ? [:] : reviewThreads
         editor.discussionActions = discussionActions
+        editor.translucentDiscussions = translucent
         let markersChanged = editor.reviewMarkers != reviewMarkers || editor.hasReviewGutter != (onReviewMarker != nil)
         editor.reviewMarkers = reviewMarkers
         if editor.markerStyles != markerStyles { editor.markerStyles = markerStyles; editor.needsDisplay = true }
@@ -272,11 +274,15 @@ final class DiffTextView: NSTextView {
     var discussionGaps: [Int: NSRange] = [:] { didSet { discussionHeights.removeAll() } }
     var reviewThreads: [Int: [InlineReviewItem]] = [:]
     var discussionActions: InlineReviewActions?
+    var translucentDiscussions = false
+    weak var discussionViewport: DiscussionViewport?
     private var discussionHeights: [Int: CGFloat] = [:]
     private var discussionHosts: [Int: DiscussionHost] = [:]
 
     private struct DiscussionHost {
         let view: NSHostingView<InlineReviewDiscussion>
+        let focus: PassthroughSubject<Void, Never>
+        let translucent: Bool
         let threads: [InlineReviewItem]
         let presentation: InlineReviewActions.Presentation
         let width: CGFloat
@@ -302,7 +308,15 @@ final class DiffTextView: NSTextView {
     private var reviewTracking: NSTrackingArea?
 
     func updateDiscussionWidth(viewportWidth: CGFloat) {
-        guard viewportWidth > 0, let storage = textStorage else { return }
+        guard viewportWidth > 0, let storage = textStorage, let viewport = discussionViewport else { return }
+        let previousIDs = Set(discussionHosts.keys)
+        defer {
+            viewport.isHidden = discussionHosts.isEmpty
+            if previousIDs != Set(discussionHosts.keys), let window {
+                window.recalculateKeyViewLoop()
+                NSAccessibility.post(element: viewport, notification: .layoutChanged)
+            }
+        }
         for id in Array(discussionHosts.keys) where discussionGaps[id] == nil || discussionActions == nil {
             guard let host = discussionHosts.removeValue(forKey: id) else { continue }
             if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: host.view) {
@@ -322,25 +336,29 @@ final class DiffTextView: NSTextView {
                 style.maximumLineHeight = height
                 storage.addAttribute(.paragraphStyle, value: style, range: range)
             }
-            if let host = discussionHosts[id], host.threads == threads,
-               host.presentation == actions.presentation, host.width == viewportWidth { continue }
+            let existing = discussionHosts[id]
+            if let existing, existing.threads == threads, existing.presentation == actions.presentation,
+               existing.width == viewportWidth, existing.translucent == translucentDiscussions { continue }
             let sectionActions = InlineReviewActions(presentation: actions.presentation, drafts: actions.drafts,
                 collapse: { [weak self] ids in
                     actions.collapse(ids)
                     if let self { self.window?.makeFirstResponder(self) }
                 }, submit: actions.submit)
-            let section = InlineReviewDiscussion(threads: threads, width: viewportWidth, actions: sectionActions)
+            let focus = existing?.focus ?? PassthroughSubject<Void, Never>()
+            let section = InlineReviewDiscussion(threads: threads, width: viewportWidth, actions: sectionActions,
+                                                 focusRequest: focus, workspaceTranslucent: translucentDiscussions)
             let view: NSHostingView<InlineReviewDiscussion>
-            if let existing = discussionHosts[id]?.view {
-                view = existing
+            if let existing {
+                view = existing.view
                 view.rootView = section
             } else {
                 view = NSHostingView(rootView: section)
                 view.sizingOptions = []
-                addSubview(view)
+                view.clipsToBounds = true
+                viewport.addSubview(view)
             }
-            discussionHosts[id] = DiscussionHost(view: view, threads: threads,
-                                                  presentation: actions.presentation, width: viewportWidth)
+            discussionHosts[id] = DiscussionHost(view: view, focus: focus, translucent: translucentDiscussions,
+                threads: threads, presentation: actions.presentation, width: viewportWidth)
         }
         positionDiscussionSections()
     }
@@ -357,10 +375,31 @@ final class DiffTextView: NSTextView {
     }
 
     func positionDiscussionSections() {
+        guard let viewport = discussionViewport else { return }
         for (id, host) in discussionHosts {
-            if let frame = discussionFrame(for: id), host.view.frame != frame {
-                host.view.frame = frame
-            }
+            guard let frame = discussionFrame(for: id) else { continue }
+            let positioned = viewport.convert(frame, from: self)
+            if host.view.frame != positioned { host.view.frame = positioned }
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.shift, .command, .control, .option])
+        let location = selectedRange().location
+        guard modifiers.isEmpty, location != NSNotFound,
+              let id = rows(intersecting: NSRange(location: location, length: 1)).first?.line.id else {
+            super.keyDown(with: event)
+            return
+        }
+        if event.charactersIgnoringModifiers == "\r", reviewMarkers[id] != nil, let onReviewMarker {
+            onReviewMarker(id)
+        } else if event.charactersIgnoringModifiers == "\t",
+                  let host = discussionHosts[id], let frame = discussionFrame(for: id) {
+            scrollToVisible(NSRect(x: frame.minX, y: frame.minY, width: 1, height: 36))
+            positionDiscussionSections()
+            host.focus.send()
+        } else {
+            super.keyDown(with: event)
         }
     }
 
@@ -540,6 +579,7 @@ final class DiffTextView: NSTextView {
         let point = convert(event.locationInWindow, from: nil)
         if !source, point.x <= (fixedGutter ? visibleRect.minX : 0) + gutterWidth && !lineRanges.isEmpty {
             if let row = reviewRow(at: point), let onReviewMarker {
+                window?.makeFirstResponder(self)
                 onReviewMarker(row.line.id)
                 return
             }

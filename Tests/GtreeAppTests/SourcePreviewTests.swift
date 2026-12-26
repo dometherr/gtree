@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 @testable import GtreeCore
 import Testing
 @testable import Gtree
@@ -99,6 +100,12 @@ struct SourcePreviewTests {
         let items: [InlineReviewItem] = [.discussion(thread)]
         let rendered = NativeDiffEditor.render(lines, source: false, syntax: nil, reviewThreads: [1: items])
         let editor = DiffTextView(frame: NSRect(x: 0, y: 0, width: 1200, height: 600))
+        editor.setAccessibilityLabel("Diff text")
+        let scroll = NSScrollView()
+        scroll.documentView = editor
+        let diff = DiffEditorContainer(scroll: scroll, editor: editor)
+        diff.frame = editor.frame
+        diff.layout()
         let container = try #require(editor.textContainer)
         let manager = try #require(editor.layoutManager)
         let storage = try #require(editor.textStorage)
@@ -132,6 +139,20 @@ struct SourcePreviewTests {
         let wide = try checkGap(width: 1000)
         let narrow = try checkGap(width: 340)
         #expect(narrow.height > wide.height)
+        let hosted = try #require(diff.discussionViewport.subviews.first as? NSHostingView<InlineReviewDiscussion>)
+        #expect(diff.discussionViewport.isAccessibilityElement())
+        #expect(hosted.superview === diff.discussionViewport)
+        #expect(!hosted.isDescendant(of: editor))
+        #expect(editor.accessibilityLabel() == "Diff text")
+        #expect(diff.discussionViewport.accessibilityRole() == .group)
+        let codePoint = diff.discussionViewport.convert(NSPoint(x: 5, y: 1), to: diff)
+        #expect(diff.discussionViewport.hitTest(codePoint) == nil)
+        let readOnlyHeight = InlineReviewDiscussion.height(for: items, width: 340, presentation: nil)
+        #expect(narrow.height - readOnlyHeight == 37)
+        editor.translucentDiscussions = true
+        let translucent = try checkGap(width: 340)
+        #expect(translucent == narrow)
+        #expect(diff.discussionViewport.subviews.first === hosted)
         drafts.begin(thread.id)
         drafts.binding(for: thread.id).wrappedValue = "Pending response"
         editor.discussionActions = actions()
@@ -143,6 +164,8 @@ struct SourcePreviewTests {
         storage.setAttributedString(collapsed.text)
         editor.updateDiscussionWidth(viewportWidth: 340)
         #expect(editor.discussionFrame(for: 1) == nil)
+        #expect(diff.discussionViewport.subviews.isEmpty)
+        #expect(!diff.discussionViewport.isAccessibilityElement())
         #expect(drafts.bodies[thread.id] == "Pending response")
         #expect(drafts.bodies["other"] == nil)
     }

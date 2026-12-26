@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import GtreeCore
 import SwiftUI
 
@@ -165,7 +166,15 @@ struct InlineReviewDiscussion: View {
     let threads: [InlineReviewItem]
     let width: CGFloat
     let actions: InlineReviewActions
+    var focusRequest: PassthroughSubject<Void, Never>? = nil
+    var workspaceTranslucent: Bool? = nil
+    @Environment(\.translucentWorkspace) private var translucent
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @FocusState private var collapseFocused: Bool
 
+    private static let sectionInset: CGFloat = 8
+    private static let sectionSpacing: CGFloat = 5
+    private static let replySpacing: CGFloat = 9
     private static let horizontalInset: CGFloat = 12
     private static let commentInset: CGFloat = 8
 
@@ -173,7 +182,7 @@ struct InlineReviewDiscussion: View {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         let bounds = ((body.isEmpty ? " " : body + (body.hasSuffix("\n") ? " " : "")) as NSString).boundingRect(
-            with: NSSize(width: max(1, width - 2 * (horizontalInset + commentInset)), height: .greatestFiniteMagnitude),
+            with: NSSize(width: max(1, width - 2 * (sectionInset + horizontalInset + commentInset)), height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: NSFont.systemFont(ofSize: 13), .paragraphStyle: paragraph])
         return max(18, ceil(bounds.height) + 3)
@@ -182,12 +191,12 @@ struct InlineReviewDiscussion: View {
     static func height(for threads: [InlineReviewItem], width: CGFloat,
                        presentation: InlineReviewActions.Presentation?) -> CGFloat {
         guard !threads.isEmpty else { return 0 }
-        return threads.reduce(CGFloat(42)) { total, thread in
+        return threads.reduce(42 + 2 * sectionSpacing) { total, thread in
             let comments = thread.comments.reduce(CGFloat.zero) { $0 + 27 + bodyHeight($1.body, width: width) }
             var controls: CGFloat = 0
             if case .discussion(let discussion) = thread, discussion.canReply,
                let presentation, presentation.acceptsReplies {
-                controls = presentation.composing.contains(discussion.id) ? 97 : 28
+                controls = replySpacing + (presentation.composing.contains(discussion.id) ? 97 : 28)
             }
             return total + (showsThreadTitle(thread, count: threads.count) ? 22 : 0) + comments + controls
         }
@@ -210,6 +219,20 @@ struct InlineReviewDiscussion: View {
     }
 
     var body: some View {
+        Panel(translucentOpacity: 0.72) { content }
+            .environment(\.translucentWorkspace, (workspaceTranslucent ?? translucent) && !reduceTransparency)
+            .padding(.horizontal, Self.sectionInset)
+            .padding(.vertical, Self.sectionSpacing)
+            .frame(width: width, alignment: .leading)
+            .tint(Theme.accent)
+            .environment(\.colorScheme, .dark)
+            .accessibilityElement(children: .contain)
+            .onReceive(focusRequest?.eraseToAnyPublisher() ?? Empty<Void, Never>().eraseToAnyPublisher()) { _ in
+                collapseFocused = true
+            }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Label(sectionTitle, systemImage: threads.allSatisfy(\.isPrivate) ? "sparkles" : "bubble.left.and.text.bubble.right")
@@ -221,6 +244,7 @@ struct InlineReviewDiscussion: View {
                 } label: {
                     Label("Collapse", systemImage: "chevron.up").lineLimit(1)
                 }.buttonStyle(SoftButton(compact: true))
+                    .focused($collapseFocused)
             }.frame(height: 26)
             ForEach(threads) { thread in
                 if Self.showsThreadTitle(thread, count: threads.count) {
@@ -247,17 +271,12 @@ struct InlineReviewDiscussion: View {
                 }
                 if case .discussion(let discussion) = thread, discussion.canReply, actions.presentation.acceptsReplies {
                     InlineDiscussionReply(thread: discussion, actions: actions, drafts: actions.drafts)
+                        .padding(.top, Self.replySpacing)
                 }
             }
         }
         .padding(.horizontal, Self.horizontalInset).padding(.vertical, 8)
-        .frame(width: width, alignment: .leading)
-        .background(Theme.panel)
-        .tint(Theme.accent)
-        .environment(\.colorScheme, .dark)
-        .overlay(alignment: .top) { Rectangle().fill(Theme.accent.opacity(0.38)).frame(height: 1).allowsHitTesting(false) }
-        .overlay(alignment: .bottom) { Rectangle().fill(Theme.border).frame(height: 1).allowsHitTesting(false) }
-        .clipped()
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
