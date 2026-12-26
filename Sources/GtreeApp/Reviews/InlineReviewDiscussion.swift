@@ -155,7 +155,8 @@ struct InlineReviewDiscussion: View {
                         .foregroundStyle(Theme.accent)
                         .lineLimit(1)
                         .frame(height: 14, alignment: .leading)
-                    ForEach(thread.comments) { comment in
+                    ForEach(thread.comments.indices, id: \.self) { index in
+                        let comment = thread.comments[index]
                         VStack(alignment: .leading, spacing: 4) {
                             Text(comment.author).font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(Theme.secondary).lineLimit(1)
@@ -164,6 +165,11 @@ struct InlineReviewDiscussion: View {
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .topLeading)
                                 .frame(height: Self.bodyHeight(comment.body, width: cardWidth), alignment: .topLeading)
+                        }
+                        .background {
+                            if !thread.isPrivate && !index.isMultiple(of: 2) {
+                                RoundedRectangle(cornerRadius: 3).fill(Theme.soft.opacity(0.46))
+                            }
                         }
                     }
                     Text(thread.footer).font(.system(size: 10)).foregroundStyle(Theme.muted)

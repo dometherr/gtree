@@ -19,6 +19,8 @@ struct HostedReviewWorkspace: View {
     @State private var selectedLines: Set<Int> = []
     @State private var selectedSide: HostedLineAnchor.Side?
     @State private var inlineThreadIDs: Set<InlineReviewItem.ID> = []
+    @State private var inlineReplyTarget: HostedDiscussion?
+    @State private var inlineReply = ""
     @State private var selectedLineReview: UUID?
     @State private var lines: [DiffLine] = []
     @State private var parsedFile: HostedReviewFile?
@@ -129,6 +131,7 @@ struct HostedReviewWorkspace: View {
         .onDisappear(perform: model.cancelRead)
         .onChange(of: model.privateReviewKey) { _, _ in
             pendingLineNavigation = nil; inlineThreadIDs = []; selectedLineReview = nil; reveal = nil
+            clearInlineReply()
             selectedLines = []; selectedSide = nil; focusedDiscussionID = nil
             updateLineItems(forceMarkers: true)
         }
@@ -148,6 +151,7 @@ struct HostedReviewWorkspace: View {
         .task(id: model.selectedFile) {
             let file = model.selectedFile
             lines = []; parsedFile = nil; selectedLines = []; reveal = nil
+            clearInlineReply()
             selectedSide = nil; inlineThreadIDs = []; selectedLineReview = nil; focusedDiscussionID = nil
             guard let file else { updateLineItems(forceMarkers: true); return }
             let parser = Task.detached(priority: .userInitiated) { file.lines }
@@ -427,10 +431,11 @@ struct HostedReviewWorkspace: View {
                     Button {
                         if let anchor = selectionAnchor(file) { model.anchor = anchor; model.replyingTo = nil; inspectorVisible = true; compactDiscussion = true; inspectorMode.showAI = false }
                     } label: {
-                        if compactActions { Image(systemName: "bubble.left") }
-                        else { Text("Comment on line").lineLimit(1) }
+                        if compactActions { Image(systemName: "bubble.left.and.text.bubble.right").frame(minWidth: 18) }
+                        else { Label("Comment on line", systemImage: "bubble.left").lineLimit(1) }
                     }
-                    .buttonStyle(SoftButton(compact: true)).iconAction("Comment on line")
+                    .buttonStyle(SoftButton(active: selectionAnchor(file) != nil, compact: compactActions, minimumHeight: 30))
+                    .iconAction("Comment on line")
                     .disabled(selectionAnchor(file) == nil || model.request?.state != .open || model.writing)
                 }.padding(.horizontal, 10).padding(.vertical, 5)
                 let markers = cachedLineMarkers
@@ -451,6 +456,7 @@ struct HostedReviewWorkspace: View {
                                      reviewThreads: oldThreads.merging(newThreads, uniquingKeysWith: +),
                                      onReviewMarker: { id in showLineDiscussion(id, side: nil, markers: markers, items: items) }, selection: $selectedLines)
                 }
+                inlineReplyBar(items)
             } else if (model.loading && !model.filesReady) || (model.selectedFile?.patch != nil && parsedFile != model.selectedFile) {
                 ReviewLoadingSkeleton(kind: .preview).padding(9)
             }
@@ -533,6 +539,59 @@ struct HostedReviewWorkspace: View {
             }
             inspectorVisible = true
         }
+    }
+
+    @ViewBuilder
+    private func inlineReplyBar(_ items: [InlineReviewItem]) -> some View {
+        let threads = items.compactMap { item -> HostedDiscussion? in
+            guard inlineThreadIDs.contains(item.id), case .discussion(let discussion) = item, discussion.canReply else { return nil }
+            return discussion
+        }
+        if let request = model.request, request.state == .open, !threads.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                if let target = inlineReplyTarget, threads.contains(where: { $0.id == target.id }) {
+                    HStack(spacing: 8) {
+                        Text(target.anchor.map { "Reply to line \($0.line)" } ?? "Reply to discussion")
+                            .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.accent)
+                        Spacer()
+                        Button("Cancel", action: clearInlineReply).buttonStyle(SoftButton(compact: true))
+                        Button(model.sample ? "Add Reply" : "Publish Reply") {
+                            model.publishInlineReply(inlineReply, to: target, in: request, onSuccess: clearInlineReply)
+                        }.buttonStyle(SoftButton(active: true, compact: true))
+                            .disabled(!model.reviewReady || model.loading || model.writing ||
+                                      inlineReply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    TextEditor(text: $inlineReply).font(.system(size: 12)).scrollContentBackground(.hidden)
+                        .frame(height: 56).padding(5)
+                        .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 7))
+                        .accessibilityLabel("Inline review reply")
+                        .disabled(model.writing)
+                } else if threads.count == 1, let thread = threads.first {
+                    Button("Reply in Diff") { beginInlineReply(thread) }.buttonStyle(SoftButton(compact: true))
+                        .disabled(model.writing || model.loading || !model.reviewReady)
+                } else {
+                    ReviewChooser(label: "Reply in Diff", symbol: "arrowshape.turn.up.left",
+                                  options: threads.map(\.id), selection: nil, action: { id in
+                        if let thread = threads.first(where: { $0.id == id }) { beginInlineReply(thread) }
+                    }) { id in
+                        if let thread = threads.first(where: { $0.id == id }) {
+                            Text(thread.anchor.map { "Line \($0.line) · @\(thread.comments.first?.author ?? "")" } ?? "Discussion")
+                                .font(.system(size: 11)).foregroundStyle(Theme.text)
+                        }
+                    }.disabled(model.writing || model.loading || !model.reviewReady)
+                }
+            }.padding(8).frame(maxWidth: .infinity, alignment: .leading).background(Theme.panelRaised)
+        }
+    }
+
+    private func beginInlineReply(_ thread: HostedDiscussion) {
+        if inlineReplyTarget?.id != thread.id { inlineReply = "" }
+        inlineReplyTarget = thread
+    }
+
+    private func clearInlineReply() {
+        inlineReplyTarget = nil
+        inlineReply = ""
     }
 
     private func openedThreads(_ markers: [Int: [InlineReviewItem.ID]], items: [InlineReviewItem]) -> [Int: [InlineReviewItem]] {

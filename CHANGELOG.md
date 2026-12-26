@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Find larger comment controls and reply to an opened discussion within the diff. Inline conversations separate authors and replies with subtle row shading.
+
 ## 0.8.0
 
 - Show Source on the left and Target on the right in Compare. Default Target to main and remember branch selections when switching views.

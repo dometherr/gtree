@@ -147,6 +147,27 @@ struct ReviewSelectionTests {
         #expect(model.filesReady && model.discussionsReady && model.reviewReady && model.canRunAIReview)
     }
 
+    @Test func inlineReplyTargetsTheSelectedSampleThreadAndPreservesTheSideDraft() async throws {
+        let model = HostedReviewModel(directory: FileManager.default.temporaryDirectory, git: GitService(), service: HostingAccountService())
+        model.startSample()
+        try await waitForRead(model)
+        let request = try #require(model.request)
+        let thread = try #require(model.discussions.first { $0.anchor != nil })
+        model.comment = "Side panel draft"
+        var sent = false
+        model.publishInlineReply("Inline fixture reply", to: thread, in: request) { sent = true }
+        for _ in 0..<200 where model.writing { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(sent && !model.failed)
+        #expect(model.comment == "Side panel draft")
+        #expect(model.discussions.first { $0.id == thread.id }?.comments.last?.body == "Inline fixture reply")
+
+        model.chooseState(.merged)
+        try await waitForRead(model)
+        sent = false
+        model.publishInlineReply("Stale fixture reply", to: thread, in: request) { sent = true }
+        #expect(!model.writing && !sent)
+    }
+
     private func waitForRead(_ model: HostedReviewModel) async throws {
         for _ in 0..<200 where model.loading { try await Task.sleep(for: .milliseconds(10)) }
         #expect(!model.loading)

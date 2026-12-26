@@ -20,7 +20,7 @@ struct SplitDiffView: View {
     @State private var columnViewportWidth: CGFloat = 0
     @State private var cachedPresentation: Presentation?
     @FocusState private var focused: Bool
-    private var gutterWidth: CGFloat { onReviewMarker == nil ? 68 : 86 }
+    private var gutterWidth: CGFloat { onReviewMarker == nil ? 68 : 94 }
 
     private struct Pair: Identifiable {
         let id: Int
@@ -284,7 +284,7 @@ struct SplitDiffView: View {
                 if showGutter {
                     Text((old ? line.oldNumber : line.newNumber).map(String.init) ?? "")
                         .font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.muted)
-                        .frame(width: onReviewMarker == nil ? 32 : 50, alignment: .trailing)
+                        .frame(width: onReviewMarker == nil ? 32 : 58, alignment: .trailing)
                     Text(line.kind == .addition ? "+" : line.kind == .deletion ? "-" : " ")
                         .font(.system(size: 12, design: .monospaced)).foregroundStyle(tint).frame(width: 10)
                 }
@@ -317,9 +317,9 @@ struct SplitDiffView: View {
                             if count > 1 { Text(count > 9 ? "9+" : String(count)).font(.system(size: 8, weight: .semibold)) }
                         }
                         .foregroundStyle(marker.color)
-                        .frame(width: 28, height: 17)
-                        .background(marker.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
-                    }.buttonStyle(InteractiveStyle(radius: 5)).padding(.top, 4).padding(.leading, 2)
+                        .frame(width: 37, height: 25).contentShape(Rectangle())
+                        .background(marker.color.opacity(0.20), in: RoundedRectangle(cornerRadius: 5))
+                    }.buttonStyle(InteractiveStyle(radius: 5)).padding(.leading, 2)
                         .iconAction("Expand or collapse line discussions", accessibilityLabel: marker.label)
                 }
             }
