@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.1
+
 - Browse staged, modified and untracked files in the checked-out branch’s Files panel. Preview their working contents and see the same status badges as in Changes.
 
 ## 0.9.0
