@@ -1,6 +1,7 @@
 import SwiftUI
 import GtreeCore
 import AppKit
+import Combine
 
 enum WorkspaceTab: String {
     case history = "History", changes = "Changes", files = "Files", compare = "Compare", branchGraph = "Branch Graph", reviews = "Reviews", activity = "Activity"
@@ -114,6 +115,7 @@ final class WorkspaceModel: ObservableObject {
     private var sessions: [String: RepositorySession] = [:]
     private var reviewSessions: [URL: HostedReviewModel] = [:]
     private var historyPresentations: [URL: HistoryPresentation] = [:]
+    let workingFilesRefreshed = PassthroughSubject<URL, Never>()
     private var branchFileSessions: [URL: BranchFileSession] = [:]
     private var lastWorkingFiles: [String: SelectedFile] = [:]
     private var previewGeneration = UUID()
@@ -393,6 +395,7 @@ final class WorkspaceModel: ObservableObject {
             let updated = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
             guard repositoryGeneration == activeGeneration, repo?.path == path, !busy else { return }
             if updated != repo { repo = updated }
+            workingFilesRefreshed.send(path)
             if let commit, !updated.commits.contains(where: { $0.id == commit.id }) { selectWorktree() }
             if let selected = selectedFile, !previewLoading {
                 let generation = previewGeneration
@@ -565,6 +568,7 @@ final class WorkspaceModel: ObservableObject {
         let updated = try await git.overview(path, historyLimit: historyLimits[path.path] ?? 180)
         guard repo?.path == path else { return }
         applyRepositoryRefresh(updated)
+        workingFilesRefreshed.send(path)
     }
 
     private func applyRepositoryRefresh(_ updated: Repository) {

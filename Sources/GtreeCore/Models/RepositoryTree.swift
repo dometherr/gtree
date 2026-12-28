@@ -1,6 +1,6 @@
 import Foundation
 
-/// An entry in a committed Git tree. Object IDs refer to immutable Git objects.
+/// An entry in a committed Git tree or a working tree. Object IDs are empty for untracked entries and working folders.
 public struct RepositoryTreeEntry: Identifiable, Equatable, Sendable {
     public enum Kind: Equatable, Sendable { case directory, file, symbolicLink, submodule }
 

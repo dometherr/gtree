@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Browse staged, modified and untracked files in the checked-out branch’s Files panel. Preview their working contents and see the same status badges as in Changes.
+
 ## 0.9.0
 
 - Open Branch Graph from commit History to see the loaded history fitted to a horizontal canvas. Switch between local branches and locally stored remote-tracking branches. Drag to pan, zoom around the pointer with the mouse wheel or pinch, or enter a scale beside Fit.

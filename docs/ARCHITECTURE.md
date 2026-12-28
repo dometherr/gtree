@@ -34,7 +34,7 @@ Sources/
   GtreeApp/
     App/                native entry point, commands and lifecycle
     Changes/            inspector, editor and split comparison
-    Files/              committed branch tree and file previews
+    Files/              working and committed trees and file previews
     Markdown/           embedded WebKit document renderer and local assets
     History/            graph and commit history
     Hosting/            native account settings and system authentication session
@@ -69,7 +69,7 @@ The terminal panel persists its preferred height and clamps it to the available 
 
 ## Branch file browsing
 
-Branch browsing reads immutable Git tree and blob objects. The selected reference resolves to its current commit ID, and the browser lists folders and all committed files using NUL-delimited tree output. Files are previewed directly from their blob object IDs. The checked-out branch, index and working tree remain independent of the browser selection. Preview reads are bounded to 2 MB and binary data is handled separately from UTF-8 text. AppKit stores exact source text for selection and syntax highlighting, while a clipped sibling view renders the visible line numbers outside the text storage.
+Files shows the current checkout using NUL-delimited Git index and non-ignored untracked paths, with working-tree deletions omitted and change badges sourced from repository status. Working previews use bounded reads beneath the repository directory and display symlink target text without following the link. Selecting another branch or tag resolves its commit and uses immutable Git tree and blob objects. Browsing either source leaves the checkout and index intact. Preview reads are bounded to 2 MB and binary data is handled separately from UTF-8 text. AppKit stores exact source text for selection and syntax highlighting, while a clipped sibling view renders the visible line numbers outside the text storage.
 
 ## Branch comparison
 
