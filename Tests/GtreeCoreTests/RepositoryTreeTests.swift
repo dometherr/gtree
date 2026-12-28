@@ -72,3 +72,73 @@ extension GitServiceTests {
         #expect(try String(contentsOf: changed, encoding: .utf8) == "local uncommitted edit\n")
     }
 }
+
+extension GitServiceTests {
+    @Test func browseWorkingTreeBeforeAndAfterCommit() async throws {
+        let git = GitService()
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("gtree-working-tree-" + UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        _ = try await git.git(root, ["init", "-b", "main"])
+        _ = try await git.git(root, ["config", "user.name", "Gtree Tests"])
+        _ = try await git.git(root, ["config", "user.email", "test@example.test"])
+
+        func write(_ content: String, to path: String) throws {
+            try content.write(to: root.appendingPathComponent(path), atomically: true, encoding: .utf8)
+        }
+        try write("ignored.txt\n", to: ".gitignore")
+        try write("initial", to: "tracked.txt")
+        try write("remove", to: "removed.txt")
+        try write("rename", to: "original.txt")
+        try write("ignored", to: "ignored.txt")
+        let initial = try await git.workingTree(root, changes: git.status(root))
+        #expect(Set(initial.map(\.path)) == [".gitignore", "tracked.txt", "removed.txt", "original.txt"])
+        _ = try await git.perform(root, .stageAll)
+        _ = try await git.perform(root, .commit("Initial files"))
+
+        try write("staged edit", to: "tracked.txt")
+        _ = try await git.perform(root, .stage(["tracked.txt"]))
+        try write("working edit", to: "tracked.txt")
+        try fm.removeItem(at: root.appendingPathComponent("removed.txt"))
+        _ = try await git.git(root, ["mv", "original.txt", "renamed.txt"])
+        try fm.createDirectory(at: root.appendingPathComponent("removed.txt"), withIntermediateDirectories: false)
+        try write("formerly a file", to: "removed.txt/replacement.txt")
+        try write("staged addition", to: "staged.txt")
+        _ = try await git.perform(root, .stage(["staged.txt"]))
+        let nested = root.appendingPathComponent("new/deeper", isDirectory: true)
+        try fm.createDirectory(at: nested, withIntermediateDirectories: true)
+        let unusual = "new/deeper/tab\tand\nnewline.txt"
+        try write("untracked", to: unusual)
+        try Data([0, 255]).write(to: root.appendingPathComponent("binary.dat"))
+        try Data(repeating: 1, count: 2_000_001).write(to: root.appendingPathComponent("large.dat"))
+        try fm.createSymbolicLink(atPath: root.appendingPathComponent("link").path, withDestinationPath: "tracked.txt")
+
+        let before = try await git.status(root)
+        let tree = Dictionary(uniqueKeysWithValues: try await git.workingTree(root, changes: before).map { ($0.path, $0) })
+        #expect(tree["new"]?.kind == .directory)
+        #expect(tree["new/deeper"]?.kind == .directory)
+        #expect(tree["removed.txt"]?.kind == .directory)
+        #expect(tree["removed.txt/replacement.txt"]?.kind == .file)
+        #expect(tree["original.txt"] == nil)
+        #expect(tree["ignored.txt"] == nil)
+        #expect(tree["renamed.txt"] != nil)
+        #expect(tree["staged.txt"] != nil)
+        let tracked = try #require(tree["tracked.txt"])
+        let untracked = try #require(tree[unusual])
+        let binary = try #require(tree["binary.dat"])
+        let large = try #require(tree["large.dat"])
+        let link = try #require(tree["link"])
+        #expect(try await git.workingFilePreview(root, entry: tracked) == .text("working edit"))
+        #expect(try await git.workingFilePreview(root, entry: untracked) == .text("untracked"))
+        #expect(try await git.workingFilePreview(root, entry: binary) == .binary(Data([0, 255])))
+        #expect(try await git.workingFilePreview(root, entry: large) == .tooLarge(bytes: 2_000_001))
+        #expect(try await git.workingFilePreview(root, entry: link) == .text("tracked.txt"))
+        #expect(try await git.status(root) == before)
+
+        let moved = root.appendingPathComponent("moved")
+        try fm.moveItem(at: root.appendingPathComponent("new"), to: moved)
+        try fm.createSymbolicLink(atPath: root.appendingPathComponent("new").path, withDestinationPath: moved.path)
+        await #expect(throws: GitFailure.self) { try await git.workingFilePreview(root, entry: untracked) }
+    }
+}

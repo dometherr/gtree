@@ -6,15 +6,19 @@ struct BranchSnapshot: Equatable {
     let repository: URL
     let reference: String
     let commit: String?
+    let workingCopy: Bool
+    let changes: [Change]
 
     init(repository: Repository, reference: Ref?) {
         self.repository = repository.path
-        self.reference = reference?.id ?? "HEAD"
-        self.commit = reference == nil ? repository.headCommit : repository.refs.first { $0.id == reference?.id }?.commit
+        workingCopy = reference == nil || reference?.id == "refs/heads/\(repository.branch)"
+        self.reference = workingCopy ? "HEAD" : reference?.id ?? "HEAD"
+        self.commit = workingCopy ? repository.headCommit : repository.refs.first { $0.id == reference?.id }?.commit
+        changes = workingCopy ? repository.changes : []
     }
 }
 
-/// Keep the last immutable branch document available when returning to Files.
+/// Keep the Files navigation state available when returning to the workspace.
 struct BranchFileSession {
     let snapshot: BranchSnapshot
     let entries: [RepositoryTreeEntry]
@@ -44,6 +48,7 @@ struct BranchFilesView: View {
     @State private var renderedMarkdown = true
     @State private var markdownAnchor: String?
     @State private var lineSelection: Set<Int> = []
+    @State private var previewRefresh = 0
     @State private var previewLines: [DiffLine] = []
     @State private var scrollCache = DiffScrollCache()
     @Environment(\.translucentWorkspace) private var translucent
@@ -58,7 +63,7 @@ struct BranchFilesView: View {
             _entries = State(initialValue: cached.entries)
             _expanded = State(initialValue: cached.expanded)
             _selected = State(initialValue: cached.selected)
-            _preview = State(initialValue: cached.preview)
+            _preview = State(initialValue: cached.snapshot.workingCopy ? nil : cached.preview)
             _previewLines = State(initialValue: cached.previewLines)
             _search = State(initialValue: cached.search)
             _wrap = State(initialValue: cached.wrap)
@@ -80,6 +85,15 @@ struct BranchFilesView: View {
     private var previewKey: String? {
         guard loadedSnapshot == snapshot, let selected, selected.kind != .directory else { return nil }
         return "\(snapshot.repository.path)|\(snapshot.commit ?? "")|\(selected.path)|\(selected.objectID)"
+    }
+
+    private struct PreviewRequest: Equatable {
+        let key: String?
+        let refresh: Int
+    }
+
+    private var previewRequest: PreviewRequest {
+        PreviewRequest(key: previewKey, refresh: previewRefresh)
     }
 
     private var fileCount: Int { entries.filter { $0.kind != .directory }.count }
@@ -107,7 +121,10 @@ struct BranchFilesView: View {
             }
         }
         .task(id: snapshot) { await loadTree(snapshot) }
-        .task(id: previewKey) { await loadPreview(key: previewKey, entry: selected) }
+        .task(id: previewRequest) { await loadPreview(previewRequest, entry: selected) }
+        .onReceive(model.workingFilesRefreshed) { path in
+            if snapshot.workingCopy, path == repo.path, selected != nil { previewRefresh += 1 }
+        }
         .onDisappear {
             guard let loadedSnapshot, treeError == nil else { return }
             model.saveBranchFileSession(BranchFileSession(snapshot: loadedSnapshot, entries: entries,
@@ -127,16 +144,24 @@ struct BranchFilesView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Branch files").font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.text)
                 HStack(spacing: 6) {
-                    Image(systemName: "lock").font(.system(size: 10))
-                    Text("Committed snapshot")
-                    if let commit = snapshot.commit { Text(String(commit.prefix(8))).fontDesign(.monospaced) }
+                    if snapshot.workingCopy {
+                        Image(systemName: "folder").font(.system(size: 10))
+                        Text("Working tree")
+                    } else {
+                        Image(systemName: "lock").font(.system(size: 10))
+                        Text("Committed snapshot")
+                        if let commit = snapshot.commit { Text(String(commit.prefix(8))).fontDesign(.monospaced) }
+                    }
                 }.font(.system(size: 11)).foregroundStyle(Theme.muted)
             }
             Spacer(minLength: 4)
             Menu {
-                Button("Current branch · \(repo.branch)") { model.browseFiles() }
+                Button { model.browseFiles() } label: {
+                    if snapshot.workingCopy { Label("Current branch · \(repo.branch)", systemImage: "checkmark") }
+                    else { Text("Current branch · \(repo.branch)") }
+                }
                 ForEach(["local", "remote", "tag"], id: \.self) { kind in
-                    let references = repo.refs.filter { $0.kind == kind }
+                    let references = repo.refs.filter { $0.kind == kind && $0.id != "refs/heads/\(repo.branch)" }
                     if !references.isEmpty {
                         Divider()
                         ForEach(references) { ref in
@@ -167,6 +192,9 @@ struct BranchFilesView: View {
 
     private func tree(width: CGFloat) -> some View {
         let rows = loadedSnapshot == snapshot ? visibleRows : []
+        let changes = Dictionary(grouping: snapshot.changes) { change in
+            change.index == "?" && change.path.hasSuffix("/") ? String(change.path.dropLast()) : change.path
+        }
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 7) {
                 Text("FILES").font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(Theme.muted)
@@ -187,7 +215,7 @@ struct BranchFilesView: View {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let treeError {
                 statusMessage(treeError, symbol: "exclamationmark.circle")
-            } else if snapshot.commit == nil {
+            } else if !snapshot.workingCopy && snapshot.commit == nil {
                 statusMessage("No committed files at this reference.", symbol: "folder")
             } else if rows.isEmpty {
                 statusMessage(search.isEmpty ? "This tree is empty." : "No matching files.", symbol: "folder")
@@ -196,7 +224,8 @@ struct BranchFilesView: View {
                     ScrollView {
                         LazyVStack(spacing: 2) {
                             ForEach(rows) { row in
-                                treeRow(row.entry, depth: row.depth, width: width)
+                                treeRow(row.entry, status: fileStatus(changes[row.entry.path] ?? []),
+                                        depth: row.depth, width: width)
                                     .id(row.entry.path)
                             }
                         }.padding(.horizontal, 6).padding(.bottom, 8).compactScrollbars()
@@ -244,7 +273,15 @@ struct BranchFilesView: View {
         return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
     }
 
-    private func treeRow(_ entry: RepositoryTreeEntry, depth: Int, width: CGFloat) -> some View {
+    private func fileStatus(_ changes: [Change]) -> String? {
+        if changes.contains(where: { $0.index == "?" }) { return "?" }
+        guard let change = changes.first else { return nil }
+        if ["DD", "AU", "UD", "UA", "DU", "AA", "UU"].contains(change.index + change.worktree) { return "U" }
+        if ["A", "R", "C"].contains(change.index) { return change.index }
+        return change.isUnstaged ? change.worktree : change.index
+    }
+
+    private func treeRow(_ entry: RepositoryTreeEntry, status: String?, depth: Int, width: CGFloat) -> some View {
         let isDirectory = entry.kind == .directory
         let isSelected = selected?.path == entry.path
         return Button {
@@ -271,18 +308,32 @@ struct BranchFilesView: View {
                     }
                 }
                 Spacer(minLength: 0)
+                if let status { FileStatus(status: status).fixedSize().accessibilityHidden(true) }
             }.padding(.leading, min(CGFloat(depth) * 14, min(168, max(0, width - 110))) + 8)
                 .padding(.trailing, 7).padding(.vertical, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(isSelected ? Theme.accent.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
         }.buttonStyle(InteractiveStyle())
-            .help(entry.path)
+            .help(status.map { "\(entry.path) · \(Self.statusDescription($0))" } ?? entry.path)
             .accessibilityLabel(isDirectory ? "\(expanded.contains(entry.path) ? "Collapse" : "Expand") \(entry.path)" : entry.path)
+            .accessibilityValue(status.map(Self.statusDescription) ?? "")
             .contextMenu {
                 Button("Copy path") { copy(entry.path) }
-                if !isDirectory { Button("Copy blob ID") { copy(entry.objectID) } }
+                if !isDirectory && !snapshot.workingCopy { Button("Copy blob ID") { copy(entry.objectID) } }
             }
+    }
+
+    private static func statusDescription(_ status: String) -> String {
+        switch status {
+        case "?": "Untracked"
+        case "A": "Added"
+        case "R": "Renamed"
+        case "C": "Copied"
+        case "U": "Unmerged"
+        case "T": "File type changed"
+        default: "Modified"
+        }
     }
 
     private func entrySymbol(_ entry: RepositoryTreeEntry) -> String {
@@ -399,7 +450,7 @@ struct BranchFilesView: View {
     }
 
     private func loadTree(_ target: BranchSnapshot) async {
-        guard loadedSnapshot != target || treeError != nil else { return }
+        guard loadedSnapshot != target || target.workingCopy || treeError != nil else { return }
         let previous = loadedSnapshot
         let sameReference = previous?.repository == target.repository && previous?.reference == target.reference
         let previousPath = sameReference ? selected?.path : nil
@@ -407,25 +458,32 @@ struct BranchFilesView: View {
         if !sameReference { expanded.removeAll(); search = "" }
         do {
             let tree: [RepositoryTreeEntry]
-            if let commit = target.commit { tree = try await model.git.repositoryTree(target.repository, commit: commit) }
+            if target.workingCopy { tree = try await model.git.workingTree(target.repository, changes: target.changes) }
+            else if let commit = target.commit { tree = try await model.git.repositoryTree(target.repository, commit: commit) }
             else { tree = [] }
             guard !Task.isCancelled, snapshot == target else { return }
             entries = tree
             expanded.formIntersection(Set(tree.filter { $0.kind == .directory }.map(\.path)))
             loadedSnapshot = target
-            if let previousPath { selected = tree.first { $0.path == previousPath } }
+            if let previousPath {
+                selected = tree.first { $0.path == previousPath && $0.kind != .directory }
+                if target.workingCopy && selected != nil { previewRefresh += 1 }
+            }
         } catch {
             guard !Task.isCancelled, snapshot == target else { return }
             entries = []; treeError = error.localizedDescription; loadedSnapshot = target
         }
     }
 
-    private func loadPreview(key: String?, entry: RepositoryTreeEntry?) async {
-        guard let key, let entry, preview == nil else { return }
-        preview = nil; previewError = nil; lineSelection = []
+    private func loadPreview(_ request: PreviewRequest, entry: RepositoryTreeEntry?) async {
+        let target = snapshot
+        guard let entry, request.key != nil, target.workingCopy || preview == nil else { return }
         do {
-            let result = try await model.git.repositoryFilePreview(repo.path, entry: entry)
-            guard !Task.isCancelled, previewKey == key else { return }
+            let result = try await readPreview(entry, in: target)
+            guard !Task.isCancelled, previewRequest == request, snapshot == target else { return }
+            previewError = nil
+            guard preview != result else { return }
+            lineSelection = []
             if case .text(let text) = result {
                 previewLines = text.components(separatedBy: "\n").enumerated().map {
                     DiffLine(id: $0.offset, text: $0.element, oldNumber: nil, newNumber: $0.offset + 1, kind: .context)
@@ -433,9 +491,15 @@ struct BranchFilesView: View {
             } else { previewLines = [] }
             preview = result
         } catch {
-            guard !Task.isCancelled, previewKey == key else { return }
+            guard !Task.isCancelled, previewRequest == request, snapshot == target else { return }
+            preview = nil
             previewError = error.localizedDescription
         }
+    }
+
+    private func readPreview(_ entry: RepositoryTreeEntry, in target: BranchSnapshot) async throws -> RepositoryFilePreview {
+        if target.workingCopy { return try await model.git.workingFilePreview(target.repository, entry: entry) }
+        return try await model.git.repositoryFilePreview(target.repository, entry: entry)
     }
 
     private func selectFile(_ entry: RepositoryTreeEntry, anchor: String? = nil) {
@@ -474,7 +538,7 @@ struct BranchFilesView: View {
         let mimeTypes = ["png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
             "gif": "image/gif", "webp": "image/webp", "svg": "image/svg+xml"]
         guard let mime = mimeTypes[(entry.path as NSString).pathExtension.lowercased()],
-              let result = try? await model.git.repositoryFilePreview(repo.path, entry: entry),
+              let result = try? await readPreview(entry, in: targetSnapshot),
               loadedSnapshot == targetSnapshot, snapshot == targetSnapshot else { return nil }
         let data: Data
         switch result {
