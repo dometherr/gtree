@@ -322,21 +322,6 @@ extension GitService {
     }
 
     private func withConflictParent<T>(_ directory: URL, path: String, use: (Int32, String) throws -> T) throws -> T {
-        let components = path.components(separatedBy: "/")
-        guard let name = components.last, components.allSatisfy({
-            !$0.isEmpty && $0 != "." && $0 != ".." && $0.lowercased() != ".git" && !$0.contains("\0")
-        }) else { throw unsupportedConflict }
-        let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-        let root = directory.resolvingSymlinksInPath()
-        var parent = open(root.path, flags)
-        guard parent >= 0 else { throw conflictIOFailure }
-        defer { _ = close(parent) }
-        for component in components.dropLast() {
-            let child = openat(parent, component, flags)
-            guard child >= 0 else { throw unsupportedConflict }
-            _ = close(parent)
-            parent = child
-        }
-        return try use(parent, name)
+        try withWorktreeParent(directory, path: path, pathError: unsupportedConflict, rootError: conflictIOFailure, use: use)
     }
 }
