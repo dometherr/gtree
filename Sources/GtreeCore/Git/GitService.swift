@@ -273,6 +273,7 @@ public actor GitService {
             literalPaths = true
         case .stageAll: args = ["add", "-A"]
         case .workingFile(let plan): return try performWorkingFile(directory, plan: plan)
+        case .discardAll(let plan): return try discardAll(directory, plan: plan)
         case .commit(let message):
             guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw GitFailure(message: "Enter a commit message.") }
             if let operation = try operationState(directory) {

@@ -819,8 +819,10 @@ final class WorkspaceModel: ObservableObject {
                 if case .deleteBranch(let plan) = action, ref?.id == plan.reference.id { ref = nil }
                 if case .deleteTag(let reference) = action, ref?.id == reference.id { ref = nil }
                 if let selectedFile { updateSelectedFile(selectedFile) }
-                if case .workingFile = action { show(result.command) }
-                else { show("Git operation completed") }
+                switch action {
+                case .workingFile, .discardAll: show(result.command)
+                default: show("Git operation completed")
+                }
             } catch {
                 activity.insert(ActivityEntry(command: "Git operation", output: error.localizedDescription, success: false), at: 0)
                 onFailure?(error)
@@ -860,6 +862,26 @@ final class WorkspaceModel: ObservableObject {
                 branchPrompt = BranchPrompt(selected: selected, headID: head.id, headSubject: head.subject, execute: execute)
             } catch { if self.repo?.path == path { show(error.localizedDescription, error: true) } }
         } 
+    }
+
+    func requestDiscardAll() {
+        guard let repo, !repo.unstaged.isEmpty, !busy else { return }
+        let path = repo.path
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let plan = try await git.prepareDiscardAll(path, expected: repo.unstaged)
+                guard self.repo?.path == path else { return }
+                prompt = Prompt(title: "Discard all unstaged changes?",
+                    description: "Discard all unstaged changes in \(repo.name), including files hidden by the current filter. Restore tracked paths from the index (\(plan.trackedCount)) and permanently remove untracked files (\(plan.untrackedCount)). Staged changes are preserved.",
+                    placeholder: "", button: "Discard All", confirms: true, destructive: true) { [weak self] _ in
+                        self?.run(.discardAll(plan), in: path)
+                    }
+            } catch {
+                if self.repo?.path == path { show(error.localizedDescription, error: true) }
+            }
+        }
     }
 
     func requestWorkingFileAction(_ action: WorkingFileAction, change: Change) {

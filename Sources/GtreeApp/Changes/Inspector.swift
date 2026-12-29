@@ -94,6 +94,16 @@ struct Inspector: View {
                         Spacer(minLength: 0)
                     }.foregroundStyle(Theme.secondary).padding(.vertical, 8).contentShape(Rectangle())
                 }.buttonStyle(InteractiveStyle()).accessibilityLabel((expanded.wrappedValue ? "Collapse " : "Expand ") + title)
+                if !staged {
+                    Button("Discard All…", role: .destructive) {
+                        model.requestDiscardAll()
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.red).padding(5)
+                    .buttonStyle(InteractiveStyle())
+                    .disabled(changes.isEmpty || model.busy || repo.operation != nil)
+                    .help("Discard all unstaged changes in this repository")
+                }
                 Button { model.run(staged ? .unstage(changes.map(\.path)) : .stageAll) } label: {
                     Text(staged ? "Unstage all" : "Stage all").font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Theme.accent).padding(6).contentShape(Rectangle())

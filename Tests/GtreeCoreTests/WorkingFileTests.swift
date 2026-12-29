@@ -77,6 +77,59 @@ import Testing
         }
     }
 
+    @Test func discardAllRestoresTheIndexAndRemovesOnlyListedUntrackedFiles() async throws {
+        try await withRepository { git, root in
+            let fm = FileManager.default
+            let tracked = root.appendingPathComponent("tracked.txt")
+            let deleted = root.appendingPathComponent("folder/deleted.txt")
+            let ignored = root.appendingPathComponent("ignored.txt")
+            let untracked = root.appendingPathComponent(":(glob)*\nspare")
+            try "ignored.txt\n".write(to: root.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+            _ = try await git.perform(root, .stage([".gitignore"]))
+            try "staged".write(to: tracked, atomically: true, encoding: .utf8)
+            _ = try await git.perform(root, .stage(["tracked.txt"]))
+            try "worktree".write(to: tracked, atomically: true, encoding: .utf8)
+            try fm.removeItem(at: deleted)
+            try "scratch".write(to: untracked, atomically: true, encoding: .utf8)
+            try "ignored".write(to: ignored, atomically: true, encoding: .utf8)
+            let index = try await git.git(root, ["write-tree"])
+
+            let plan = try await git.prepareDiscardAll(root, expected: git.status(root).filter(\.isUnstaged))
+            #expect(plan.trackedCount == 2)
+            #expect(plan.untrackedCount == 1)
+            _ = try await git.perform(root, .discardAll(plan))
+            #expect(try await git.git(root, ["write-tree"]) == index)
+            #expect(try await git.status(root).filter(\.isUnstaged).isEmpty)
+            #expect(try String(contentsOf: tracked, encoding: .utf8) == "staged")
+            #expect(try String(contentsOf: deleted, encoding: .utf8) == "baseline")
+            #expect(try String(contentsOf: ignored, encoding: .utf8) == "ignored")
+            #expect(!fm.fileExists(atPath: untracked.path))
+        }
+    }
+
+    @Test func discardAllRejectsStaleAndUnsupportedPlansBeforeChangingFiles() async throws {
+        try await withRepository { git, root in
+            let tracked = root.appendingPathComponent("tracked.txt")
+            let other = root.appendingPathComponent("other.txt")
+            try "initial edits".write(to: tracked, atomically: true, encoding: .utf8)
+            try "other edits".write(to: other, atomically: true, encoding: .utf8)
+            let plan = try await git.prepareDiscardAll(root, expected: git.status(root).filter(\.isUnstaged))
+            try "newer edits".write(to: tracked, atomically: true, encoding: .utf8)
+            await #expect(throws: GitFailure.self) { try await git.perform(root, .discardAll(plan)) }
+            #expect(try String(contentsOf: tracked, encoding: .utf8) == "newer edits")
+            #expect(try String(contentsOf: other, encoding: .utf8) == "other edits")
+
+            let nested = root.appendingPathComponent("nested")
+            try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+            _ = try await git.git(nested, ["init"])
+            await #expect(throws: GitFailure.self) {
+                try await git.prepareDiscardAll(root, expected: git.status(root).filter(\.isUnstaged))
+            }
+            #expect(try String(contentsOf: other, encoding: .utf8) == "other edits")
+            #expect(FileManager.default.fileExists(atPath: nested.appendingPathComponent(".git").path))
+        }
+    }
+
     private func prepare(_ action: WorkingFileAction, _ path: String, _ git: GitService, _ root: URL) async throws -> WorkingFilePlan {
         let change = try #require(await git.status(root).first { $0.path == path })
         return try await git.prepareWorkingFile(root, change: change, action: action)

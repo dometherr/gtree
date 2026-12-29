@@ -117,7 +117,7 @@ public struct GitResult: Sendable {
 
 public enum GitAction: Sendable {
     case stage([String]), unstage([String]), stageAll, commit(String)
-    case workingFile(WorkingFilePlan)
+    case workingFile(WorkingFilePlan), discardAll(DiscardAllPlan)
     case amend(CommitAmendPlan, includeStaged: Bool, message: String?)
     case operation(GitOperationState, GitOperationAction, message: String? = nil)
     case interactiveRebase(InteractiveRebasePlan, [RebaseInstruction])
