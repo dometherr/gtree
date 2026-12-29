@@ -42,7 +42,7 @@ struct BranchComparisonView: View {
                 Panel { header(selection: selection, branches: branches) }
                 HStack(spacing: 0) {
                     if showFiles {
-                        Panel { fileList }.frame(width: width)
+                        Panel { fileList(hasBranches: source != nil && target != nil) }.frame(width: width)
                         PaneDivider(width: $fileWidth, renderedWidth: width, direction: 1, minimum: 180,
                                     maximum: max(180, geometry.size.width * 0.4), defaultWidth: 260)
                     }
@@ -119,21 +119,27 @@ struct BranchComparisonView: View {
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var fileList: some View {
+    private func fileList(hasBranches: Bool) -> some View {
         let visibleFiles = ChangedFileNavigation.filtered(comparison?.files ?? [], path: \.path, query: fileQuery)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 SectionTitle(text: "Changed files")
                 Spacer()
-                CountBadge(value: visibleFiles.count)
+                if comparison != nil { CountBadge(value: visibleFiles.count) }
             }.padding(.horizontal, 12)
-            ChangedFileFilter(query: $fileQuery, groupByFolder: $groupFilesByFolder).padding(.horizontal, 9)
-            ScrollView {
-                ChangedFileRows(files: visibleFiles, path: \.path, status: { $0.status },
-                                selectedID: selectedFile?.id, groupByFolder: groupFilesByFolder,
-                                query: fileQuery, collapsedFolders: $collapsedFolders) { selectedFile = $0 }
-                    .padding(.horizontal, 9)
-            }.compactScrollbars()
+            if comparison != nil {
+                ChangedFileFilter(query: $fileQuery, groupByFolder: $groupFilesByFolder).padding(.horizontal, 9)
+                ScrollView {
+                    ChangedFileRows(files: visibleFiles, path: \.path, status: { $0.status },
+                                    selectedID: selectedFile?.id, groupByFolder: groupFilesByFolder,
+                                    query: fileQuery, collapsedFolders: $collapsedFolders) { selectedFile = $0 }
+                        .padding(.horizontal, 9)
+                }.compactScrollbars()
+            } else if !hasBranches {
+                Text("Choose two branches to see changed files.")
+                    .font(.system(size: 11)).foregroundStyle(Theme.muted).padding(.horizontal, 12)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }.padding(.vertical, 12).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 

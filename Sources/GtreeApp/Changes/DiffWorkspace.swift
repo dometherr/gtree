@@ -31,6 +31,7 @@ struct DiffWorkspace: View {
     @Binding var mode: PreviewMode
     let scrollCache: DiffScrollCache
     @State private var wrap = true
+    @State private var compactToolbar = false
     @State private var renderedMarkdown = true
     @State private var selection: Set<Int> = []
     @State private var sourceSelection: Set<Int> = []
@@ -76,6 +77,7 @@ struct DiffWorkspace: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .onGeometryChange(for: Bool.self) { $0.size.width < 380 } action: { compactToolbar = $0 }
         .onChange(of: previewKey) { _, _ in
             selection = []; sourceSelection = []
             if mode == .file && path != nil { model.loadFileContents() }
@@ -118,10 +120,12 @@ struct DiffWorkspace: View {
 
     private func header(_ path: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 9) {
+            HStack(spacing: compactToolbar ? 5 : 9) {
                 historyButton
-                Image(systemName: "doc.text").foregroundStyle(Theme.accent)
-                    .frame(width: 32, height: 32).background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                if !compactToolbar {
+                    Image(systemName: "doc.text").foregroundStyle(Theme.accent)
+                        .frame(width: 32, height: 32).background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                }
                 VStack(alignment: .leading, spacing: 3) {
                     Text((path as NSString).lastPathComponent).font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
@@ -144,26 +148,21 @@ struct DiffWorkspace: View {
                 }
                 GlyphButton(symbol: "xmark", label: "Close preview", action: model.closePreview)
             }
-            HStack(spacing: 8) {
-                HStack(spacing: 3) {
-                    ForEach(PreviewMode.allCases, id: \.self) { item in
-                        Button {
-                            mode = item
-                        } label: {
-                            Text(item.rawValue).font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(mode == item ? Theme.text : Theme.secondary)
-                                .padding(.horizontal, 9).padding(.vertical, 6)
-                                .background(mode == item ? Theme.soft : .clear, in: RoundedRectangle(cornerRadius: 6))
-                        }.buttonStyle(InteractiveStyle()).accessibilityAddTraits(mode == item ? .isSelected : [])
-                    }
-                }.padding(3).background(Theme.canvas.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+            HStack(spacing: compactToolbar ? 4 : 8) {
+                ReviewTabs(options: PreviewMode.allCases, selection: $mode) { $0.rawValue }
+                    .frame(width: 190)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Preview mode")
+                    .accessibilityValue("\(presentation.additions) additions, \(presentation.deletions) deletions")
                 Spacer(minLength: 0)
-                Text("+\(presentation.additions)").foregroundStyle(Theme.accent)
-                Text("−\(presentation.deletions)").foregroundStyle(Theme.red)
-                if mode != .file || !isMarkdown || !renderedMarkdown {
-                    GlyphButton(symbol: wrap ? "text.alignleft" : "arrow.left.and.right", label: wrap ? "Turn off line wrapping" : "Turn on line wrapping") { wrap.toggle() }
+                if !compactToolbar {
+                    Text("+\(presentation.additions)").foregroundStyle(Theme.accent)
+                    Text("−\(presentation.deletions)").foregroundStyle(Theme.red)
                 }
-                GlyphButton(symbol: "doc.on.doc", label: "Copy entire preview") { copy(mode == .file ? (model.fileContents ?? "") : model.diff, message: "Preview copied") }
+                if mode != .file || !isMarkdown || !renderedMarkdown {
+                    GlyphButton(symbol: wrap ? "text.alignleft" : "arrow.left.and.right", label: wrap ? "Turn off line wrapping" : "Turn on line wrapping", size: compactToolbar ? 25 : 30) { wrap.toggle() }
+                }
+                GlyphButton(symbol: "doc.on.doc", label: "Copy entire preview", size: compactToolbar ? 25 : 30) { copy(mode == .file ? (model.fileContents ?? "") : model.diff, message: "Preview copied") }
             }.font(.system(size: 11, weight: .medium, design: .monospaced))
         }.padding(.horizontal, 13).padding(.vertical, 10)
             .background(Theme.panelRaised.opacity(0.66))
@@ -173,7 +172,7 @@ struct DiffWorkspace: View {
         HStack(spacing: 7) {
             if selection.isEmpty {
                 Image(systemName: "cursorarrow.click.2").foregroundStyle(Theme.muted).font(.system(size: 11))
-                Text("Select text or line numbers")
+                Text(compactToolbar ? "Select lines" : "Select text or line numbers")
                     .foregroundStyle(Theme.secondary).font(.system(size: 11)).lineLimit(1)
                     .help("Click line numbers to select a full line. Shift-click selects a range and Command-click toggles lines.")
             } else {
@@ -189,8 +188,11 @@ struct DiffWorkspace: View {
                 Button {
                     model.applyLines(selectedChanges, action: file.staged ? .unstage : .stage)
                 } label: {
-                    Label(file.staged ? "Unstage lines" : "Stage lines", systemImage: file.staged ? "minus.circle" : "plus.circle")
+                    let symbol = file.staged ? "minus.circle" : "plus.circle"
+                    if compactToolbar { Image(systemName: symbol) }
+                    else { Label(file.staged ? "Unstage lines" : "Stage lines", systemImage: symbol) }
                 }.buttonStyle(SoftButton(active: !selectedChanges.isEmpty, compact: true))
+                    .iconAction(file.staged ? "Unstage lines" : "Stage lines")
                     .disabled(selectedChanges.isEmpty || model.busy || model.previewLoading)
                 if !file.staged {
                     Button {

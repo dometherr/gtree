@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep review diffs visible in short windows and give the floating controls their own row when Overview is hidden. Align the Changes diff controls with Compare and clarify Compare before branch selection.
+
 - Give Gtree a new Canopy app icon with emerald branches and small round commit dots.
 
 - Discard all unstaged changes from the Unstaged header. Confirm which types of files will be reset or removed while preserving staged work.

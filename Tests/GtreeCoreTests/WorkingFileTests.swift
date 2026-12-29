@@ -107,6 +107,27 @@ import Testing
         }
     }
 
+    @Test func discardAllCompletesWhenWorkingFilesShareAnInode() async throws {
+        try await withRepository { git, root in
+            let fm = FileManager.default
+            let tracked = root.appendingPathComponent("tracked.txt")
+            let first = root.appendingPathComponent("a-link.txt")
+            let second = root.appendingPathComponent("b-link.txt")
+            let last = root.appendingPathComponent("z-scratch.txt")
+            try "working".write(to: tracked, atomically: true, encoding: .utf8)
+            try fm.linkItem(at: tracked, to: first)
+            try fm.linkItem(at: tracked, to: second)
+            try "scratch".write(to: last, atomically: true, encoding: .utf8)
+            let plan = try await git.prepareDiscardAll(root, expected: git.status(root).filter(\.isUnstaged))
+            _ = try await git.perform(root, .discardAll(plan))
+            #expect(try await git.status(root).isEmpty)
+            #expect(try String(contentsOf: tracked, encoding: .utf8) == "baseline")
+            #expect(!fm.fileExists(atPath: first.path))
+            #expect(!fm.fileExists(atPath: second.path))
+            #expect(!fm.fileExists(atPath: last.path))
+        }
+    }
+
     @Test func discardAllRejectsStaleAndUnsupportedPlansBeforeChangingFiles() async throws {
         try await withRepository { git, root in
             let tracked = root.appendingPathComponent("tracked.txt")

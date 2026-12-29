@@ -105,7 +105,7 @@ struct Inspector: View {
                     .help("Discard all unstaged changes in this repository")
                 }
                 Button { model.run(staged ? .unstage(changes.map(\.path)) : .stageAll) } label: {
-                    Text(staged ? "Unstage all" : "Stage all").font(.system(size: 11, weight: .medium))
+                    Text(staged ? "Unstage All" : "Stage All").font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Theme.accent).padding(6).contentShape(Rectangle())
                 }.buttonStyle(InteractiveStyle()).disabled(changes.isEmpty || model.busy).opacity(changes.isEmpty ? 0.35 : 1)
             }.padding(.horizontal, 12).frame(height: 38).background(Theme.panelRaised.opacity(0.5))
