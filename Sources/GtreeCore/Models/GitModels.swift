@@ -13,8 +13,9 @@ public struct Change: Hashable, Identifiable, Sendable {
     public var id: String { path }
     public var isStaged: Bool { ![" ", "?", "!"].contains(index) }
     public var isUnstaged: Bool { ![" ", "!"].contains(worktree) }
+    public var isUnmerged: Bool { ["DD", "AU", "UD", "UA", "DU", "AA", "UU"].contains(index + worktree) }
     public var supportsLineActions: Bool {
-        original == nil && !["DD", "AU", "UD", "UA", "DU", "AA", "UU"].contains(index + worktree) &&
+        original == nil && !isUnmerged &&
             !["U", "R", "C"].contains(index) && !["U", "R", "C"].contains(worktree)
     }
 }
@@ -116,6 +117,7 @@ public struct GitResult: Sendable {
 
 public enum GitAction: Sendable {
     case stage([String]), unstage([String]), stageAll, commit(String)
+    case workingFile(WorkingFilePlan)
     case amend(CommitAmendPlan, includeStaged: Bool, message: String?)
     case operation(GitOperationState, GitOperationAction, message: String? = nil)
     case interactiveRebase(InteractiveRebasePlan, [RebaseInstruction])

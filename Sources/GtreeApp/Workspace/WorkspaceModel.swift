@@ -819,7 +819,8 @@ final class WorkspaceModel: ObservableObject {
                 if case .deleteBranch(let plan) = action, ref?.id == plan.reference.id { ref = nil }
                 if case .deleteTag(let reference) = action, ref?.id == reference.id { ref = nil }
                 if let selectedFile { updateSelectedFile(selectedFile) }
-                show("Git operation completed")
+                if case .workingFile = action { show(result.command) }
+                else { show("Git operation completed") }
             } catch {
                 activity.insert(ActivityEntry(command: "Git operation", output: error.localizedDescription, success: false), at: 0)
                 onFailure?(error)
@@ -859,6 +860,36 @@ final class WorkspaceModel: ObservableObject {
                 branchPrompt = BranchPrompt(selected: selected, headID: head.id, headSubject: head.subject, execute: execute)
             } catch { if self.repo?.path == path { show(error.localizedDescription, error: true) } }
         } 
+    }
+
+    func requestWorkingFileAction(_ action: WorkingFileAction, change: Change) {
+        guard let path = repo?.path, !busy else { return }
+        busy = true
+        Task {
+            let plan: WorkingFilePlan
+            do {
+                plan = try await git.prepareWorkingFile(path, change: change, action: action)
+            } catch {
+                busy = false
+                if repo?.path == path { show(error.localizedDescription, error: true) }
+                return
+            }
+            busy = false
+            guard repo?.path == path else { return }
+            if action == .stash {
+                run(.workingFile(plan), in: path)
+                return
+            }
+            let discarding = action == .discard
+            prompt = Prompt(title: discarding ? "Discard unstaged changes?" : "Remove working file?",
+                description: discarding
+                    ? "Restore \(change.path) from the index. Its unstaged changes will be lost."
+                    : "Remove \(change.path) from disk. Any staged version stays in the index.",
+                placeholder: "", button: discarding ? "Discard changes" : "Remove file",
+                confirms: true, destructive: true) { [weak self] _ in
+                    self?.run(.workingFile(plan), in: path)
+                }
+        }
     }
 
     func newStash() {
