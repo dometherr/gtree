@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.2
+
 - Keep review diffs visible in short windows and give the floating controls their own row when Overview is hidden. Align the Changes diff controls with Compare and clarify Compare before branch selection.
 
 - Give Gtree a new Canopy app icon with emerald branches and small round commit dots.
