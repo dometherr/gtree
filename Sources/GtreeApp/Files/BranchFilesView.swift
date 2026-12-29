@@ -276,7 +276,7 @@ struct BranchFilesView: View {
     private func fileStatus(_ changes: [Change]) -> String? {
         if changes.contains(where: { $0.index == "?" }) { return "?" }
         guard let change = changes.first else { return nil }
-        if ["DD", "AU", "UD", "UA", "DU", "AA", "UU"].contains(change.index + change.worktree) { return "U" }
+        if change.isUnmerged { return "U" }
         if ["A", "R", "C"].contains(change.index) { return change.index }
         return change.isUnstaged ? change.worktree : change.index
     }

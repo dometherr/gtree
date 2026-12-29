@@ -102,17 +102,15 @@ struct DockPlacement {
     }
 
     func automatic(in frames: DockFrames, overviewVisible: Bool) -> Automatic {
-        // The natural header and column frames stay measurable even while
-        // Overview is collapsed. Only the content reservation changes.
-        if let title = titleRowCenter(in: frames) {
+        if overviewVisible, let title = titleRowCenter(in: frames) {
             return Automatic(center: title, reservedHeight: 0)
         }
 
-        let reservedHeight = overviewVisible ? dock.height + Self.rowSpacing : 0
+        let reservedHeight = dock.height + Self.rowSpacing
         guard let column = frames.column, !column.isEmpty else {
             return Automatic(center: nil, reservedHeight: reservedHeight)
         }
-        let offset = (frames.overview?.height ?? 0) + Self.rowSpacing
+        let offset = overviewVisible ? (frames.overview?.height ?? 0) + Self.rowSpacing : 0
         let row = CGRect(x: column.minX, y: column.minY + offset, width: column.width, height: dock.height)
         return Automatic(center: fallbackCenter(in: row), reservedHeight: reservedHeight)
     }

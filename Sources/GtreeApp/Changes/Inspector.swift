@@ -51,6 +51,10 @@ struct Inspector: View {
                     }
                 }
                 Spacer()
+                if !repo.changes.isEmpty {
+                    Button(action: model.newStash) { Label("Stash All", systemImage: "archivebox") }
+                        .buttonStyle(SoftButton(compact: true)).disabled(model.busy || repo.operation != nil)
+                }
                 GlyphButton(symbol: "arrow.clockwise", label: "Refresh changes", action: model.refresh)
             }.padding(16)
             if model.tab == .changes {
@@ -90,8 +94,18 @@ struct Inspector: View {
                         Spacer(minLength: 0)
                     }.foregroundStyle(Theme.secondary).padding(.vertical, 8).contentShape(Rectangle())
                 }.buttonStyle(InteractiveStyle()).accessibilityLabel((expanded.wrappedValue ? "Collapse " : "Expand ") + title)
+                if !staged {
+                    Button("Discard All…", role: .destructive) {
+                        model.requestDiscardAll()
+                    }
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.red).padding(5)
+                    .buttonStyle(InteractiveStyle())
+                    .disabled(changes.isEmpty || model.busy || repo.operation != nil)
+                    .help("Discard all unstaged changes in this repository")
+                }
                 Button { model.run(staged ? .unstage(changes.map(\.path)) : .stageAll) } label: {
-                    Text(staged ? "Unstage all" : "Stage all").font(.system(size: 11, weight: .medium))
+                    Text(staged ? "Unstage All" : "Stage All").font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Theme.accent).padding(6).contentShape(Rectangle())
                 }.buttonStyle(InteractiveStyle()).disabled(changes.isEmpty || model.busy).opacity(changes.isEmpty ? 0.35 : 1)
             }.padding(.horizontal, 12).frame(height: 38).background(Theme.panelRaised.opacity(0.5))
@@ -157,6 +171,8 @@ struct Inspector: View {
             }.buttonStyle(InteractiveStyle()).help(file.path)
                 .contextMenu {
                     Button(staged ? "Unstage file" : "Stage file") { model.run(staged ? .unstage([file.path]) : .stage([file.path])) }
+                    Divider()
+                    WorkingFileActions(model: model, change: file)
                     Divider()
                     Button("Copy relative path") {
                         NSPasteboard.general.clearContents()

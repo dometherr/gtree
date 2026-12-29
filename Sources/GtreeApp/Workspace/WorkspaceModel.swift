@@ -819,7 +819,10 @@ final class WorkspaceModel: ObservableObject {
                 if case .deleteBranch(let plan) = action, ref?.id == plan.reference.id { ref = nil }
                 if case .deleteTag(let reference) = action, ref?.id == reference.id { ref = nil }
                 if let selectedFile { updateSelectedFile(selectedFile) }
-                show("Git operation completed")
+                switch action {
+                case .workingFile, .discardAll: show(result.command)
+                default: show("Git operation completed")
+                }
             } catch {
                 activity.insert(ActivityEntry(command: "Git operation", output: error.localizedDescription, success: false), at: 0)
                 onFailure?(error)
@@ -859,6 +862,56 @@ final class WorkspaceModel: ObservableObject {
                 branchPrompt = BranchPrompt(selected: selected, headID: head.id, headSubject: head.subject, execute: execute)
             } catch { if self.repo?.path == path { show(error.localizedDescription, error: true) } }
         } 
+    }
+
+    func requestDiscardAll() {
+        guard let repo, !repo.unstaged.isEmpty, !busy else { return }
+        let path = repo.path
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let plan = try await git.prepareDiscardAll(path, expected: repo.unstaged)
+                guard self.repo?.path == path else { return }
+                prompt = Prompt(title: "Discard all unstaged changes?",
+                    description: "Discard all unstaged changes in \(repo.name), including files hidden by the current filter. Restore tracked paths from the index (\(plan.trackedCount)) and permanently remove untracked files (\(plan.untrackedCount)). Staged changes are preserved.",
+                    placeholder: "", button: "Discard All", confirms: true, destructive: true) { [weak self] _ in
+                        self?.run(.discardAll(plan), in: path)
+                    }
+            } catch {
+                if self.repo?.path == path { show(error.localizedDescription, error: true) }
+            }
+        }
+    }
+
+    func requestWorkingFileAction(_ action: WorkingFileAction, change: Change) {
+        guard let path = repo?.path, !busy else { return }
+        busy = true
+        Task {
+            let plan: WorkingFilePlan
+            do {
+                plan = try await git.prepareWorkingFile(path, change: change, action: action)
+            } catch {
+                busy = false
+                if repo?.path == path { show(error.localizedDescription, error: true) }
+                return
+            }
+            busy = false
+            guard repo?.path == path else { return }
+            if action == .stash {
+                run(.workingFile(plan), in: path)
+                return
+            }
+            let discarding = action == .discard
+            prompt = Prompt(title: discarding ? "Discard unstaged changes?" : "Remove working file?",
+                description: discarding
+                    ? "Restore \(change.path) from the index. Its unstaged changes will be lost."
+                    : "Remove \(change.path) from disk. Any staged version stays in the index.",
+                placeholder: "", button: discarding ? "Discard changes" : "Remove file",
+                confirms: true, destructive: true) { [weak self] _ in
+                    self?.run(.workingFile(plan), in: path)
+                }
+        }
     }
 
     func newStash() {

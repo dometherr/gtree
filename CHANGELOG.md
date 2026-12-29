@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 0.9.2
+
+- Keep review diffs visible in short windows and give the floating controls their own row when Overview is hidden. Align the Changes diff controls with Compare and clarify Compare before branch selection.
+
+- Give Gtree a new Canopy app icon with emerald branches and small round commit dots.
+
+- Discard all unstaged changes from the Unstaged header. Confirm which types of files will be reset or removed while preserving staged work.
+
+- Discard a file’s unstaged changes, remove its working copy, or stash that file from Changes. Use Stash All from the Changes header to save the entire worktree.
+
 ## 0.9.1
 
 - Browse staged, modified and untracked files in the checked-out branch’s Files panel. Preview their working contents and see the same status badges as in Changes.
