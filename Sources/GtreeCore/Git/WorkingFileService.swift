@@ -14,6 +14,17 @@ public struct WorkingFilePlan: Equatable, Sendable {
     let workingFile: WorkingFileIdentity?
 }
 
+public struct DiscardAllPlan: Equatable, Sendable {
+    let repository: URL
+    let branch: String
+    let head: String?
+    let changes: [Change]
+    let files: [WorkingFilePlan]
+
+    public var untrackedCount: Int { files.filter { $0.action == .remove }.count }
+    public var trackedCount: Int { files.count - untrackedCount }
+}
+
 struct WorkingFileIdentity: Equatable, Sendable {
     let device: dev_t
     let inode: ino_t
@@ -41,8 +52,7 @@ extension GitService {
         let changes = try status(directory)
         guard changes.contains(change), !change.isUnmerged else { throw staleWorkingFile }
         let path = change.path
-        let workingFile = try withWorktreeParent(directory, path: path, pathError: unavailableWorkingFile,
-                rootError: unavailableWorkingFile, missingParent: { nil }, use: workingFileIdentity)
+        let workingFile = try workingFileIdentity(directory, path: path)
         let index = try runner.runData(directory, ["ls-files", "--stage", "-z", "--", path],
                                        literalPaths: true, outputLimit: 32_000)
         let head = try? git(directory, ["rev-parse", "--verify", "HEAD"]).trimmingCharacters(in: .newlines)
@@ -85,15 +95,94 @@ extension GitService {
             let output = try git(directory, ["restore", "--worktree", "--", path], literalPaths: true, includeDiagnostics: true)
             return GitResult(command: "Discard unstaged changes in \(path)", output: output)
         case .remove:
-            try withWorktreeParent(directory, path: path, pathError: staleWorkingFile, rootError: staleWorkingFile) { parent, name in
-                guard let current = try workingFileIdentity(parent, name), current == plan.workingFile else { throw staleWorkingFile }
-                guard unlinkat(parent, name, 0) == 0 else { throw unavailableWorkingFile }
-            }
+            try removeWorkingFile(directory, path: path, expected: plan.workingFile)
             return GitResult(command: "Remove working file \(path)", output: "Removed from the working tree.")
         case .stash:
             let output = try git(directory, ["stash", "push", "--include-untracked", "-m", "Stash \(path)", "--", path],
                                  literalPaths: true, includeDiagnostics: true)
             return GitResult(command: "Stash changes in \(path)", output: output)
+        }
+    }
+
+    public func prepareDiscardAll(_ directory: URL, expected: [Change]) throws -> DiscardAllPlan {
+        let changes = try status(directory)
+        let unstaged = changes.filter(\.isUnstaged)
+        guard !unstaged.isEmpty, unstaged == expected else { throw staleWorkingFile }
+        guard !changes.contains(where: \.isUnmerged), try operationState(directory) == nil else {
+            throw GitFailure(message: "Finish the current Git operation before discarding all changes.")
+        }
+        let branch = try git(directory, ["symbolic-ref", "-q", "HEAD"], accepted: [0, 1])
+        let head = try? git(directory, ["rev-parse", "--verify", "HEAD"]).trimmingCharacters(in: .newlines)
+        let index = try runner.runData(directory, ["ls-files", "--stage", "-z"])
+        let selected = Set(unstaged.map(\.path))
+        var indexEntries: [String: Data] = [:]
+        for row in index.split(separator: 0) {
+            guard let separator = row.firstIndex(of: 9),
+                  let path = String(data: row[row.index(after: separator)...], encoding: .utf8),
+                  selected.contains(path) else { continue }
+            indexEntries[path] = row
+        }
+        let files: [WorkingFilePlan] = try unstaged.map { change in
+            let path = change.path
+            let entry = indexEntries[path] ?? Data()
+            let identity = try workingFileIdentity(directory, path: path)
+            let action: WorkingFileAction
+            if change.index == "?", entry.isEmpty, identity != nil {
+                action = .remove
+            } else if ["M", "T", "D"].contains(change.worktree),
+                      entry.starts(with: "100".utf8) || entry.starts(with: "120000 ".utf8) {
+                action = .discard
+            } else {
+                throw GitFailure(message: "Discard All cannot safely handle \(path). Resolve that file separately and retry.")
+            }
+            return WorkingFilePlan(repository: directory, action: action, change: change, head: head,
+                                   index: entry, workingFile: identity)
+        }
+        return DiscardAllPlan(repository: directory, branch: branch, head: head, changes: unstaged, files: files)
+    }
+
+    func discardAll(_ directory: URL, plan: DiscardAllPlan) throws -> GitResult {
+        guard plan.repository == directory, try prepareDiscardAll(directory, expected: plan.changes) == plan else {
+            throw staleWorkingFile
+        }
+        let tracked = plan.files.filter { $0.action == .discard }
+        let untracked = plan.files.filter { $0.action == .remove }
+        do {
+            if !tracked.isEmpty {
+                // A NUL-delimited pathspec file handles arbitrary filenames without process argument limits.
+                let temporary = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                try fm.createDirectory(at: temporary, withIntermediateDirectories: false,
+                                       attributes: [.posixPermissions: 0o700])
+                defer { try? fm.removeItem(at: temporary) }
+                let list = temporary.appendingPathComponent("paths")
+                var paths = Data()
+                for file in tracked {
+                    paths.append(contentsOf: file.change.path.utf8)
+                    paths.append(0)
+                }
+                try paths.write(to: list)
+                _ = try git(directory, ["restore", "--worktree", "--pathspec-from-file", list.path, "--pathspec-file-nul"],
+                            literalPaths: true, includeDiagnostics: true)
+            }
+            for file in untracked {
+                try removeWorkingFile(directory, path: file.change.path, expected: file.workingFile)
+            }
+        } catch {
+            throw GitFailure(message: "Discard All stopped. Some paths may already have been discarded. Review Changes before retrying. \(error.localizedDescription)")
+        }
+        return GitResult(command: "Discarded all unstaged changes",
+                         output: "Restored \(tracked.count) tracked paths and removed \(untracked.count) untracked files.")
+    }
+
+    private func workingFileIdentity(_ directory: URL, path: String) throws -> WorkingFileIdentity? {
+        try withWorktreeParent(directory, path: path, pathError: unavailableWorkingFile,
+                              rootError: unavailableWorkingFile, missingParent: { nil }, use: workingFileIdentity)
+    }
+
+    private func removeWorkingFile(_ directory: URL, path: String, expected: WorkingFileIdentity?) throws {
+        try withWorktreeParent(directory, path: path, pathError: staleWorkingFile, rootError: staleWorkingFile) { parent, name in
+            guard let current = try workingFileIdentity(parent, name), current == expected else { throw staleWorkingFile }
+            guard unlinkat(parent, name, 0) == 0 else { throw unavailableWorkingFile }
         }
     }
 
