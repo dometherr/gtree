@@ -119,7 +119,7 @@ extension GitService {
     }
 
     func withWorktreeParent<T>(_ directory: URL, path: String, pathError: GitFailure, rootError: GitFailure,
-                               use: (Int32, String) throws -> T) throws -> T {
+                               missingParent: (() -> T)? = nil, use: (Int32, String) throws -> T) throws -> T {
         let components = path.components(separatedBy: "/")
         guard let name = components.last, components.allSatisfy({
             !$0.isEmpty && $0 != "." && $0 != ".." && $0.lowercased() != ".git" && !$0.contains("\0")
@@ -131,6 +131,7 @@ extension GitService {
         defer { _ = close(parent) }
         for component in components.dropLast() {
             let child = openat(parent, component, flags)
+            if child < 0, errno == ENOENT, let missingParent { return missingParent() }
             guard child >= 0 else { throw pathError }
             _ = close(parent)
             parent = child

@@ -51,6 +51,10 @@ struct Inspector: View {
                     }
                 }
                 Spacer()
+                if !repo.changes.isEmpty {
+                    Button(action: model.newStash) { Label("Stash All", systemImage: "archivebox") }
+                        .buttonStyle(SoftButton(compact: true)).disabled(model.busy || repo.operation != nil)
+                }
                 GlyphButton(symbol: "arrow.clockwise", label: "Refresh changes", action: model.refresh)
             }.padding(16)
             if model.tab == .changes {
@@ -157,6 +161,8 @@ struct Inspector: View {
             }.buttonStyle(InteractiveStyle()).help(file.path)
                 .contextMenu {
                     Button(staged ? "Unstage file" : "Stage file") { model.run(staged ? .unstage([file.path]) : .stage([file.path])) }
+                    Divider()
+                    WorkingFileActions(model: model, change: file)
                     Divider()
                     Button("Copy relative path") {
                         NSPasteboard.general.clearContents()

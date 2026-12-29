@@ -79,7 +79,9 @@ The Compare workspace accepts two local or remote-tracking branch references. Gi
 
 The diff engine parses Git's unified patch into typed lines with stable identities within the current preview. Gtree selects additions and deletions and reconstructs the desired content from validated source lines. It creates a context-rich patch with Git and uses Git's applicability check before applying the patch to either the index or working tree. It rejects stale previews. Unstaged content, index contents and committed content are distinct surfaces, which is central to predictable staging behavior.
 
-Destructive discard operations require confirmation. Binary files, renames, copies, changes of file mode and unresolved conflicts are intentionally routed to file-level operations.
+Destructive discard operations require confirmation. Binary files and mode changes can use file-level actions. Conflicts use the operation recovery controls.
+
+The Changes workspace can restore one tracked working file from its index entry, unlink a regular file or symlink from the worktree, or stash a single path through Git. Discard and removal recheck the worktree, index and selected file identity after confirmation. Removal opens the parent directory without following symlinks and preserves the index. Single-file stash requires that other paths have no staged edits because Git can include them in the stash's index parent.
 
 ## Hosted and AI reviews
 

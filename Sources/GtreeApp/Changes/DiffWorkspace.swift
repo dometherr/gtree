@@ -131,7 +131,17 @@ struct DiffWorkspace: View {
                 }.help(path).layoutPriority(1)
                 Spacer(minLength: 4)
                 revisionBadge
-                if let item = model.selectedFile { FileStatus(status: item.staged ? item.change.index : item.change.worktree) }
+                if let item = model.selectedFile {
+                    FileStatus(status: item.staged ? item.change.index : item.change.worktree)
+                    if !item.change.isUnmerged && !item.change.path.hasSuffix("/") {
+                        Menu {
+                            WorkingFileActions(model: model, change: item.change)
+                        } label: {
+                            Image(systemName: "ellipsis.circle").font(.system(size: 13))
+                        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                            .iconAction("Working file actions")
+                    }
+                }
                 GlyphButton(symbol: "xmark", label: "Close preview", action: model.closePreview)
             }
             HStack(spacing: 8) {

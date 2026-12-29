@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Discard a file’s unstaged changes, remove its working copy, or stash that file from Changes. Use Stash All from the Changes header to save the entire worktree.
+
 ## 0.9.1
 
 - Browse staged, modified and untracked files in the checked-out branch’s Files panel. Preview their working contents and see the same status badges as in Changes.
