@@ -26,8 +26,13 @@ public struct DiscardAllPlan: Equatable, Sendable {
 }
 
 struct WorkingFileIdentity: Equatable, Sendable {
-    let device: dev_t
-    let inode: ino_t
+    struct Inode: Hashable, Sendable {
+        let device: dev_t
+        let number: ino_t
+    }
+
+    let inode: Inode
+    let linkCount: Int
     let mode: mode_t
     let size: off_t
     let modifiedSeconds: Int
@@ -36,14 +41,23 @@ struct WorkingFileIdentity: Equatable, Sendable {
     let changedNanoseconds: Int
 
     init(_ info: stat) {
-        device = info.st_dev
-        inode = info.st_ino
+        inode = Inode(device: info.st_dev, number: info.st_ino)
+        linkCount = Int(info.st_nlink)
         mode = info.st_mode
         size = info.st_size
         modifiedSeconds = info.st_mtimespec.tv_sec
         modifiedNanoseconds = info.st_mtimespec.tv_nsec
         changedSeconds = info.st_ctimespec.tv_sec
         changedNanoseconds = info.st_ctimespec.tv_nsec
+    }
+
+    func matchesRemoval(of expected: Self, knownUnlinks: Int) -> Bool {
+        if self == expected { return true }
+        // Unlinking a sibling updates ctime and link count on the shared inode.
+        let removedLinks = expected.linkCount - linkCount
+        return removedLinks > 0 && removedLinks <= knownUnlinks
+            && inode == expected.inode && mode == expected.mode && size == expected.size
+            && modifiedSeconds == expected.modifiedSeconds && modifiedNanoseconds == expected.modifiedNanoseconds
     }
 }
 
@@ -164,8 +178,15 @@ extension GitService {
                 _ = try git(directory, ["restore", "--worktree", "--pathspec-from-file", list.path, "--pathspec-file-nul"],
                             literalPaths: true, includeDiagnostics: true)
             }
+            var knownUnlinks: [WorkingFileIdentity.Inode: Int] = [:]
+            for file in tracked {
+                if let inode = file.workingFile?.inode { knownUnlinks[inode, default: 0] += 1 }
+            }
             for file in untracked {
-                try removeWorkingFile(directory, path: file.change.path, expected: file.workingFile)
+                guard let expected = file.workingFile else { throw staleWorkingFile }
+                try removeWorkingFile(directory, path: file.change.path, expected: expected,
+                                      knownUnlinks: knownUnlinks[expected.inode, default: 0])
+                knownUnlinks[expected.inode, default: 0] += 1
             }
         } catch {
             throw GitFailure(message: "Discard All stopped. Some paths may already have been discarded. Review Changes before retrying. \(error.localizedDescription)")
@@ -179,9 +200,10 @@ extension GitService {
                               rootError: unavailableWorkingFile, missingParent: { nil }, use: workingFileIdentity)
     }
 
-    private func removeWorkingFile(_ directory: URL, path: String, expected: WorkingFileIdentity?) throws {
+    private func removeWorkingFile(_ directory: URL, path: String, expected: WorkingFileIdentity?, knownUnlinks: Int = 0) throws {
         try withWorktreeParent(directory, path: path, pathError: staleWorkingFile, rootError: staleWorkingFile) { parent, name in
-            guard let current = try workingFileIdentity(parent, name), current == expected else { throw staleWorkingFile }
+            guard let expected, let current = try workingFileIdentity(parent, name),
+                  current.matchesRemoval(of: expected, knownUnlinks: knownUnlinks) else { throw staleWorkingFile }
             guard unlinkat(parent, name, 0) == 0 else { throw unavailableWorkingFile }
         }
     }
