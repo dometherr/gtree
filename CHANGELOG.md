@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Give Gtree a new Canopy app icon with emerald branches and small round commit dots.
+
 - Discard all unstaged changes from the Unstaged header. Confirm which types of files will be reset or removed while preserving staged work.
 
 - Discard a file’s unstaged changes, remove its working copy, or stash that file from Changes. Use Stash All from the Changes header to save the entire worktree.
