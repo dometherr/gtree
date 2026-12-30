@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Browse changed files in a collapsible file tree by default in Compare, Reviews, and commit inspectors. Switch to a flat list from the file filter.
+
+- Clear the selected branch or reference filter below commit search in History.
+
 - Use the Back and Forward chevrons above the Files tree to revisit previews. After following a relative Markdown link, Back returns you to the reading position you left.
 
 - Hide Overview to expand the main panel immediately. The floating controls overlay the panel in their automatic position.

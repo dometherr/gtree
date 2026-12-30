@@ -21,7 +21,7 @@ struct ReadOnlyCommitInspector: View {
     @State private var fileResult: FileResult?
     @State private var selection: Set<Int> = []
     @State private var query = ""
-    @State private var groupByFolder = true
+    @State private var showFileTree = true
     @State private var collapsed: Set<String> = []
     @State private var scrollCache = DiffScrollCache()
 
@@ -115,10 +115,10 @@ struct ReadOnlyCommitInspector: View {
     private func fileList(_ files: [CommitFile]) -> some View {
         let visible = ChangedFileNavigation.filtered(files, path: \.path, query: query)
         return VStack(alignment: .leading, spacing: 6) {
-            ChangedFileFilter(query: $query, groupByFolder: $groupByFolder, backgroundOpacity: translucent ? 0.27 : 0.68)
+            ChangedFileFilter(query: $query, showsFolders: $showFileTree, backgroundOpacity: translucent ? 0.27 : 0.68)
             ScrollView {
                 ChangedFileRows(files: visible, path: \.path, status: { $0.status },
-                                selectedID: file?.id, groupByFolder: groupByFolder,
+                                selectedID: file?.id, showFileTree: showFileTree,
                                 query: query, collapsedFolders: $collapsed) { rememberedPath = $0.path }
             }.compactScrollbars()
         }

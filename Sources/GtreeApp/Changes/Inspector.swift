@@ -13,7 +13,7 @@ struct Inspector: View {
     @State private var amendError: String?
     @State private var fileQuery = ""
     @State private var commitFileQuery = ""
-    @State private var commitGroupByFolder = false
+    @State private var commitShowsFileTree = true
     @State private var commitCollapsedFolders: Set<String> = []
     @State private var groupByFolder = true
     @State private var collapsedFolders: Set<String> = []
@@ -65,7 +65,7 @@ struct Inspector: View {
             if repo.changes.isEmpty {
                 Spacer(minLength: 0)
             } else {
-                ChangedFileFilter(query: $fileQuery, groupByFolder: $groupByFolder)
+                ChangedFileFilter(query: $fileQuery, showsFolders: $groupByFolder, usesNestedFolders: false)
                     .padding(.horizontal, 13).padding(.bottom, 12)
 
                 VStack(spacing: 0) {
@@ -352,9 +352,9 @@ struct Inspector: View {
                             CountBadge(value: visibleFiles.count)
                             Spacer()
                         }
-                        ChangedFileFilter(query: $commitFileQuery, groupByFolder: $commitGroupByFolder)
+                        ChangedFileFilter(query: $commitFileQuery, showsFolders: $commitShowsFileTree)
                         ChangedFileRows(files: visibleFiles, path: \.path, status: { $0.status },
-                                        selectedID: model.commitFile?.id, groupByFolder: commitGroupByFolder,
+                                        selectedID: model.commitFile?.id, showFileTree: commitShowsFileTree,
                                         query: commitFileQuery, collapsedFolders: $commitCollapsedFolders,
                                         select: model.selectCommitFile)
                         if !detail.stats.isEmpty { Text(detail.stats).font(.system(size: 10)).foregroundStyle(Theme.muted) }

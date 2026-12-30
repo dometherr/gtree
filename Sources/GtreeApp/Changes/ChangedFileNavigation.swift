@@ -7,13 +7,6 @@ enum ChangedFileNavigation {
         return files.filter { $0[keyPath: path].localizedCaseInsensitiveContains(filter) }
     }
 
-    static func folders<File>(_ files: [File], path: KeyPath<File, String>) -> [String: [File]] {
-        Dictionary(grouping: files) { file in
-            let directory = (file[keyPath: path] as NSString).deletingLastPathComponent
-            return directory == "." || directory.isEmpty ? "/" : directory
-        }
-    }
-
     static func hostedStatus(_ status: String) -> String {
         switch status {
         case "added": "A"
@@ -25,9 +18,61 @@ enum ChangedFileNavigation {
     }
 }
 
+enum ChangedFileTreeRow<File: Identifiable>: Identifiable {
+    enum ID: Hashable { case folder(String), file(File.ID) }
+
+    case folder(path: String, depth: Int)
+    case file(File, depth: Int)
+
+    var id: ID {
+        switch self {
+        case .folder(let path, _): .folder(path)
+        case .file(let file, _): .file(file.id)
+        }
+    }
+
+    static func visibleRows(_ files: [File], path: KeyPath<File, String>,
+                            collapsedFolders: Set<String>) -> [Self] {
+        let filesByParent = Dictionary(grouping: files) { parent(of: $0[keyPath: path]) }
+        var foldersByParent: [String: [String]] = [:]
+        var seenFolders: Set<String> = []
+        for parentPath in filesByParent.keys {
+            var folder = parentPath
+            while !folder.isEmpty, seenFolders.insert(folder).inserted {
+                let parentPath = parent(of: folder)
+                foldersByParent[parentPath, default: []].append(folder)
+                folder = parentPath
+            }
+        }
+
+        var rows: [Self] = []
+        rows.reserveCapacity(files.count + seenFolders.count)
+        func appendChildren(of folder: String, depth: Int) {
+            for child in (foldersByParent[folder] ?? []).sorted() {
+                rows.append(.folder(path: child, depth: depth))
+                if !collapsedFolders.contains(child) {
+                    appendChildren(of: child, depth: depth + 1)
+                }
+            }
+            for file in filesByParent[folder] ?? [] {
+                rows.append(.file(file, depth: depth))
+            }
+        }
+        appendChildren(of: "", depth: 0)
+        return rows
+    }
+
+    private static func parent(of path: String) -> String {
+        let scalars = path.unicodeScalars
+        guard let separator = scalars.lastIndex(of: "/") else { return "" }
+        return String(scalars[..<separator])
+    }
+}
+
 struct ChangedFileFilter: View {
     @Binding var query: String
-    @Binding var groupByFolder: Bool
+    @Binding var showsFolders: Bool
+    var usesNestedFolders = true
     var backgroundOpacity = 0.68
 
     var body: some View {
@@ -38,9 +83,9 @@ struct ChangedFileFilter: View {
                 GlyphButton(symbol: "xmark", label: "Clear file filter") { query = "" }
                     .frame(width: 22, height: 22)
             }
-            GlyphButton(symbol: groupByFolder ? "folder.fill" : "list.bullet",
-                        label: groupByFolder ? "Show flat file list" : "Group files by folder") {
-                groupByFolder.toggle()
+            GlyphButton(symbol: showsFolders ? "folder.fill" : "list.bullet",
+                        label: showsFolders ? "Show flat file list" : (usesNestedFolders ? "Show file tree" : "Group files by folder")) {
+                showsFolders.toggle()
             }
         }
         .padding(.horizontal, 9).frame(height: 34)
@@ -49,14 +94,14 @@ struct ChangedFileFilter: View {
     }
 }
 
-/// The same file rows and collapsible folder groups for historical, comparison,
+/// The same file rows and collapsible folders for historical, comparison,
 /// and hosted review changes. Each workspace supplies its own selection action.
 struct ChangedFileRows<File: Identifiable>: View {
     let files: [File]
     let path: KeyPath<File, String>
     let status: (File) -> String
     let selectedID: File.ID?
-    let groupByFolder: Bool
+    let showFileTree: Bool
     let query: String
     @Binding var collapsedFolders: Set<String>
     var hasDiscussion: (File) -> Bool = { _ in false }
@@ -70,44 +115,23 @@ struct ChangedFileRows<File: Identifiable>: View {
                 Text(filtering ? "No matching files" : "No changed files")
                     .font(.system(size: 11)).foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-            } else if groupByFolder {
-                let folders = ChangedFileNavigation.folders(files, path: path)
-                ForEach(groupedRows(folders)) { row in
+            } else if showFileTree {
+                ForEach(ChangedFileTreeRow.visibleRows(files, path: path,
+                        collapsedFolders: filtering ? [] : collapsedFolders)) { row in
                     switch row {
-                    case .folder(let name, let count):
-                        folderHeader(name, count: count)
-                    case .file(let file):
-                        fileRow(file, grouped: true)
+                    case .folder(let folder, let depth):
+                        folderHeader(folder, depth: depth)
+                    case .file(let file, let depth):
+                        fileRow(file, depth: depth, inTree: true)
                     }
                 }
             } else {
-                ForEach(files) { file in fileRow(file, grouped: false) }
+                ForEach(files) { file in fileRow(file, depth: 0, inTree: false) }
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private enum GroupedRow: Identifiable {
-        enum ID: Hashable { case folder(String), file(File.ID) }
-        case folder(String, Int)
-        case file(File)
-
-        var id: ID {
-            switch self {
-            case .folder(let name, _): .folder(name)
-            case .file(let file): .file(file.id)
-            }
-        }
-    }
-
-    private func groupedRows(_ folders: [String: [File]]) -> [GroupedRow] {
-        folders.keys.sorted().flatMap { folder -> [GroupedRow] in
-            let files = folders[folder] ?? []
-            let header = GroupedRow.folder(folder, files.count)
-            return filtering || !collapsedFolders.contains(folder) ? [header] + files.map(GroupedRow.file) : [header]
-        }
-    }
-
-    private func folderHeader(_ folder: String, count: Int) -> some View {
+    private func folderHeader(_ folder: String, depth: Int) -> some View {
         let expanded = filtering || !collapsedFolders.contains(folder)
         return Button {
             if collapsedFolders.contains(folder) { collapsedFolders.remove(folder) }
@@ -115,42 +139,100 @@ struct ChangedFileRows<File: Identifiable>: View {
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                Image(systemName: "folder")
-                Text(folder == "/" ? "Repository root" : folder).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 3)
-                Text("\(count)").monospacedDigit()
+                    .font(.system(size: 9, weight: .semibold)).frame(width: 10)
+                Image(systemName: "folder").foregroundStyle(Theme.accent)
+                Text((folder as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
             }
-            .font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.muted)
-            .padding(.horizontal, 10).padding(.vertical, 7).contentShape(Rectangle())
+            .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
+            .padding(.horizontal, 8).padding(.vertical, 7)
+            .padding(.leading, indent(depth)).contentShape(Rectangle())
         }
         .buttonStyle(InteractiveStyle())
+        .disabled(filtering)
         .help(folder)
-        .accessibilityLabel("\(expanded ? "Collapse" : "Expand") \(folder == "/" ? "Repository root" : folder)")
+        .accessibilityLabel(filtering ? folder : "\(expanded ? "Collapse" : "Expand") \(folder)")
     }
 
-    private func fileRow(_ file: File, grouped: Bool) -> some View {
-        Button { select(file) } label: {
-            ChangedFileRowContent(path: file[keyPath: path], status: status(file),
-                                  grouped: grouped, hasDiscussion: hasDiscussion(file))
-                .padding(8).padding(.leading, grouped ? 18 : 0)
+    private func indent(_ depth: Int) -> CGFloat {
+        min(CGFloat(depth) * 14, 70)
+    }
+
+    private func fileRow(_ file: File, depth: Int, inTree: Bool) -> some View {
+        let filePath = file[keyPath: path]
+        let fileStatus = status(file)
+        let discussed = hasDiscussion(file)
+        return Button { select(file) } label: {
+            ChangedFileRowContent(path: filePath, status: fileStatus,
+                                  showsBasename: inTree, hasDiscussion: discussed)
+                .padding(8).padding(.leading, inTree ? indent(depth) + 17 : 0)
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 .background(selectedID == file.id ? Theme.soft : Theme.canvas, in: RoundedRectangle(cornerRadius: 6))
         }
-        .buttonStyle(InteractiveStyle()).help(file[keyPath: path])
+        .buttonStyle(InteractiveStyle()).help(filePath)
+        .accessibilityLabel(filePath)
+        .accessibilityValue(discussed ? "\(fileStatus), Has line discussion" : fileStatus)
         .accessibilityAddTraits(selectedID == file.id ? .isSelected : [])
     }
 }
 
-struct ChangedFileRowContent: View {
+/// Keeps changed-file browsing available when there is no room for the sidebar.
+struct ChangedFileChooser<File: Identifiable>: View {
+    let files: [File]
+    let path: KeyPath<File, String>
+    let status: (File) -> String
+    let selected: File?
+    @Binding var showFileTree: Bool
+    @Binding var collapsedFolders: Set<String>
+    var hasDiscussion: (File) -> Bool = { _ in false }
+    let select: (File) -> Void
+    @State private var presented = false
+    @State private var query = ""
+
+    var body: some View {
+        Button { query = ""; presented.toggle() } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "doc.text")
+                Text(selected.map { $0[keyPath: path] } ?? "Choose changed file")
+                    .lineLimit(1).truncationMode(.middle)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+        }
+        .accessibilityLabel("Choose changed file")
+        .accessibilityValue(selected.map { $0[keyPath: path] } ?? "")
+        .buttonStyle(SoftButton(active: presented, compact: true))
+        .popover(isPresented: $presented, arrowEdge: .bottom) {
+            VStack(spacing: 7) {
+                ChangedFileFilter(query: $query, showsFolders: $showFileTree)
+                    .padding(.horizontal, 7)
+                ScrollView {
+                    ChangedFileRows(files: ChangedFileNavigation.filtered(files, path: path, query: query),
+                                    path: path, status: status, selectedID: selected?.id,
+                                    showFileTree: showFileTree, query: query, collapsedFolders: $collapsedFolders,
+                                    hasDiscussion: hasDiscussion) { file in
+                        presented = false
+                        select(file)
+                    }.padding(.horizontal, 7)
+                }.compactScrollbars()
+            }
+            .padding(.vertical, 7)
+            .frame(width: 270, height: 300)
+            .background(Theme.panel)
+        }
+        .tint(Theme.accent)
+    }
+}
+
+private struct ChangedFileRowContent: View {
     let path: String
     let status: String
-    var grouped = false
+    var showsBasename = false
     var hasDiscussion = false
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "doc.text").foregroundStyle(Theme.muted)
-            Text(grouped ? (path as NSString).lastPathComponent : path)
+            Text(showsBasename ? (path as NSString).lastPathComponent : path)
                 .font(.system(size: 11)).lineLimit(2).truncationMode(.middle).foregroundStyle(Theme.text)
             Spacer(minLength: 3)
             if hasDiscussion {
