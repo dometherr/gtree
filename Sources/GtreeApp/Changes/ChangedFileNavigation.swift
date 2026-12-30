@@ -104,6 +104,7 @@ struct ChangedFileRows<File: Identifiable>: View {
     let showFileTree: Bool
     let query: String
     @Binding var collapsedFolders: Set<String>
+    var compact = false
     var hasDiscussion: (File) -> Bool = { _ in false }
     let select: (File) -> Void
 
@@ -137,11 +138,12 @@ struct ChangedFileRows<File: Identifiable>: View {
             if collapsedFolders.contains(folder) { collapsedFolders.remove(folder) }
             else { collapsedFolders.insert(folder) }
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: compact ? 5 : 7) {
                 Image(systemName: expanded ? "chevron.down" : "chevron.right")
                     .font(.system(size: 9, weight: .semibold)).frame(width: 10)
                 Image(systemName: "folder").foregroundStyle(Theme.accent)
-                Text((folder as NSString).lastPathComponent).lineLimit(1).truncationMode(.middle)
+                Text((folder as NSString).lastPathComponent)
+                    .lineLimit(1).truncationMode(.middle).layoutPriority(1)
                 Spacer(minLength: 0)
             }
             .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
@@ -155,7 +157,7 @@ struct ChangedFileRows<File: Identifiable>: View {
     }
 
     private func indent(_ depth: Int) -> CGFloat {
-        min(CGFloat(depth) * 14, 70)
+        compact ? min(CGFloat(depth) * 8, 40) : min(CGFloat(depth) * 14, 70)
     }
 
     private func fileRow(_ file: File, depth: Int, inTree: Bool) -> some View {
@@ -164,8 +166,9 @@ struct ChangedFileRows<File: Identifiable>: View {
         let discussed = hasDiscussion(file)
         return Button { select(file) } label: {
             ChangedFileRowContent(path: filePath, status: fileStatus,
-                                  showsBasename: inTree, hasDiscussion: discussed)
-                .padding(8).padding(.leading, inTree ? indent(depth) + 17 : 0)
+                                  showsBasename: inTree, hasDiscussion: discussed, compact: compact)
+                .padding(.horizontal, compact ? 6 : 8).padding(.vertical, 8)
+                .padding(.leading, inTree ? indent(depth) + (compact ? 15 : 17) : 0)
                 .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                 .background(selectedID == file.id ? Theme.soft : Theme.canvas, in: RoundedRectangle(cornerRadius: 6))
         }
@@ -209,7 +212,7 @@ struct ChangedFileChooser<File: Identifiable>: View {
                     ChangedFileRows(files: ChangedFileNavigation.filtered(files, path: path, query: query),
                                     path: path, status: status, selectedID: selected?.id,
                                     showFileTree: showFileTree, query: query, collapsedFolders: $collapsedFolders,
-                                    hasDiscussion: hasDiscussion) { file in
+                                    compact: true, hasDiscussion: hasDiscussion) { file in
                         presented = false
                         select(file)
                     }.padding(.horizontal, 7)
@@ -228,19 +231,23 @@ private struct ChangedFileRowContent: View {
     let status: String
     var showsBasename = false
     var hasDiscussion = false
+    var compact = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: compact ? 5 : 8) {
             Image(systemName: "doc.text").foregroundStyle(Theme.muted)
             Text(showsBasename ? (path as NSString).lastPathComponent : path)
-                .font(.system(size: 11)).lineLimit(2).truncationMode(.middle).foregroundStyle(Theme.text)
+                .font(.system(size: 11)).lineLimit(compact ? 3 : 2)
+                .truncationMode(.middle).foregroundStyle(Theme.text).layoutPriority(1)
             Spacer(minLength: 3)
             if hasDiscussion {
                 Image(systemName: "bubble.left").font(.system(size: 10)).foregroundStyle(Theme.accent)
                     .accessibilityLabel("Has line discussion")
             }
-            FileStatus(status: status)
-            Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(Theme.muted)
+            FileStatus(status: status).fixedSize()
+            if !compact {
+                Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(Theme.muted)
+            }
         }
     }
 }

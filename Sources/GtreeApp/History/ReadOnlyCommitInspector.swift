@@ -45,10 +45,10 @@ struct ReadOnlyCommitInspector: View {
                         placeholder("This commit has no changed files.")
                     } else {
                         GeometryReader { geometry in
-                            let showFilePanel = geometry.size.width >= 550
+                            let fileWidth = Self.fileListWidth(in: geometry.size.width)
                             HStack(alignment: .top, spacing: 9) {
-                                if showFilePanel { fileList(detail.files).frame(width: 180) }
-                                diff(files: detail.files, showFilePanel: showFilePanel)
+                                if let fileWidth { fileList(detail.files).frame(width: fileWidth) }
+                                diff(files: detail.files, showFilePanel: fileWidth != nil)
                             }
                         }
                     }
@@ -71,6 +71,11 @@ struct ReadOnlyCommitInspector: View {
             }
         }
         .task(id: file) { await loadFile(file) }
+    }
+
+    nonisolated static func fileListWidth(in inspectorWidth: CGFloat) -> CGFloat? {
+        guard inspectorWidth >= 550 else { return nil }
+        return min(inspectorWidth * 0.42, 320)
     }
 
     private var header: some View {
@@ -119,7 +124,7 @@ struct ReadOnlyCommitInspector: View {
             ScrollView {
                 ChangedFileRows(files: visible, path: \.path, status: { $0.status },
                                 selectedID: file?.id, showFileTree: showFileTree,
-                                query: query, collapsedFolders: $collapsed) { rememberedPath = $0.path }
+                                query: query, collapsedFolders: $collapsed, compact: true) { rememberedPath = $0.path }
             }.compactScrollbars()
         }
     }
@@ -134,16 +139,10 @@ struct ReadOnlyCommitInspector: View {
                             .lineLimit(1).truncationMode(.middle).help(file.path)
                         Spacer(minLength: 0)
                     } else {
-                        ReviewChooser(label: file.path, symbol: "doc.text", options: files, selection: file,
-                                      action: { rememberedPath = $0.path }, searchText: \.path,
-                                      searchPlaceholder: "Search changed files", expanded: true) { item in
-                            HStack(spacing: 7) {
-                                FileStatus(status: item.status)
-                                Text(verbatim: item.path).font(.system(size: 12)).lineLimit(1)
-                            }
-                        }
-                        .accessibilityLabel("Changed file")
-                        .accessibilityValue(file.path)
+                        ChangedFileChooser(files: files, path: \.path, status: { $0.status },
+                                           selected: file, showFileTree: $showFileTree,
+                                           collapsedFolders: $collapsed) { rememberedPath = $0.path }
+                        Spacer(minLength: 0)
                     }
                     GlyphButton(symbol: wrap ? "text.alignleft" : "arrow.left.and.right",
                                 label: wrap ? "Turn off line wrapping" : "Turn on line wrapping") { wrap.toggle() }

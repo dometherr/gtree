@@ -355,7 +355,7 @@ struct Inspector: View {
                         ChangedFileFilter(query: $commitFileQuery, showsFolders: $commitShowsFileTree)
                         ChangedFileRows(files: visibleFiles, path: \.path, status: { $0.status },
                                         selectedID: model.commitFile?.id, showFileTree: commitShowsFileTree,
-                                        query: commitFileQuery, collapsedFolders: $commitCollapsedFolders,
+                                        query: commitFileQuery, collapsedFolders: $commitCollapsedFolders, compact: true,
                                         select: model.selectCommitFile)
                         if !detail.stats.isEmpty { Text(detail.stats).font(.system(size: 10)).foregroundStyle(Theme.muted) }
                     } else { ProgressView().controlSize(.small).frame(maxWidth: .infinity) }
