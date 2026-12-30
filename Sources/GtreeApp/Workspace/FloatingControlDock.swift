@@ -106,19 +106,20 @@ struct DockPlacement {
             return Automatic(center: title, reservedHeight: 0)
         }
 
-        let reservedHeight = dock.height + Self.rowSpacing
+        let reservedHeight = overviewVisible ? dock.height + Self.rowSpacing : 0
         guard let column = frames.column, !column.isEmpty else {
             return Automatic(center: nil, reservedHeight: reservedHeight)
         }
         let offset = overviewVisible ? (frames.overview?.height ?? 0) + Self.rowSpacing : 0
         let row = CGRect(x: column.minX, y: column.minY + offset, width: column.width, height: dock.height)
-        return Automatic(center: fallbackCenter(in: row), reservedHeight: reservedHeight)
+        let preferredX = overviewVisible ? workspace.width / 2 : column.midX
+        return Automatic(center: fallbackCenter(in: row, preferredX: preferredX), reservedHeight: reservedHeight)
     }
 
-    private func fallbackCenter(in frame: CGRect) -> CGPoint {
+    private func fallbackCenter(in frame: CGRect, preferredX: CGFloat) -> CGPoint {
         let minimumX = frame.minX + dock.width / 2
         let maximumX = frame.maxX - dock.width / 2
-        let x = minimumX <= maximumX ? min(max(workspace.width / 2, minimumX), maximumX) : frame.midX
+        let x = minimumX <= maximumX ? min(max(preferredX, minimumX), maximumX) : frame.midX
         return clamped(CGPoint(x: x, y: frame.midY))
     }
 

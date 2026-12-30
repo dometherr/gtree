@@ -160,7 +160,6 @@ struct BranchFilesView: View {
                     }
                 }.font(.system(size: 11)).foregroundStyle(Theme.muted)
             }
-            historyControls
             Spacer(minLength: 4)
             Menu {
                 Button { model.browseFiles() } label: {
@@ -204,6 +203,7 @@ struct BranchFilesView: View {
         }
         return VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 7) {
+                historyControls
                 Text("FILES").font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(Theme.muted)
                 if loadedSnapshot == snapshot { CountBadge(value: fileCount) }
                 Spacer()
@@ -389,20 +389,22 @@ struct BranchFilesView: View {
     }
 
     private var historyControls: some View {
-        HStack(spacing: 8) {
-            Button { navigateHistory(forward: false) } label: {
-                Label("Back", systemImage: "chevron.left").fixedSize()
+        let ready = loadedSnapshot == snapshot && treeError == nil
+        let canGoBack = ready && history.canGoBack
+        let canGoForward = ready && history.canGoForward
+        return HStack(spacing: 0) {
+            GlyphButton(symbol: "chevron.left", label: "Back to previous file") {
+                navigateHistory(forward: false)
             }
-            .disabled(loadedSnapshot != snapshot || treeError != nil || !history.canGoBack)
-            .help("Go back to the previous file")
-            Button { navigateHistory(forward: true) } label: {
-                Image(systemName: "chevron.right").accessibilityHidden(true)
+            .disabled(!canGoBack)
+            .opacity(canGoBack ? 1 : 0.38)
+            GlyphButton(symbol: "chevron.right", label: "Forward to next file") {
+                navigateHistory(forward: true)
             }
-            .disabled(loadedSnapshot != snapshot || treeError != nil || !history.canGoForward)
-            .accessibilityLabel("Forward")
-            .help("Go forward to the next file")
+            .disabled(!canGoForward)
+            .opacity(canGoForward ? 1 : 0.38)
         }
-        .controlSize(.small)
+        .fixedSize()
     }
 
     private func fileIdentity(_ entry: RepositoryTreeEntry) -> some View {

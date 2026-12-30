@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Use Back and Forward in Files to revisit previews. After following a relative Markdown link, Back returns you to the reading position you left.
+- Use the Back and Forward chevrons above the Files tree to revisit previews. After following a relative Markdown link, Back returns you to the reading position you left.
+
+- Hide Overview to expand the main panel immediately. The floating controls overlay the panel in their automatic position.
 
 ## 0.9.2
 
