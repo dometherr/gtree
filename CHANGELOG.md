@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Use the Back and Forward chevrons above the Files tree to revisit previews. After following a relative Markdown link, Back returns you to the reading position you left.
+
+- Hide Overview to expand the main panel immediately. The floating controls overlay the panel in their automatic position.
+
 ## 0.9.2
 
 - Keep review diffs visible in short windows and give the floating controls their own row when Overview is hidden. Align the Changes diff controls with Compare and clarify Compare before branch selection.
