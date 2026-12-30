@@ -173,7 +173,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func branchFileSession(for snapshot: BranchSnapshot) -> BranchFileSession? {
-        guard let cached = branchFileSessions[snapshot.repository], cached.snapshot == snapshot else { return nil }
+        guard let cached = branchFileSessions[snapshot.repository], cached.snapshot.sharesHistory(with: snapshot) else { return nil }
         return cached
     }
 

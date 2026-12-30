@@ -155,6 +155,7 @@ async function renderDiagrams() {
 }
 
 async function renderImages() {
+    const decoding = [];
     for (const image of documentRoot.querySelectorAll('img[data-gtree-source]')) {
         const source = image.dataset.gtreeSource;
         let data = null;
@@ -163,8 +164,10 @@ async function renderImages() {
             try { data = await window.webkit.messageHandlers.documentImage.postMessage(source); }
             catch { /* The image is unavailable in this preview. */ }
         }
-        if (typeof data === 'string' && data.startsWith('data:image/')) image.src = data;
-        else {
+        if (typeof data === 'string' && data.startsWith('data:image/')) {
+            image.src = data;
+            decoding.push(image.decode().catch(() => {}));
+        } else {
             const fallback = document.createElement('span');
             fallback.className = 'image-unavailable';
             fallback.textContent = image.alt || 'Image unavailable';
@@ -172,14 +175,30 @@ async function renderImages() {
             image.replaceWith(fallback);
         }
     }
+    await Promise.all(decoding);
 }
 
-window.renderMarkdown = async (source) => {
-    renderFrontMatter(source);
-    assignHeadingAnchors();
-    window.scrollTo(0, 0);
-    await renderDiagrams();
-    await renderImages();
+let rendering = false;
+
+function reportReadingPosition() {
+    if (!rendering) window.webkit.messageHandlers.documentScroll?.postMessage(window.scrollY);
+}
+
+window.addEventListener('scroll', reportReadingPosition, { passive: true });
+
+window.renderMarkdown = async (source, anchor, offset) => {
+    rendering = true;
+    try {
+        renderFrontMatter(source);
+        assignHeadingAnchors();
+        window.scrollTo(0, 0);
+        await renderDiagrams();
+        await renderImages();
+        if (offset !== null) window.scrollTo(0, offset);
+        else if (anchor) window.scrollToHeading(anchor);
+    } finally {
+        rendering = false;
+    }
 };
 
 window.scrollToHeading = (id) => {
@@ -197,6 +216,7 @@ documentRoot.addEventListener('click', (event) => {
     if (href.startsWith('#')) {
         try { window.scrollToHeading(decodeURIComponent(href.slice(1))); } catch { /* Invalid fragment. */ }
     } else {
+        reportReadingPosition();
         window.webkit.messageHandlers.documentLink.postMessage(href);
     }
 });

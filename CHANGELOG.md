@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use Back and Forward in Files to revisit previews. After following a relative Markdown link, Back returns you to the reading position you left.
+
 ## 0.9.2
 
 - Keep review diffs visible in short windows and give the floating controls their own row when Overview is hidden. Align the Changes diff controls with Compare and clarify Compare before branch selection.

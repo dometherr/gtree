@@ -12,9 +12,13 @@ struct BranchSnapshot: Equatable {
     init(repository: Repository, reference: Ref?) {
         self.repository = repository.path
         workingCopy = reference == nil || reference?.id == "refs/heads/\(repository.branch)"
-        self.reference = workingCopy ? "HEAD" : reference?.id ?? "HEAD"
+        self.reference = workingCopy ? "refs/heads/\(repository.branch)" : reference?.id ?? "HEAD"
         self.commit = workingCopy ? repository.headCommit : repository.refs.first { $0.id == reference?.id }?.commit
         changes = workingCopy ? repository.changes : []
+    }
+
+    func sharesHistory(with other: BranchSnapshot) -> Bool {
+        repository == other.repository && reference == other.reference && workingCopy == other.workingCopy
     }
 }
 
@@ -29,6 +33,7 @@ struct BranchFileSession {
     let search: String
     let wrap: Bool
     let renderedMarkdown: Bool
+    let history: BranchFileHistory
     let scrollCache: DiffScrollCache
 }
 
@@ -46,7 +51,7 @@ struct BranchFilesView: View {
     @State private var revealPath: String?
     @State private var wrap = true
     @State private var renderedMarkdown = true
-    @State private var markdownAnchor: String?
+    @State private var history = BranchFileHistory()
     @State private var lineSelection: Set<Int> = []
     @State private var previewRefresh = 0
     @State private var previewLines: [DiffLine] = []
@@ -68,6 +73,7 @@ struct BranchFilesView: View {
             _search = State(initialValue: cached.search)
             _wrap = State(initialValue: cached.wrap)
             _renderedMarkdown = State(initialValue: cached.renderedMarkdown)
+            _history = State(initialValue: cached.history)
             _scrollCache = State(initialValue: cached.scrollCache)
         }
     }
@@ -129,7 +135,7 @@ struct BranchFilesView: View {
             guard let loadedSnapshot, treeError == nil else { return }
             model.saveBranchFileSession(BranchFileSession(snapshot: loadedSnapshot, entries: entries,
                 expanded: expanded, selected: selected, preview: preview, previewLines: previewLines,
-                search: search, wrap: wrap, renderedMarkdown: renderedMarkdown, scrollCache: scrollCache))
+                search: search, wrap: wrap, renderedMarkdown: renderedMarkdown, history: history, scrollCache: scrollCache))
         }
         .onChange(of: search) { previous, current in
             if !previous.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -154,6 +160,7 @@ struct BranchFilesView: View {
                     }
                 }.font(.system(size: 11)).foregroundStyle(Theme.muted)
             }
+            historyControls
             Spacer(minLength: 4)
             Menu {
                 Button { model.browseFiles() } label: {
@@ -381,6 +388,23 @@ struct BranchFilesView: View {
         }
     }
 
+    private var historyControls: some View {
+        HStack(spacing: 8) {
+            Button { navigateHistory(forward: false) } label: {
+                Label("Back", systemImage: "chevron.left").fixedSize()
+            }
+            .disabled(loadedSnapshot != snapshot || treeError != nil || !history.canGoBack)
+            .help("Go back to the previous file")
+            Button { navigateHistory(forward: true) } label: {
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }
+            .disabled(loadedSnapshot != snapshot || treeError != nil || !history.canGoForward)
+            .accessibilityLabel("Forward")
+            .help("Go forward to the next file")
+        }
+        .controlSize(.small)
+    }
+
     private func fileIdentity(_ entry: RepositoryTreeEntry) -> some View {
         HStack(spacing: 9) {
             Image(systemName: entrySymbol(entry)).foregroundStyle(Theme.accent)
@@ -420,9 +444,13 @@ struct BranchFilesView: View {
             case .text(let text):
                 if text.isEmpty { statusMessage("Empty file", symbol: "doc") }
                 else if isMarkdown && renderedMarkdown {
-                    MarkdownDocumentView(text: text, anchor: markdownAnchor, onRepositoryLink: openRepositoryLink,
-                        repositoryImage: repositoryImage)
-                        .id(key)
+                    let position = history.current?.readingPosition
+                    MarkdownDocumentView(text: text, anchor: history.current?.anchor, onRepositoryLink: { href in
+                        guard history.current?.readingPosition === position else { return }
+                        openRepositoryLink(href)
+                    }, repositoryImage: repositoryImage, readingPosition: position)
+                    .id(position?.id)
+                    .id(key)
                 }
                 else {
                     NativeDiffEditor(lines: previewLines, source: true, wrap: wrap, scrollKey: key,
@@ -452,10 +480,12 @@ struct BranchFilesView: View {
     private func loadTree(_ target: BranchSnapshot) async {
         guard loadedSnapshot != target || target.workingCopy || treeError != nil else { return }
         let previous = loadedSnapshot
-        let sameReference = previous?.repository == target.repository && previous?.reference == target.reference
-        let previousPath = sameReference ? selected?.path : nil
-        loadedSnapshot = nil; selected = nil; preview = nil; previewError = nil; treeError = nil; markdownAnchor = nil; revealPath = nil
-        if !sameReference { expanded.removeAll(); search = "" }
+        let sameReference = previous?.sharesHistory(with: target) == true
+        if !sameReference {
+            loadedSnapshot = nil; selected = nil; history = BranchFileHistory()
+            expanded.removeAll(); search = ""
+        }
+        preview = nil; previewError = nil; treeError = nil; revealPath = nil
         do {
             let tree: [RepositoryTreeEntry]
             if target.workingCopy { tree = try await model.git.workingTree(target.repository, changes: target.changes) }
@@ -465,19 +495,20 @@ struct BranchFilesView: View {
             entries = tree
             expanded.formIntersection(Set(tree.filter { $0.kind == .directory }.map(\.path)))
             loadedSnapshot = target
-            if let previousPath {
-                selected = tree.first { $0.path == previousPath && $0.kind != .directory }
-                if target.workingCopy && selected != nil { previewRefresh += 1 }
+            history.retainFiles(Set(tree.lazy.filter { $0.kind != .directory }.map(\.path)))
+            selected = history.current.flatMap { location in
+                tree.first { $0.path == location.path && $0.kind != .directory }
             }
+            if selected != nil { previewRefresh += 1 }
         } catch {
             guard !Task.isCancelled, snapshot == target else { return }
-            entries = []; treeError = error.localizedDescription; loadedSnapshot = target
+            entries = []; selected = nil; treeError = error.localizedDescription; loadedSnapshot = target
         }
     }
 
     private func loadPreview(_ request: PreviewRequest, entry: RepositoryTreeEntry?) async {
         let target = snapshot
-        guard let entry, request.key != nil, target.workingCopy || preview == nil else { return }
+        guard let entry, request.key != nil, treeError == nil, target.workingCopy || preview == nil else { return }
         do {
             let result = try await readPreview(entry, in: target)
             guard !Task.isCancelled, previewRequest == request, snapshot == target else { return }
@@ -503,15 +534,28 @@ struct BranchFilesView: View {
     }
 
     private func selectFile(_ entry: RepositoryTreeEntry, anchor: String? = nil) {
-        if selected != entry {
-            selected = entry
-            preview = nil; previewError = nil; lineSelection = []
-        }
-        markdownAnchor = anchor
+        history.open(entry.path, anchor: anchor)
+        showFile(entry)
+    }
+
+    private func showFile(_ entry: RepositoryTreeEntry) {
+        guard selected != entry else { return }
+        selected = entry
+        preview = nil; previewError = nil; lineSelection = []
+    }
+
+    private func navigateHistory(forward: Bool) {
+        guard loadedSnapshot == snapshot, treeError == nil else { return }
+        if forward { history.goForward() } else { history.goBack() }
+        guard let location = history.current,
+              let entry = entries.first(where: { $0.path == location.path && $0.kind != .directory }) else { return }
+        search = ""
+        showFile(entry)
+        revealFile(entry)
     }
 
     private func openRepositoryLink(_ href: String) {
-        guard let selected, let target = RepositoryDocumentLink(href: href, relativeTo: selected.path),
+        guard loadedSnapshot == snapshot, let selected, let target = RepositoryDocumentLink(href: href, relativeTo: selected.path),
               let entry = entries.first(where: { $0.path == target.path && $0.kind != .directory }) else {
             model.show("Linked file is unavailable at this reference")
             return

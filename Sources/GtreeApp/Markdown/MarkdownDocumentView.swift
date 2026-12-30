@@ -31,6 +31,12 @@ struct MarkdownModePicker: View {
     }
 }
 
+@MainActor
+final class MarkdownReadingPosition {
+    let id = UUID()
+    var offset: Double?
+}
+
 /// WebKit hosts only the bundled document renderer within the native window.
 /// Repository content is passed as data, never interpolated into JavaScript.
 struct MarkdownDocumentView: View {
@@ -38,13 +44,14 @@ struct MarkdownDocumentView: View {
     var anchor: String? = nil
     var onRepositoryLink: ((String) -> Void)? = nil
     var repositoryImage: ((String) async -> String?)? = nil
+    var readingPosition: MarkdownReadingPosition? = nil
     var failureRecovery: String? = "Switch to Source to read the document."
     @State private var failure: String?
 
     var body: some View {
         ZStack {
             MarkdownWebView(text: text, anchor: anchor, onRepositoryLink: onRepositoryLink,
-                repositoryImage: repositoryImage, failure: $failure)
+                repositoryImage: repositoryImage, readingPosition: readingPosition, failure: $failure)
             if let failure {
                 VStack(spacing: 10) {
                     Image(systemName: "doc.badge.ellipsis").font(.system(size: 25, weight: .light))
@@ -69,6 +76,7 @@ private struct MarkdownWebView: NSViewRepresentable {
     let anchor: String?
     let onRepositoryLink: ((String) -> Void)?
     let repositoryImage: ((String) async -> String?)?
+    let readingPosition: MarkdownReadingPosition?
     @Binding var failure: String?
     @Environment(\.translucentWorkspace) private var translucent
 
@@ -78,6 +86,9 @@ private struct MarkdownWebView: NSViewRepresentable {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.add(context.coordinator, name: "documentLink")
+        if readingPosition != nil {
+            configuration.userContentController.add(context.coordinator, name: "documentScroll")
+        }
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "documentImage")
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
@@ -106,6 +117,7 @@ private struct MarkdownWebView: NSViewRepresentable {
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "documentLink")
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "documentScroll")
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "documentImage", contentWorld: .page)
         webView.navigationDelegate = nil
         webView.stopLoading()
@@ -132,11 +144,15 @@ private struct MarkdownWebView: NSViewRepresentable {
             let text = parent.text
             if renderedText != text {
                 rendering = true
-                webView.callAsyncJavaScript("await window.renderMarkdown(source)", arguments: ["source": text], in: nil, in: .page) { [weak self, weak webView] result in
+                let anchor = parent.anchor
+                let offset = parent.readingPosition?.offset
+                webView.callAsyncJavaScript("await window.renderMarkdown(source, anchor, offset)",
+                    arguments: ["source": text, "anchor": anchor as Any? ?? NSNull(),
+                        "offset": offset as Any? ?? NSNull()], in: nil, in: .page) { [weak self, weak webView] result in
                     guard let self, let webView else { return }
                     self.rendering = false
                     self.renderedText = text
-                    self.renderedAnchor = nil
+                    self.renderedAnchor = anchor
                     if case .failure(let error) = result { self.parent.failure = error.localizedDescription }
                     else { self.parent.failure = nil }
                     self.renderIfNeeded(in: webView)
@@ -164,7 +180,14 @@ private struct MarkdownWebView: NSViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-            guard message.frameInfo.isMainFrame, let href = message.body as? String,
+            guard message.frameInfo.isMainFrame else { return }
+            if message.name == "documentScroll" {
+                if let offset = message.body as? Double, offset.isFinite, offset >= 0 {
+                    parent.readingPosition?.offset = offset
+                }
+                return
+            }
+            guard message.name == "documentLink", let href = message.body as? String,
                   let components = URLComponents(string: href) else { return }
             if let scheme = components.scheme?.lowercased() {
                 if ["https", "http", "mailto"].contains(scheme), let url = components.url {
