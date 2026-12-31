@@ -700,6 +700,24 @@ final class WorkspaceModel: ObservableObject {
         localReviewResult = result
     }
 
+    func monitorLocalReview() async {
+        guard let result = localReviewResult, !result.stale else { return }
+        // Keep checking other reviewed files even when the inspector is hidden.
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            guard localReviewResult?.id == result.id, localReviewResult?.stale == false else { return }
+            guard NSApp.isActive, tab == .changes, !busy else { continue }
+            await revalidateLocalReview(id: result.id)
+        }
+    }
+
+    func revalidateLocalReview(id: UUID) async {
+        guard let result = localReviewResult, result.id == id, !result.stale, repo?.path == result.repository else { return }
+        let latest = try? await git.localReviewContext(result.repository)
+        guard !Task.isCancelled else { return }
+        if latest != result.context { markLocalReviewStale(id: id) }
+    }
+
     func markLocalReviewStale(id: UUID? = nil) {
         guard var result = localReviewResult, !result.stale, id == nil || id == result.id else { return }
         result.stale = true

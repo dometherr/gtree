@@ -1,4 +1,3 @@
-import AppKit
 import GtreeCore
 import SwiftUI
 
@@ -40,21 +39,7 @@ struct LocalReviewButton: View {
                 model.repo?.path == repository.path && model.tab == .changes && connection.connected
             }, completed: model.acceptLocalReview)
         }
-        .task(id: model.localReviewResult.flatMap { $0.stale ? nil : $0.id }) {
-            guard let result = model.localReviewResult, !result.stale, result.repository == repository.path else { return }
-            // The active diff is checked on every refresh. Rebuild the whole review
-            // less often to catch same-status edits in files outside the active diff.
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(30)) } catch { return }
-                guard NSApp.isActive, model.tab == .changes, !model.busy, !showing else { continue }
-                let latest = try? await model.git.localReviewContext(repository.path)
-                guard !Task.isCancelled else { return }
-                if latest != result.context {
-                    model.markLocalReviewStale(id: result.id)
-                    return
-                }
-            }
-        }
+
     }
 }
 

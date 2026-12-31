@@ -62,6 +62,16 @@ struct LocalReviewResultTests {
         #expect(result.items(for: staged, lines: unstagedLines).isEmpty)
         #expect(result.items(for: LocalReviewFile(untracked, staged: false), lines: UnifiedDiff(untrackedPatch).lines).new.count == 1)
 
+        let otherContext = stagedPatch.replacingOccurrences(of: " unchanged\n", with: " edited context\n")
+        #expect(otherContext != stagedPatch)
+        #expect(result.items(for: staged, lines: UnifiedDiff(otherContext).lines).isEmpty)
+        let narrowerPatch = stagedPatch.replacingOccurrences(of: "@@ -1,2 +1,2 @@", with: "@@ -2 +2 @@")
+            .replacingOccurrences(of: " unchanged\n", with: "")
+        #expect(result.items(for: staged, lines: UnifiedDiff(narrowerPatch).lines).new.count == 1)
+        let sourceWithoutNewline = untrackedPatch + "\\ No newline at end of file\n"
+        #expect(result.items(for: LocalReviewFile(untracked, staged: false),
+                             lines: UnifiedDiff(sourceWithoutNewline).lines).isEmpty)
+
         let workspace = WorkspaceModel()
         workspace.repo = overview
         workspace.navigate(.changes)
@@ -75,7 +85,8 @@ struct LocalReviewResultTests {
         #expect(try await git.localReviewContext(root) != context)
         let changedPatch = try await git.fileDiff(root, tracked, staged: false)
         #expect(result.items(for: unstaged, lines: UnifiedDiff(changedPatch).lines).isEmpty)
-        workspace.markLocalReviewStale(id: result.id)
+        workspace.inspectorVisible = false
+        await workspace.revalidateLocalReview(id: result.id)
         #expect(workspace.localReviewNavigation == nil)
         #expect(workspace.localReviewResult?.count(for: unstaged) == 0)
         workspace.repo = nil
