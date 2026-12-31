@@ -44,6 +44,9 @@ struct WorkspaceView: View {
         }
         .onDisappear { terminals.closeAll() }
         .task { await model.start() }
+        .task(id: model.localReviewResult.flatMap { $0.stale ? nil : $0.id }) {
+            await model.monitorLocalReview()
+        }
         .task {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(6)) } catch { break }

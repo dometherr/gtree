@@ -39,7 +39,7 @@ struct HostedReviewWorkspace: View {
     @State private var requestsExpanded = true
     @State private var filesExpanded = true
     @State private var fileSearch = ""
-    @State private var groupFilesByFolder = true
+    @State private var showFileTree = true
     @State private var collapsedFileFolders: Set<String> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -258,24 +258,25 @@ struct HostedReviewWorkspace: View {
     }
 
     private var navigationPanel: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let visibleFiles = ChangedFileNavigation.filtered(model.files, path: \.path, query: fileSearch)
+        return VStack(alignment: .leading, spacing: 8) {
             sectionHeader("Requests", count: model.requests.count, expanded: $requestsExpanded)
             if requestsExpanded {
                 statePicker.padding(.horizontal, 9)
                 requestList.frame(maxHeight: filesExpanded ? min(220, CGFloat(max(1, model.requests.count)) * 92 + (model.hasMore ? 32 : 0)) : .infinity)
             }
             Rectangle().fill(Theme.border.opacity(0.65)).frame(height: 1).padding(.horizontal, 10)
-            sectionHeader("Changed files", count: filteredFiles.count, expanded: $filesExpanded)
+            sectionHeader("Changed files", count: visibleFiles.count, expanded: $filesExpanded)
             if filesExpanded {
-                ChangedFileFilter(query: $fileSearch, groupByFolder: $groupFilesByFolder).padding(.horizontal, 9)
+                ChangedFileFilter(query: $fileSearch, showsFolders: $showFileTree).padding(.horizontal, 9)
                 ScrollView {
                     if model.loading && !model.filesReady {
                         ReviewLoadingSkeleton(kind: .files).padding(.horizontal, 9)
                     } else {
                         let discussedPaths = Set(model.discussions.filter { !$0.outdated }.compactMap { $0.anchor?.path })
-                        ChangedFileRows(files: filteredFiles, path: \.path,
+                        ChangedFileRows(files: visibleFiles, path: \.path,
                                     status: { ChangedFileNavigation.hostedStatus($0.status) },
-                                    selectedID: model.selectedFile?.id, groupByFolder: groupFilesByFolder,
+                                    selectedID: model.selectedFile?.id, showFileTree: showFileTree,
                                     query: fileSearch, collapsedFolders: $collapsedFileFolders,
                                     hasDiscussion: { discussedPaths.contains($0.path) }) { file in
                             reviewPane = .diff
@@ -287,10 +288,6 @@ struct HostedReviewWorkspace: View {
             }
             Spacer(minLength: 0)
         }.padding(.vertical, 10).frame(maxHeight: .infinity, alignment: .topLeading)
-    }
-
-    private var filteredFiles: [HostedReviewFile] {
-        ChangedFileNavigation.filtered(model.files, path: \.path, query: fileSearch)
     }
 
     private func sectionHeader(_ title: String, count: Int, expanded: Binding<Bool>) -> some View {
@@ -465,13 +462,12 @@ struct HostedReviewWorkspace: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 if inlineFileChooser {
-                    ReviewChooser(label: model.selectedFile?.path ?? "Choose changed file", symbol: "doc.text", options: model.files.map(\.id), selection: model.selectedFile?.id, action: { id in model.selectedFile = model.files.first { $0.id == id } },
-                                  searchText: { $0 }, searchPlaceholder: "Search files") { id in
-                        if let file = model.files.first(where: { $0.id == id }) {
-                            ChangedFileRowContent(path: file.path, status: ChangedFileNavigation.hostedStatus(file.status),
-                                                  hasDiscussion: model.discussions.contains { !$0.outdated && $0.anchor?.path == file.path })
-                        }
-                    }
+                    let discussedPaths = Set(model.discussions.filter { !$0.outdated }.compactMap { $0.anchor?.path })
+                    ChangedFileChooser(files: model.files, path: \.path,
+                                       status: { ChangedFileNavigation.hostedStatus($0.status) },
+                                       selected: model.selectedFile, showFileTree: $showFileTree,
+                                       collapsedFolders: $collapsedFileFolders,
+                                       hasDiscussion: { discussedPaths.contains($0.path) }) { model.selectedFile = $0 }
                 } else {
                     Label(model.selectedFile?.path ?? "Choose changed file", systemImage: "doc.text").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
                 }

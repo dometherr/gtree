@@ -13,6 +13,8 @@ struct ReadOnlyCommitInspector: View {
     @Binding var rememberedPath: String?
     @Binding var wrap: Bool
     @Environment(\.translucentWorkspace) private var translucent
+    @AppStorage("commitInspectorFileListWidth") private var savedFileListWidth: Double?
+    @State private var draggedFileListWidth: Double?
     @State private var messageHeight: CGFloat = 38
     var close: (() -> Void)? = nil
 
@@ -21,7 +23,7 @@ struct ReadOnlyCommitInspector: View {
     @State private var fileResult: FileResult?
     @State private var selection: Set<Int> = []
     @State private var query = ""
-    @State private var groupByFolder = true
+    @State private var showFileTree = true
     @State private var collapsed: Set<String> = []
     @State private var scrollCache = DiffScrollCache()
 
@@ -45,10 +47,14 @@ struct ReadOnlyCommitInspector: View {
                         placeholder("This commit has no changed files.")
                     } else {
                         GeometryReader { geometry in
-                            let showFilePanel = geometry.size.width >= 550
-                            HStack(alignment: .top, spacing: 9) {
-                                if showFilePanel { fileList(detail.files).frame(width: 180) }
-                                diff(files: detail.files, showFilePanel: showFilePanel)
+                            let split = CommitInspectorFileSplit(width: geometry.size.width,
+                                                                 preferred: draggedFileListWidth ?? savedFileListWidth)
+                            HStack(alignment: .top, spacing: 0) {
+                                if let split {
+                                    fileList(detail.files).frame(width: split.fileWidth)
+                                    fileDivider(split)
+                                }
+                                diff(files: detail.files, showFilePanel: split != nil)
                             }
                         }
                     }
@@ -71,6 +77,16 @@ struct ReadOnlyCommitInspector: View {
             }
         }
         .task(id: file) { await loadFile(file) }
+    }
+
+    private func fileDivider(_ split: CommitInspectorFileSplit) -> some View {
+        let preference = Binding(get: { Double(split.fileWidth) }, set: { draggedFileListWidth = $0 })
+        return PaneDivider(width: preference, renderedWidth: split.fileWidth, direction: 1,
+                           minimum: split.minimum, maximum: split.maximum, defaultWidth: Double(split.defaultWidth),
+                           accessibilityName: "Resize changed files and file preview") { width in
+            savedFileListWidth = width == Double(split.defaultWidth) ? nil : width
+            draggedFileListWidth = nil
+        }
     }
 
     private var header: some View {
@@ -115,11 +131,11 @@ struct ReadOnlyCommitInspector: View {
     private func fileList(_ files: [CommitFile]) -> some View {
         let visible = ChangedFileNavigation.filtered(files, path: \.path, query: query)
         return VStack(alignment: .leading, spacing: 6) {
-            ChangedFileFilter(query: $query, groupByFolder: $groupByFolder, backgroundOpacity: translucent ? 0.27 : 0.68)
+            ChangedFileFilter(query: $query, showsFolders: $showFileTree, backgroundOpacity: translucent ? 0.27 : 0.68)
             ScrollView {
                 ChangedFileRows(files: visible, path: \.path, status: { $0.status },
-                                selectedID: file?.id, groupByFolder: groupByFolder,
-                                query: query, collapsedFolders: $collapsed) { rememberedPath = $0.path }
+                                selectedID: file?.id, showFileTree: showFileTree,
+                                query: query, collapsedFolders: $collapsed, compact: true) { rememberedPath = $0.path }
             }.compactScrollbars()
         }
     }
@@ -134,16 +150,10 @@ struct ReadOnlyCommitInspector: View {
                             .lineLimit(1).truncationMode(.middle).help(file.path)
                         Spacer(minLength: 0)
                     } else {
-                        ReviewChooser(label: file.path, symbol: "doc.text", options: files, selection: file,
-                                      action: { rememberedPath = $0.path }, searchText: \.path,
-                                      searchPlaceholder: "Search changed files", expanded: true) { item in
-                            HStack(spacing: 7) {
-                                FileStatus(status: item.status)
-                                Text(verbatim: item.path).font(.system(size: 12)).lineLimit(1)
-                            }
-                        }
-                        .accessibilityLabel("Changed file")
-                        .accessibilityValue(file.path)
+                        ChangedFileChooser(files: files, path: \.path, status: { $0.status },
+                                           selected: file, showFileTree: $showFileTree,
+                                           collapsedFolders: $collapsed) { rememberedPath = $0.path }
+                        Spacer(minLength: 0)
                     }
                     GlyphButton(symbol: wrap ? "text.alignleft" : "arrow.left.and.right",
                                 label: wrap ? "Turn off line wrapping" : "Turn on line wrapping") { wrap.toggle() }
@@ -188,5 +198,21 @@ struct ReadOnlyCommitInspector: View {
         } catch {
             if !Task.isCancelled { fileResult = FileResult(path: file.path, lines: [], error: error.localizedDescription) }
         }
+    }
+}
+
+
+struct CommitInspectorFileSplit {
+    private static let dividerWidth: CGFloat = 10
+    let minimum: CGFloat = 180
+    let maximum: CGFloat
+    let defaultWidth: CGFloat
+    let fileWidth: CGFloat
+
+    init?(width: CGFloat, preferred: Double? = nil) {
+        guard width >= 550 else { return nil }
+        maximum = width - Self.dividerWidth - 310
+        defaultWidth = min(width * 0.42, 320, maximum)
+        fileWidth = min(max(preferred.map { CGFloat($0) } ?? defaultWidth, minimum), maximum)
     }
 }

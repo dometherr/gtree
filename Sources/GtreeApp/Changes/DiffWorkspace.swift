@@ -37,6 +37,34 @@ struct DiffWorkspace: View {
     @State private var sourceSelection: Set<Int> = []
     @State private var presentation = DiffPresentation("")
     @State private var sourceLines: [DiffLine] = []
+    @State private var localMarkers = LocalReviewMarkers()
+    @State private var expandedFindings: Set<InlineReviewItem.ID> = []
+    @State private var markerScope: LocalReviewScope?
+    @State private var completedFindingJump: UUID?
+    @State private var findingReveal: DiffRevealRequest?
+    @StateObject private var inlineDrafts = InlineReviewReplyDrafts()
+
+    private struct LocalReviewScope: Equatable {
+        let id: UUID
+        let file: LocalReviewFile
+    }
+
+    private var localScope: LocalReviewScope? {
+        guard let result = model.localReviewResult, !result.stale, result.repository == model.repo?.path,
+              let selected = model.selectedFile, !model.previewLoading else { return nil }
+        return LocalReviewScope(id: result.id, file: LocalReviewFile(selected.change, staged: selected.staged))
+    }
+
+    private var visibleMarkers: LocalReviewMarkers {
+        markerScope == localScope ? localMarkers : .init()
+    }
+
+    private var localDiscussionActions: InlineReviewActions {
+        InlineReviewActions(presentation: .init(scope: "Working tree", acceptsReplies: false,
+                                                enabled: true, sample: false, composing: []),
+                            drafts: inlineDrafts, collapse: { expandedFindings.subtract($0) },
+                            submit: { _ in }, resolve: { _ in })
+    }
     private var document: UnifiedDiff { presentation.document }
     private var path: String? { model.selectedFile?.change.path ?? model.commitFile?.path }
     private var isMarkdown: Bool { path.flatMap { SourceSyntax(path: $0) } == .markdown }
@@ -83,6 +111,7 @@ struct DiffWorkspace: View {
             if mode == .file && path != nil { model.loadFileContents() }
         }
         .onChange(of: mode) { _, newValue in
+            if newValue != .unified { findingReveal = nil }
             if newValue == .file && path != nil { model.loadFileContents() }
         }
         .onChange(of: model.previewLoading) { _, loading in
@@ -90,15 +119,60 @@ struct DiffWorkspace: View {
         }
         .onChange(of: model.diff, initial: true) { _, patch in
             presentation = DiffPresentation(patch)
+            updateLocalMarkers()
             selection = []
             if mode == .file && path != nil && !model.previewLoading { model.loadFileContents() }
         }
+        .onChange(of: localScope, initial: true) { _, _ in updateLocalMarkers() }
+        .onChange(of: model.localReviewNavigation) { _, _ in revealFinding() }
         .onChange(of: model.fileContents, initial: true) { _, contents in
             sourceLines = (contents ?? "").components(separatedBy: "\n").enumerated().map {
                 DiffLine(id: $0.offset, text: $0.element, oldNumber: nil, newNumber: $0.offset + 1, kind: .context)
             }
             sourceSelection = []
         }
+    }
+
+    private func updateLocalMarkers() {
+        guard let scope = localScope, let result = model.localReviewResult, presentation.document.raw == model.diff else {
+            localMarkers = .init()
+            markerScope = nil
+            return
+        }
+        if markerScope != scope { expandedFindings = []; findingReveal = nil }
+        localMarkers = result.items(for: scope.file, lines: document.lines)
+        markerScope = scope
+        if result.count(for: scope.file) > 0, localMarkers.isEmpty {
+            model.markLocalReviewStale(id: result.id)
+        } else {
+            revealFinding()
+        }
+    }
+
+    private func revealFinding() {
+        guard let request = model.localReviewNavigation, request.id != completedFindingJump,
+              localScope?.file == request.finding.file, markerScope == localScope,
+              let line = visibleMarkers.unified.first(where: { $0.value.contains { $0.id == request.finding.item.id } })?.key
+        else { return }
+        completedFindingJump = request.id
+        mode = .unified
+        expandedFindings.insert(request.finding.item.id)
+        findingReveal = DiffRevealRequest(lineID: line)
+    }
+
+    private func toggleFindings(_ items: [InlineReviewItem]) {
+        let ids = Set(items.map(\.id))
+        if ids.isSubset(of: expandedFindings) { expandedFindings.subtract(ids) }
+        else { expandedFindings.formUnion(ids) }
+    }
+
+    private func expandedThreads(_ items: [Int: [InlineReviewItem]]) -> [Int: [InlineReviewItem]] {
+        var result: [Int: [InlineReviewItem]] = [:]
+        for (line, items) in items {
+            let visible = items.filter { expandedFindings.contains($0.id) }
+            if !visible.isEmpty { result[line] = visible }
+        }
+        return result
     }
 
     private var historyButton: some View {
@@ -239,9 +313,26 @@ struct DiffWorkspace: View {
         } else if document.lines.isEmpty {
             placeholder("No text changes", "This file has no displayable text patch.", symbol: "doc.text")
         } else if mode == .split {
-            SplitDiffView(lines: document.lines, wrap: wrap, selection: $selection)
+            let markers = visibleMarkers
+            SplitDiffView(lines: document.lines, wrap: wrap, selection: $selection,
+                          oldReviewMarkers: markers.old.mapValues(\.count), newReviewMarkers: markers.new.mapValues(\.count),
+                          oldMarkerStyles: markers.old.mapValues(ReviewLineMarker.init(items:)),
+                          newMarkerStyles: markers.new.mapValues(ReviewLineMarker.init(items:)),
+                          oldReviewThreads: expandedThreads(markers.old), newReviewThreads: expandedThreads(markers.new),
+                          discussionActions: markers.isEmpty ? nil : localDiscussionActions,
+                          onReviewMarker: markers.isEmpty ? nil : { id, old in
+                              toggleFindings((old ? markers.old[id] : markers.new[id]) ?? [])
+                          })
         } else {
-            NativeDiffEditor(lines: document.lines, source: false, wrap: wrap, scrollKey: previewKey + "|diff", scrollCache: scrollCache, selection: $selection)
+            let markers = visibleMarkers.unified
+            NativeDiffEditor(lines: document.lines, source: false, wrap: wrap, scrollKey: previewKey + "|diff",
+                             scrollCache: scrollCache, reveal: markers.isEmpty ? nil : findingReveal,
+                             reviewMarkers: markers.mapValues(\.count),
+                             markerStyles: markers.mapValues(ReviewLineMarker.init(items:)),
+                             reviewThreads: expandedThreads(markers),
+                             discussionActions: markers.isEmpty ? nil : localDiscussionActions,
+                             onReviewMarker: markers.isEmpty ? nil : { id in toggleFindings(markers[id] ?? []) },
+                             selection: $selection)
         }
     }
 

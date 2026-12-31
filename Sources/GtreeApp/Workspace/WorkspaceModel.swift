@@ -99,9 +99,16 @@ final class WorkspaceModel: ObservableObject {
             if oldValue?.path != repo?.path {
                 clearRebaseCheck()
                 operationReviewRequest = nil
+                localReviewResult = nil
+                localReviewNavigation = nil
+            } else if oldValue?.changes != repo?.changes || oldValue?.headCommit != repo?.headCommit ||
+                        oldValue?.branch != repo?.branch {
+                markLocalReviewStale()
             }
         }
     }
+    @Published private(set) var localReviewResult: LocalReviewResult?
+    @Published private(set) var localReviewNavigation: LocalReviewResult.Navigation?
     @Published var showingWelcome = false
     @Published var showingRepositoryPicker = false
     @Published private(set) var repositoryTabs: [RepositoryTab] = []
@@ -173,7 +180,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func branchFileSession(for snapshot: BranchSnapshot) -> BranchFileSession? {
-        guard let cached = branchFileSessions[snapshot.repository], cached.snapshot == snapshot else { return nil }
+        guard let cached = branchFileSessions[snapshot.repository], cached.snapshot.sharesHistory(with: snapshot) else { return nil }
         return cached
     }
 
@@ -685,6 +692,51 @@ final class WorkspaceModel: ObservableObject {
     func filter(_ reference: Ref) {
         ref = reference; query = ""
         if tab != .files { clearChangePreview(); tab = .history }
+    }
+
+    func acceptLocalReview(_ result: LocalReviewResult) {
+        guard repo?.path == result.repository, tab == .changes else { return }
+        localReviewNavigation = nil
+        localReviewResult = result
+    }
+
+    func monitorLocalReview() async {
+        guard let result = localReviewResult, !result.stale else { return }
+        // Keep checking other reviewed files even when the inspector is hidden.
+        while !Task.isCancelled {
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            guard localReviewResult?.id == result.id, localReviewResult?.stale == false else { return }
+            guard NSApp.isActive, tab == .changes, !busy else { continue }
+            await revalidateLocalReview(id: result.id)
+        }
+    }
+
+    func revalidateLocalReview(id: UUID) async {
+        guard let result = localReviewResult, result.id == id, !result.stale, repo?.path == result.repository else { return }
+        let latest = try? await git.localReviewContext(result.repository)
+        guard !Task.isCancelled else { return }
+        if latest != result.context { markLocalReviewStale(id: id) }
+    }
+
+    func markLocalReviewStale(id: UUID? = nil) {
+        guard var result = localReviewResult, !result.stale, id == nil || id == result.id else { return }
+        result.stale = true
+        localReviewNavigation = nil
+        localReviewResult = result
+    }
+
+    func openLocalFinding(_ finding: LocalReviewResult.Finding) {
+        guard let result = localReviewResult, !result.stale, result.repository == repo?.path,
+              result.findings.contains(where: { $0.id == finding.id }) else { return }
+        let staged = finding.file.layer == .staged
+        guard let change = repo?.changes.first(where: { $0.path == finding.file.path }),
+              staged ? change.isStaged : change.isUnstaged,
+              LocalReviewFile(change, staged: staged) == finding.file else {
+            markLocalReviewStale()
+            return
+        }
+        if selectedFile != SelectedFile(change: change, staged: staged) { selectFile(change, staged: staged) }
+        localReviewNavigation = LocalReviewResult.Navigation(finding: finding)
     }
 
     func selectFile(_ file: Change, staged: Bool) {

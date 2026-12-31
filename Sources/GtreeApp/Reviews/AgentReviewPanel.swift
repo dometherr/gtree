@@ -308,7 +308,7 @@ struct AgentTransferConsent: View {
                     Text("Revision \(input.context.revision.prefix(12))").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.muted)
                 }
                 Spacer()
-                Text("\(input.context.files.count) files · \(ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file)) text")
+                Text("\(input.context.files.count) \(isLocal && input.purpose == .review ? "change entries" : "files") · \(ByteCountFormatter.string(fromByteCount: Int64(totalBytes), countStyle: .file)) text")
                     .font(.system(size: 11)).foregroundStyle(Theme.secondary)
             }
             HStack(alignment: .top, spacing: 10) {
@@ -323,7 +323,10 @@ struct AgentTransferConsent: View {
                                     .padding(.leading, 12)
                             }
                         }
-                        if !input.question.isEmpty { entry("Your question", symbol: "questionmark.bubble", value: .question) }
+                        if !input.question.isEmpty {
+                            entry(isLocal && input.purpose == .review ? "Review instructions" : "Your question",
+                                  symbol: "questionmark.bubble", value: .question)
+                        }
                         if !input.conversation.isEmpty { entry("Prior conversation (\(input.conversation.count))", symbol: "bubble.left.and.bubble.right", value: .conversation) }
                     }.padding(6)
                 }.compactScrollbars().frame(width: 235)
