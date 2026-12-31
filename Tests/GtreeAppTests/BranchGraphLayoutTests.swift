@@ -304,11 +304,13 @@ struct BranchGraphLayoutTests {
         let wide = BranchGraphInspectorSplit(viewport: CGSize(width: 960, height: 480),
                                             preferredWidth: 420, preferredHeight: 900)
         #expect(wide.horizontal && wide.size == 420)
-        #expect(wide.minimum == 260 && wide.maximum == 635)
+        #expect(wide.minimum == 260 && wide.maximum == 627)
+        #expect(wide.occupied == 438)
         let compact = BranchGraphInspectorSplit(viewport: CGSize(width: 560, height: 310),
                                                preferredWidth: 420, preferredHeight: 900)
         #expect(!compact.horizontal)
-        #expect(compact.maximum == 204 && compact.size == compact.maximum)
+        #expect(abs(compact.maximum - 198.56) < 0.001 && compact.size == compact.maximum)
+        #expect(abs(compact.occupied - 216.56) < 0.001)
         let short = BranchGraphInspectorSplit(viewport: CGSize(width: 560, height: 190),
                                              preferredWidth: 0, preferredHeight: 0)
         #expect(short.maximum > short.minimum)
