@@ -13,6 +13,8 @@ struct ReadOnlyCommitInspector: View {
     @Binding var rememberedPath: String?
     @Binding var wrap: Bool
     @Environment(\.translucentWorkspace) private var translucent
+    @AppStorage("commitInspectorFileListWidth") private var savedFileListWidth: Double?
+    @State private var draggedFileListWidth: Double?
     @State private var messageHeight: CGFloat = 38
     var close: (() -> Void)? = nil
 
@@ -45,10 +47,14 @@ struct ReadOnlyCommitInspector: View {
                         placeholder("This commit has no changed files.")
                     } else {
                         GeometryReader { geometry in
-                            let fileWidth = Self.fileListWidth(in: geometry.size.width)
-                            HStack(alignment: .top, spacing: 9) {
-                                if let fileWidth { fileList(detail.files).frame(width: fileWidth) }
-                                diff(files: detail.files, showFilePanel: fileWidth != nil)
+                            let split = CommitInspectorFileSplit(width: geometry.size.width,
+                                                                 preferred: draggedFileListWidth ?? savedFileListWidth)
+                            HStack(alignment: .top, spacing: 0) {
+                                if let split {
+                                    fileList(detail.files).frame(width: split.fileWidth)
+                                    fileDivider(split)
+                                }
+                                diff(files: detail.files, showFilePanel: split != nil)
                             }
                         }
                     }
@@ -73,9 +79,14 @@ struct ReadOnlyCommitInspector: View {
         .task(id: file) { await loadFile(file) }
     }
 
-    nonisolated static func fileListWidth(in inspectorWidth: CGFloat) -> CGFloat? {
-        guard inspectorWidth >= 550 else { return nil }
-        return min(inspectorWidth * 0.42, 320)
+    private func fileDivider(_ split: CommitInspectorFileSplit) -> some View {
+        let preference = Binding(get: { Double(split.fileWidth) }, set: { draggedFileListWidth = $0 })
+        return PaneDivider(width: preference, renderedWidth: split.fileWidth, direction: 1,
+                           minimum: split.minimum, maximum: split.maximum, defaultWidth: Double(split.defaultWidth),
+                           accessibilityName: "Resize changed files and file preview") { width in
+            savedFileListWidth = width == Double(split.defaultWidth) ? nil : width
+            draggedFileListWidth = nil
+        }
     }
 
     private var header: some View {
@@ -187,5 +198,21 @@ struct ReadOnlyCommitInspector: View {
         } catch {
             if !Task.isCancelled { fileResult = FileResult(path: file.path, lines: [], error: error.localizedDescription) }
         }
+    }
+}
+
+
+struct CommitInspectorFileSplit {
+    private static let dividerWidth: CGFloat = 10
+    let minimum: CGFloat = 180
+    let maximum: CGFloat
+    let defaultWidth: CGFloat
+    let fileWidth: CGFloat
+
+    init?(width: CGFloat, preferred: Double? = nil) {
+        guard width >= 550 else { return nil }
+        maximum = width - Self.dividerWidth - 310
+        defaultWidth = min(width * 0.42, 320, maximum)
+        fileWidth = min(max(preferred.map { CGFloat($0) } ?? defaultWidth, minimum), maximum)
     }
 }

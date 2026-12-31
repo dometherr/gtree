@@ -3,14 +3,17 @@ import Testing
 @testable import GtreeCore
 
 struct ChangedFileNavigationTests {
-    @Test func commitInspectorGivesFilesMoreSpaceAsItWidens() throws {
-        #expect(ReadOnlyCommitInspector.fileListWidth(in: 549) == nil)
-        let split = try #require(ReadOnlyCommitInspector.fileListWidth(in: 550))
-        #expect(split > 220)
-        #expect(550 - split - 9 >= 310)
-        let wider = try #require(ReadOnlyCommitInspector.fileListWidth(in: 700))
-        #expect(wider > split)
-        #expect(ReadOnlyCommitInspector.fileListWidth(in: 1000) == 320)
+    @Test func commitInspectorClampsTheFileColumnAndRestoresThePreferenceAtWideWidths() throws {
+        #expect(CommitInspectorFileSplit(width: 549) == nil)
+        let narrow = try #require(CommitInspectorFileSplit(width: 550, preferred: 390))
+        #expect(narrow.defaultWidth == 230)
+        #expect(narrow.fileWidth == 230)
+        #expect(550 - narrow.fileWidth - 10 == 310)
+        let wider = try #require(CommitInspectorFileSplit(width: 800, preferred: 390))
+        #expect(wider.fileWidth == 390)
+        #expect(wider.defaultWidth == 320)
+        #expect(CommitInspectorFileSplit(width: 800, preferred: 100)?.fileWidth == 180)
+        #expect(CommitInspectorFileSplit(width: 800, preferred: 600)?.fileWidth == 480)
     }
 
     @Test func filtersFullPathsAndKeepsTheirAncestorFolders() {

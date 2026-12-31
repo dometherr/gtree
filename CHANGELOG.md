@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Browse changed files in a collapsible file tree by default in Compare, Reviews, and commit inspectors. Switch to a flat list from the file filter. Commit inspectors give filenames more room as the pane widens and use a tree picker in compact layouts.
+- Browse changed files in a collapsible file tree by default in Compare, Reviews, and commit inspectors. Switch to a flat list from the file filter. Drag the divider inside a commit inspector to resize its file tree and diff independently. Compact inspectors use a tree picker.
 
 - Clear the selected branch or reference filter below commit search in History.
 
