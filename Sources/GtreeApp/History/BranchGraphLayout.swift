@@ -344,7 +344,9 @@ enum BranchGraphZoomPercentage {
 }
 
 struct BranchGraphInspectorSplit {
-    static let dividerSize: CGFloat = 10
+    private static let dividerSize: CGFloat = 10
+    static let inspectorInset = BranchGraphCanvasMetrics.surfaceInset
+    private static let splitSpacing = dividerSize + inspectorInset
 
     let horizontal: Bool
     let minimum: CGFloat
@@ -352,10 +354,12 @@ struct BranchGraphInspectorSplit {
     let defaultSize: CGFloat
     let size: CGFloat
 
+    var occupied: CGFloat { size + Self.splitSpacing }
+
     init(viewport: CGSize, preferredWidth: Double, preferredHeight: Double) {
         let wide = viewport.width >= 600
         horizontal = wide
-        let available = max(0, (wide ? viewport.width : viewport.height) - Self.dividerSize)
+        let available = max(0, (wide ? viewport.width : viewport.height) - Self.splitSpacing)
         let lower = wide ? 260 : min(132, available * 0.42)
         let upper = wide ? max(lower, available - 315) : available - min(140, available * 0.32)
         minimum = lower

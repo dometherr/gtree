@@ -259,7 +259,7 @@ struct BranchGraphView: View {
             let sizing = BranchGraphInspectorSplit(viewport: geometry.size, preferredWidth: inspectorWidth,
                                                    preferredHeight: inspectorHeight)
             let wide = sizing.horizontal
-            let occupied = sizing.size + BranchGraphInspectorSplit.dividerSize
+            let occupied = sizing.occupied
             let canvasWithInspector = CGSize(width: geometry.size.width - (wide ? occupied : 0),
                                              height: geometry.size.height - (wide ? 0 : occupied))
             let split = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
@@ -294,6 +294,7 @@ struct BranchGraphView: View {
                         .id(node.id)
                         .frame(width: wide ? sizing.size : nil,
                                height: wide ? nil : height)
+                        .padding(wide ? .leading : .top, BranchGraphInspectorSplit.inspectorInset)
                 }
             }
         }
