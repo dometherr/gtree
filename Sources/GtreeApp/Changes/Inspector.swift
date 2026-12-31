@@ -23,7 +23,8 @@ struct Inspector: View {
                 details(commit)
             } else {
                 GeometryReader { geometry in
-                    let minimumHeight: CGFloat = isAmending && composerExpanded ? 680 : 530
+                    let reviewHeight: CGFloat = model.tab == .changes && model.localReviewResult != nil ? 140 : 0
+                    let minimumHeight: CGFloat = (isAmending && composerExpanded ? 680 : 530) + reviewHeight
                     if geometry.size.height < minimumHeight {
                         ScrollView {
                             workingTree.frame(height: minimumHeight, alignment: .top).compactScrollbars()
@@ -61,6 +62,10 @@ struct Inspector: View {
                 LocalReviewButton(model: model, repository: repo, busy: model.busy, connection: model.agentConnection)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.horizontal, 16).padding(.bottom, 12)
+                if let result = model.localReviewResult, result.repository == repo.path {
+                    LocalReviewSummary(result: result, select: model.openLocalFinding)
+                        .id(result.id).padding(.horizontal, 13).padding(.bottom, 8)
+                }
             }
             if repo.changes.isEmpty {
                 Spacer(minLength: 0)
@@ -153,6 +158,7 @@ struct Inspector: View {
     private func fileRow(_ file: Change, staged: Bool) -> some View {
         let selected = model.selectedFile?.change.path == file.path && model.selectedFile?.staged == staged
         let status = staged ? file.index : file.worktree
+        let findings = model.tab == .changes ? model.localReviewResult?.count(for: LocalReviewFile(file, staged: staged)) ?? 0 : 0
         return HStack(spacing: 3) {
             Button { model.selectFile(file, staged: staged) } label: {
                 HStack(spacing: 9) {
@@ -165,6 +171,12 @@ struct Inspector: View {
                         }
                     }
                     Spacer(minLength: 0)
+                    if findings > 0 {
+                        Label("\(findings)", systemImage: "sparkles")
+                            .font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.violet)
+                            .fixedSize().help("\(findings) private AI findings")
+                            .accessibilityLabel("\(findings) private AI findings")
+                    }
                     FileStatus(status: status)
                 }.padding(.vertical, 7).padding(.leading, groupByFolder ? 46 : 10)
                     .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())

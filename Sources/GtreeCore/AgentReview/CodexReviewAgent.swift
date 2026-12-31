@@ -51,7 +51,8 @@ public struct CodexReviewAgent: ReviewAgent {
             guard encoded.count <= 400_000, let prompt = String(data: encoded, encoding: .utf8) else { throw AgentReviewFailure.sensitiveInput }
             try await revalidate()
             try Task.checkCancellation()
-            let result = try connection.turn(thread: thread, prompt: prompt, model: model)
+            let localReview = input.purpose == .review && input.context.revision.hasPrefix("local-")
+            let result = try connection.turn(thread: thread, prompt: prompt, model: model, localReview: localReview)
             guard let data = result.data(using: .utf8), data.count <= 240_000,
                   let output = try? JSONDecoder().decode(AgentReviewOutput.self, from: data),
                   !output.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -263,10 +264,10 @@ private final class CodexConnection {
             directory.resolvingSymlinksInPath().standardizedFileURL.path
     }
 
-    func turn(thread: String, prompt: String, model: AgentReviewModel?) throws -> String {
+    func turn(thread: String, prompt: String, model: AgentReviewModel?, localReview: Bool) throws -> String {
         var parameters: [String: Any] = ["threadId": thread, "input": [["type": "text", "text": prompt]], "cwd": directory.path,
             "approvalPolicy": "never", "sandboxPolicy": ["type": "readOnly", "networkAccess": false], "environments": [],
-            "runtimeWorkspaceRoots": [directory.path], "outputSchema": Self.outputSchema]
+            "runtimeWorkspaceRoots": [directory.path], "outputSchema": Self.outputSchema(localReview: localReview)]
         if let model {
             parameters["model"] = model.model
             if let effort = model.defaultReasoningEffort { parameters["effort"] = effort }
@@ -451,14 +452,24 @@ private final class CodexConnection {
         }
     }
 
-    private static var outputSchema: [String: Any] { [
-        "type": "object", "additionalProperties": false,
-        "properties": [
-            "summary": ["type": "string"], "title": ["type": ["string", "null"]], "description": ["type": ["string", "null"]],
-            "findings": ["type": "array", "items": ["type": "object", "additionalProperties": false,
-                "properties": ["path": ["type": "string"], "side": ["type": "string", "enum": ["old", "new"]], "line": ["type": "integer"],
-                               "severity": ["type": "string", "enum": ["critical", "high", "medium", "low"]], "message": ["type": "string"]],
-                "required": ["path", "side", "line", "severity", "message"]]]
-        ], "required": ["summary", "title", "description", "findings"]
-    ] }
+    private static func outputSchema(localReview: Bool) -> [String: Any] {
+        var properties: [String: Any] = [
+            "path": ["type": "string"], "side": ["type": "string", "enum": ["old", "new"]],
+            "line": ["type": "integer"], "severity": ["type": "string", "enum": ["critical", "high", "medium", "low"]],
+            "message": ["type": "string"]
+        ]
+        var required = ["path", "side", "line", "severity", "message"]
+        if localReview {
+            properties["category"] = ["type": "string", "enum": AgentReviewFinding.Category.allCases.map(\.rawValue)]
+            required.append("category")
+        }
+        return [
+            "type": "object", "additionalProperties": false,
+            "properties": [
+                "summary": ["type": "string"], "title": ["type": ["string", "null"]], "description": ["type": ["string", "null"]],
+                "findings": ["type": "array", "items": ["type": "object", "additionalProperties": false,
+                                                            "properties": properties, "required": required]]
+            ], "required": ["summary", "title", "description", "findings"]
+        ]
+    }
 }

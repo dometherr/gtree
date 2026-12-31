@@ -187,11 +187,25 @@ public struct AgentReviewInput: Codable, Equatable, Sendable {
 }
 
 public struct AgentReviewFinding: Codable, Equatable, Sendable {
+    public enum Category: String, CaseIterable, Codable, Sendable {
+        case correctness, security, dataIntegrity, performance, testing
+    }
+
     public let path: String
     public let side: String
     public let line: Int
     public let severity: String
     public let message: String
+    public let category: Category?
+
+    public init(path: String, side: String, line: Int, severity: String, message: String, category: Category? = nil) {
+        self.path = path
+        self.side = side
+        self.line = line
+        self.severity = severity
+        self.message = message
+        self.category = category
+    }
 
     private var proposedAnchor: HostedLineAnchor? {
         guard ["old", "new"].contains(side), line > 0 else { return nil }

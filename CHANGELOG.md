@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Review working-tree changes with more specific AI guidance for correctness, security, data integrity, performance, and testing. See private findings on the affected diff lines in Changes, with file counts, review coverage, and filters.
+
 - Use the Back and Forward chevrons above the Files tree to revisit previews. After following a relative Markdown link, Back returns you to the reading position you left.
 
 - Hide Overview to expand the main panel immediately. The floating controls overlay the panel in their automatic position.
