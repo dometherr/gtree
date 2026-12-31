@@ -120,10 +120,14 @@ enum InlineReviewItem: Identifiable, Equatable {
         let severity: String
         let message: String
 
+        init(id: UUID, severity: String, message: String) {
+            self.id = id
+            self.severity = severity
+            self.message = message
+        }
+
         init(_ item: PrivateFinding) {
-            id = item.id
-            severity = item.finding.severity
-            message = item.message
+            self.init(id: item.id, severity: item.finding.severity, message: item.message)
         }
     }
 

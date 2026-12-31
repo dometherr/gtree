@@ -71,7 +71,8 @@ struct NativeDiffEditor: NSViewRepresentable {
         editor.reviewThreads = source ? [:] : reviewThreads
         editor.discussionActions = discussionActions
         editor.translucentDiscussions = translucent
-        let markersChanged = editor.reviewMarkers != reviewMarkers || editor.hasReviewGutter != (onReviewMarker != nil)
+        let reviewGutterChanged = editor.hasReviewGutter != (onReviewMarker != nil)
+        let markersChanged = editor.reviewMarkers != reviewMarkers || reviewGutterChanged
         editor.reviewMarkers = reviewMarkers
         if editor.markerStyles != markerStyles { editor.markerStyles = markerStyles; editor.needsDisplay = true }
         let threadsChanged = coordinator.previousThreads != reviewThreads
@@ -117,7 +118,7 @@ struct NativeDiffEditor: NSViewRepresentable {
             }
             coordinator.isUpdating = false
         }
-        if coordinator.previousWrap != wrap || sourceChanged {
+        if coordinator.previousWrap != wrap || sourceChanged || reviewGutterChanged {
             coordinator.previousWrap = wrap
             editor.fixedGutter = !wrap && !source
             editor.needsDisplay = true
