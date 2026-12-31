@@ -20,36 +20,16 @@ struct HistoryView: View {
                         Text("Commit history").font(.system(size: 19, weight: .semibold)).tracking(-0.5).foregroundStyle(Theme.text)
                         Text("\(presentation.commits.count) commits · " + (model.ref?.name ?? "All references"))
                             .font(.system(size: 11)).foregroundStyle(Theme.muted)
+                            .lineLimit(1).truncationMode(.middle)
                     }
-                    Spacer()
-                    if let ref = model.ref {
-                        Button { model.ref = nil } label: { HStack(spacing: 6) { Text("Filter: \(ref.name)").lineLimit(1).truncationMode(.middle); Image(systemName: "xmark") }.frame(maxWidth: 220) }.buttonStyle(SoftButton(compact: true)).help("Clear filter: \(ref.name)").accessibilityLabel("Clear filter: \(ref.name)")
-                    }
+                    Spacer(minLength: 8)
                     Button(action: model.openBranchGraph) {
                         Label("Branch Graph", systemImage: WorkspaceTab.branchGraph.icon)
                     }.buttonStyle(SoftButton(compact: true))
                         .disabled(squashPlan != nil || model.busy)
                     GlyphButton(symbol: "arrow.clockwise", label: "Refresh history", action: model.refresh)
                 }.padding(16)
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted).font(.system(size: 13))
-                    TextField("Search commits, authors, hashes", text: $model.query)
-                        .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.text)
-                        .focused($searchFocused)
-                        .disabled(squashPlan != nil)
-                    if !model.query.isEmpty {
-                        GlyphButton(symbol: "xmark.circle.fill", label: "Clear search") { model.query = "" }.frame(width: 21, height: 21)
-                    } else {
-                        Text("⌘ F").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.muted)
-                    }
-                }
-                .padding(.horizontal, 11).frame(height: 35)
-                .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.border))
-                .padding(.horizontal, 16).padding(.bottom, 13)
-                .background {
-                    Button("Search") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden()
-                }
+                searchControls
                 rebaseFeedback
                 if let plan = squashPlan { squashBar(plan) }
                 GeometryReader { geometry in
@@ -103,6 +83,41 @@ struct HistoryView: View {
         .onChange(of: repo.headCommit) { _, _ in cancelSquash() }
         .onChange(of: repo.changes) { _, changes in if !changes.isEmpty { cancelSquash() } }
         .onChange(of: model.ref?.id) { _, reference in if reference != nil { cancelSquash() } }
+    }
+
+    private var searchControls: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(Theme.muted).font(.system(size: 13))
+                TextField("Search commits, authors, hashes", text: $model.query)
+                    .textFieldStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.text)
+                    .focused($searchFocused)
+                    .disabled(squashPlan != nil)
+                if !model.query.isEmpty {
+                    GlyphButton(symbol: "xmark.circle.fill", label: "Clear search") { model.query = "" }.frame(width: 21, height: 21)
+                } else {
+                    Text("⌘ F").font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.muted)
+                }
+            }
+            .padding(.horizontal, 11).frame(height: 35)
+            .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.border).allowsHitTesting(false))
+            if let ref = model.ref {
+                Button { model.ref = nil } label: {
+                    HStack(spacing: 6) {
+                        Text("Filter: \(ref.name)").lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "xmark")
+                    }.frame(maxWidth: 220)
+                }
+                .buttonStyle(SoftButton(compact: true))
+                .help("Clear filter: \(ref.name)")
+                .accessibilityLabel("Clear filter: \(ref.name)")
+            }
+        }
+        .padding(.horizontal, 16).padding(.bottom, 13)
+        .background {
+            Button("Search") { searchFocused = true }.keyboardShortcut("f", modifiers: .command).hidden()
+        }
     }
 
     @ViewBuilder private var rebaseFeedback: some View {

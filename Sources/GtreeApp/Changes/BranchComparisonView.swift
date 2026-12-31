@@ -19,7 +19,7 @@ struct BranchComparisonView: View {
     @State private var filesVisible = true
     @State private var fileWidth = 260.0
     @State private var fileQuery = ""
-    @State private var groupFilesByFolder = true
+    @State private var showFileTree = true
     @State private var collapsedFolders: Set<String> = []
     @State private var selectedLines: Set<Int> = []
     @State private var scrollCache = DiffScrollCache()
@@ -128,10 +128,10 @@ struct BranchComparisonView: View {
                 if comparison != nil { CountBadge(value: visibleFiles.count) }
             }.padding(.horizontal, 12)
             if comparison != nil {
-                ChangedFileFilter(query: $fileQuery, groupByFolder: $groupFilesByFolder).padding(.horizontal, 9)
+                ChangedFileFilter(query: $fileQuery, showsFolders: $showFileTree).padding(.horizontal, 9)
                 ScrollView {
                     ChangedFileRows(files: visibleFiles, path: \.path, status: { $0.status },
-                                    selectedID: selectedFile?.id, groupByFolder: groupFilesByFolder,
+                                    selectedID: selectedFile?.id, showFileTree: showFileTree,
                                     query: fileQuery, collapsedFolders: $collapsedFolders) { selectedFile = $0 }
                         .padding(.horizontal, 9)
                 }.compactScrollbars()
@@ -148,11 +148,9 @@ struct BranchComparisonView: View {
             if let file = selectedFile {
                 HStack(spacing: 8) {
                     if !showFiles {
-                        ReviewChooser(label: file.path, symbol: "doc.text", options: comparison?.files ?? [],
-                                      selection: selectedFile, action: { selectedFile = $0 },
-                                      searchText: { $0.path }, searchPlaceholder: "Search files") { option in
-                            Text(option.path).font(.system(size: 12)).foregroundStyle(Theme.text).lineLimit(1)
-                        }
+                        ChangedFileChooser(files: comparison?.files ?? [], path: \.path, status: { $0.status },
+                                           selected: file, showFileTree: $showFileTree,
+                                           collapsedFolders: $collapsedFolders) { selectedFile = $0 }
                     } else {
                         Label(file.path, systemImage: "doc.text").font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
                     }
