@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.10.0
+
 - Center the Branch Graph resize handle between the canvas and commit inspector.
 
 - Browse changed files in a collapsible file tree by default in Compare, Reviews, and commit inspectors. Switch to a flat list from the file filter. Drag the divider inside a commit inspector to resize its file tree and diff independently. Compact inspectors use a tree picker.
